@@ -7,6 +7,7 @@ export interface IAttendanceDocument extends Document {
   userName: string;
   date: string;
   status: "present" | "late" | "remote" | "on_leave" | "absent";
+  leaveType?: "paid" | "sick" | "casual" | "unpaid";
   checkIn?: Date;
   checkOut?: Date;
   note?: string;
@@ -27,6 +28,10 @@ const AttendanceSchema = new Schema<IAttendanceDocument>(
       type: String,
       enum: ["present", "late", "remote", "on_leave", "absent"],
       required: true,
+    },
+    leaveType: {
+      type: String,
+      enum: ["paid", "sick", "casual", "unpaid"],
     },
     checkIn: { type: Date },
     checkOut: { type: Date },

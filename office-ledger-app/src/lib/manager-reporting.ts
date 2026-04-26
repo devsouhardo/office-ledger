@@ -59,6 +59,61 @@ export interface EmployeeMasterchartResponse {
   };
 }
 
+export type PerformanceRankingMetric = "performanceIndex" | "attendancePercentage" | "productivityIndex";
+
+export interface PerformanceIndexRow {
+  userId: string;
+  employeeId: string;
+  name: string;
+  designation: string | null;
+  department: string | null;
+  joiningDate: string | null;
+  effectiveStart: string | null;
+  expectedWorkingDays: number;
+  dailyOfficeHours: number;
+  presentCount: number;
+  lateCount: number;
+  halfDayCount: number;
+  absentCount: number;
+  noShowCount: number;
+  paidLeaveCount: number;
+  sickLeaveCount: number;
+  casualLeaveCount: number;
+  unpaidLeaveCount: number;
+  approvedLeaves: number;
+  totalWorkingHours: number;
+  attendanceScore: number;
+  attendancePercentage: number;
+  productivityIndex: number;
+  performanceIndex: number;
+}
+
+export interface PerformanceIndexResponse {
+  data: PerformanceIndexRow[];
+  filters: ManagerReportFilters & {
+    startDate: string;
+    endDate: string;
+    officeTimezone: string;
+    expectedWorkingDays: number;
+    dailyOfficeHours: number;
+    rankingMetric: PerformanceRankingMetric;
+    generatedAt: string;
+  };
+  pagination: ManagerReportPagination;
+  summary: {
+    totalEmployees: number;
+    filteredEmployees: number;
+    averageAttendancePercentage: number;
+    averageProductivityIndex: number;
+    averagePerformanceIndex: number;
+    topPerformer: {
+      name: string;
+      employeeId: string;
+      performanceIndex: number;
+    } | null;
+  };
+}
+
 export type EmployeeTaskStatus = "backlog" | "todo" | "in_progress" | "done" | "blocked";
 export type EmployeeTaskPriority = "low" | "medium" | "high" | "urgent";
 export type EmployeeComplaintStatus = "new" | "reviewing" | "resolved";

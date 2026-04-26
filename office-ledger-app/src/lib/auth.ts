@@ -29,6 +29,10 @@ export const authOptions: NextAuthOptions = {
             return null;
           }
 
+          if (user.isActive === false) {
+            throw new Error("This employee account has been removed. Contact your manager.");
+          }
+
           const isValid = await bcrypt.compare(credentials.password, user.password);
           if (!isValid) {
             return null;
@@ -51,7 +55,10 @@ export const authOptions: NextAuthOptions = {
             locationId: user.locationId?.toString() || null,
           };
         } catch (error) {
-          if (error instanceof Error && error.message.startsWith("Use ")) {
+          if (
+            error instanceof Error &&
+            (error.message.startsWith("Use ") || error.message.includes("account has been removed"))
+          ) {
             throw error;
           }
 

@@ -14,6 +14,7 @@ import { Attendance } from "@/models/Attendance";
 import { Location } from "@/models/Location";
 
 const attendanceStatuses = new Set(["present", "late", "remote", "on_leave", "absent"]);
+const leaveTypes = new Set(["paid", "sick", "casual", "unpaid"]);
 
 function formatDateKeyInTimeZone(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -30,6 +31,7 @@ function serializeAttendance(record: {
   userId: { toString(): string };
   userName: string;
   status: string;
+  leaveType?: string | null;
   checkIn?: Date | null;
   checkOut?: Date | null;
   note?: string | null;
@@ -43,6 +45,7 @@ function serializeAttendance(record: {
     userId: record.userId.toString(),
     userName: record.userName,
     status: record.status,
+    leaveType: record.leaveType ?? undefined,
     checkIn: record.checkIn?.toISOString(),
     checkOut: record.checkOut?.toISOString(),
     note: record.note ?? undefined,
@@ -82,12 +85,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Workspace setup is required before check-in" }, { status: 400 });
     }
 
-    const { status, note } = await req.json();
+    const { status, note, leaveType } = await req.json();
     const normalizedStatus = String(status ?? "");
     const normalizedNote = typeof note === "string" ? note.trim() : "";
+    const normalizedLeaveType = typeof leaveType === "string" ? leaveType.trim().toLowerCase() : "";
 
     if (!attendanceStatuses.has(normalizedStatus)) {
       return NextResponse.json({ error: "Invalid attendance status" }, { status: 400 });
+    }
+
+    if (normalizedStatus === "on_leave" && !leaveTypes.has(normalizedLeaveType)) {
+      return NextResponse.json({ error: "A valid leave type is required for leave attendance." }, { status: 400 });
     }
 
     await connectDB();
@@ -144,6 +152,7 @@ export async function POST(req: Request) {
       userName: session.user.name ?? "Workspace user",
       date: today,
       status: normalizedStatus,
+      leaveType: normalizedStatus === "on_leave" ? normalizedLeaveType : undefined,
       checkIn: new Date(),
       note: normalizedNote || undefined,
       managerApproved: !shouldRequireManagerApproval(

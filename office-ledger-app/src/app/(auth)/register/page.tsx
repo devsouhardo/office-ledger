@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 type RegisterRole = "manager" | "employee";
+const TODAY_DATE = new Date().toISOString().slice(0, 10);
 
 function RegisterPageContent() {
   const [form, setForm] = useState({
@@ -15,6 +16,8 @@ function RegisterPageContent() {
     designation: "",
     department: "",
     phone: "",
+    joiningDate: TODAY_DATE,
+    effectiveStart: TODAY_DATE,
     role: "employee" as RegisterRole,
   });
   const [error, setError] = useState("");
@@ -166,6 +169,30 @@ function RegisterPageContent() {
                   className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition-all"
                   value={form.department}
                   onChange={(e) => setForm({ ...form, department: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-5 md:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Joining Date</label>
+                <input
+                  required
+                  type="date"
+                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition-all"
+                  value={form.joiningDate}
+                  onChange={(e) => setForm({ ...form, joiningDate: e.target.value })}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Effective Start</label>
+                <input
+                  required
+                  type="date"
+                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition-all"
+                  value={form.effectiveStart}
+                  onChange={(e) => setForm({ ...form, effectiveStart: e.target.value })}
                 />
               </div>
             </div>

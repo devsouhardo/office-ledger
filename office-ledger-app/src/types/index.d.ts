@@ -7,11 +7,14 @@ export interface IUser {
   password?: string;
   employeeId: string;
   role: UserRole;
+  isActive?: boolean;
   organizationId?: string;
   locationId?: string;
   designation?: string;
   department?: string;
   phone?: string;
+  joiningDate?: Date;
+  effectiveStart?: Date;
   createdAt: Date;
 }
 

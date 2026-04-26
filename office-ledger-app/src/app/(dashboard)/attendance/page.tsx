@@ -10,7 +10,7 @@ import {
   shouldRequireAttendanceReason,
   toMinutes,
 } from "@/lib/workspace-policy";
-import { useWorkspaceStore, type AttendanceRecord, type AttendanceStatus } from "@/lib/workspace-store";
+import { useWorkspaceStore, type AttendanceRecord, type AttendanceStatus, type LeaveType } from "@/lib/workspace-store";
 
 const STATUS_BADGE: Record<string, string> = {
   present: "bg-emerald-100 text-emerald-800",
@@ -33,6 +33,12 @@ const CHECK_IN_OPTIONS: { status: AttendanceStatus; label: string; emoji: string
   { status: "late", label: "Late", emoji: "⚠️", style: "border border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100" },
   { status: "remote", label: "Remote", emoji: "🏠", style: "border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100" },
   { status: "on_leave", label: "On Leave", emoji: "🏖️", style: "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" },
+];
+const LEAVE_TYPE_OPTIONS: { value: LeaveType; label: string }[] = [
+  { value: "paid", label: "Paid leave" },
+  { value: "sick", label: "Sick leave" },
+  { value: "casual", label: "Casual leave" },
+  { value: "unpaid", label: "Unpaid leave" },
 ];
 
 function formatTime(iso: string) {
@@ -58,6 +64,7 @@ export default function AttendancePage() {
   const [errorText, setErrorText] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<AttendanceStatus | null>(null);
   const [reason, setReason] = useState("");
+  const [leaveType, setLeaveType] = useState<LeaveType>("paid");
 
   // Check-out state
   const [checkoutBusy, setCheckoutBusy] = useState(false);
@@ -182,7 +189,11 @@ export default function AttendancePage() {
       const response = await fetch("/api/attendance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: selectedStatus, note: reason.trim() || undefined }),
+        body: JSON.stringify({
+          status: selectedStatus,
+          note: reason.trim() || undefined,
+          leaveType: selectedStatus === "on_leave" ? leaveType : undefined,
+        }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -196,6 +207,7 @@ export default function AttendancePage() {
       }));
       setSelectedStatus(null);
       setReason("");
+      setLeaveType("paid");
     } catch {
       setErrorText("Failed to check in.");
     } finally {
@@ -338,7 +350,13 @@ export default function AttendancePage() {
                     className={`flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-all shadow-sm ${
                       selectedStatus === option.status ? "ring-2 ring-slate-950 ring-offset-2" : ""
                     } ${option.style} ${busy || (presentLocked && option.status === "present") ? "opacity-50 cursor-not-allowed" : ""}`}
-                    onClick={() => { setSelectedStatus(option.status); setErrorText(""); }}
+                    onClick={() => {
+                      setSelectedStatus(option.status);
+                      setErrorText("");
+                      if (option.status !== "on_leave") {
+                        setLeaveType("paid");
+                      }
+                    }}
                     disabled={busy || !withinOfficeHours || (presentLocked && option.status === "present")}
                   >
                     <span className="text-lg">{option.emoji}</span>
@@ -352,14 +370,36 @@ export default function AttendancePage() {
                   <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs font-semibold text-slate-600">
                     Selected: {STATUS_LABEL[selectedStatus]}
                   </div>
-                  {requiresReason ? (
+                  {selectedStatus === "on_leave" ? (
+                    <label className="input-shell">
+                      <span className="input-label">Leave type</span>
+                      <select
+                        className="input-control"
+                        value={leaveType}
+                        onChange={(event) => setLeaveType(event.target.value as LeaveType)}
+                      >
+                        {LEAVE_TYPE_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
+                  {requiresReason || selectedStatus === "on_leave" ? (
                     <div className="input-shell">
-                      <label className="input-label">Reason</label>
+                      <label className="input-label">{selectedStatus === "on_leave" ? "Leave note" : "Reason"}</label>
                       <textarea
                         className="input-control min-h-24 resize-y"
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
-                        placeholder={selectedStatus === "late" ? "Why are you late today?" : "Why are you working remotely today?"}
+                        placeholder={
+                          selectedStatus === "late"
+                            ? "Why are you late today?"
+                            : selectedStatus === "remote"
+                              ? "Why are you working remotely today?"
+                              : "Add any leave details or approval note."
+                        }
                       />
                     </div>
                   ) : null}
@@ -483,6 +523,11 @@ export default function AttendancePage() {
                           <span className={`inline-flex items-center rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${STATUS_BADGE[record.status]}`}>
                             {STATUS_LABEL[record.status]}
                           </span>
+                          {record.status === "on_leave" && record.leaveType ? (
+                            <span className="inline-flex items-center rounded-md bg-slate-200 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                              {record.leaveType.replace("_", " ")}
+                            </span>
+                          ) : null}
                           {record.isEarlyLeave ? (
                             <span className="inline-flex items-center rounded-md bg-orange-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-orange-700">
                               Early leave

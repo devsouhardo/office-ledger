@@ -15,11 +15,14 @@ const UserSchema = new Schema<IUserDocument>(
     password: { type: String, required: true },
     employeeId: { type: String, required: true, unique: true },
     role: { type: String, enum: ['superadmin', 'manager', 'employee'], default: 'employee' },
+    isActive: { type: Boolean, default: true, index: true },
     organizationId: { type: Schema.Types.ObjectId, ref: 'Organization' },
     locationId: { type: Schema.Types.ObjectId, ref: 'Location' },
     designation: { type: String },
     department: { type: String },
     phone: { type: String },
+    joiningDate: { type: Date },
+    effectiveStart: { type: Date },
   },
   { timestamps: true }
 );

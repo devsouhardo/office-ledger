@@ -116,6 +116,7 @@ export async function GET(request: NextRequest) {
     const baseEmployeeMatch: Record<string, unknown> = {
       locationId: locationObjectId,
       role: { $in: ["employee", "manager"] },
+      isActive: { $ne: false },
     };
 
     if (department) {
@@ -232,9 +233,9 @@ export async function GET(request: NextRequest) {
 
     const [aggregateResult, totalEmployees, departments, designations] = await Promise.all([
       User.aggregate<DailyTrackerAggregateResult>(pipeline),
-      User.countDocuments({ locationId: session.user.locationId, role: { $in: ["employee", "manager"] } }),
-      User.distinct("department", { locationId: session.user.locationId, role: { $in: ["employee", "manager"] } }),
-      User.distinct("designation", { locationId: session.user.locationId, role: { $in: ["employee", "manager"] } }),
+      User.countDocuments({ locationId: session.user.locationId, role: { $in: ["employee", "manager"] }, isActive: { $ne: false } }),
+      User.distinct("department", { locationId: session.user.locationId, role: { $in: ["employee", "manager"] }, isActive: { $ne: false } }),
+      User.distinct("designation", { locationId: session.user.locationId, role: { $in: ["employee", "manager"] }, isActive: { $ne: false } }),
     ]);
 
     const result = aggregateResult[0];

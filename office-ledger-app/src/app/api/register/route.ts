@@ -26,6 +26,24 @@ function normalizeOptionalObjectId(value: unknown) {
   return mongoose.Types.ObjectId.isValid(trimmed) ? trimmed : null;
 }
 
+function normalizeDateInput(value: unknown) {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  return date;
+}
+
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
@@ -40,6 +58,8 @@ export async function POST(req: Request) {
       designation,
       department,
       phone,
+      joiningDate,
+      effectiveStart,
     } = await req.json();
     const normalizedName = typeof name === "string" ? name.trim() : "";
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
@@ -51,6 +71,8 @@ export async function POST(req: Request) {
     const normalizedDesignation = typeof designation === "string" ? designation.trim() : "";
     const normalizedDepartment = typeof department === "string" ? department.trim() : "";
     const normalizedPhone = typeof phone === "string" ? phone.trim() : "";
+    const normalizedJoiningDate = normalizeDateInput(joiningDate);
+    const normalizedEffectiveStart = normalizeDateInput(effectiveStart);
     const isSuperadmin = session?.user.role === "superadmin";
 
     if (
@@ -60,9 +82,18 @@ export async function POST(req: Request) {
       !normalizedEmployeeId ||
       !normalizedDesignation ||
       !normalizedDepartment ||
-      !normalizedPhone
+      !normalizedPhone ||
+      !normalizedJoiningDate ||
+      !normalizedEffectiveStart
     ) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    }
+
+    if (normalizedEffectiveStart < normalizedJoiningDate) {
+      return NextResponse.json(
+        { error: "Effective start cannot be earlier than the joining date." },
+        { status: 400 },
+      );
     }
 
     if (!assignableRoles.has(requestedRole)) {
@@ -107,6 +138,8 @@ export async function POST(req: Request) {
       designation: normalizedDesignation,
       department: normalizedDepartment,
       phone: normalizedPhone,
+      joiningDate: normalizedJoiningDate,
+      effectiveStart: normalizedEffectiveStart,
       organizationId: isSuperadmin ? normalizedOrganizationId : undefined,
       locationId: isSuperadmin ? normalizedLocationId : undefined,
     });
