@@ -8,6 +8,7 @@ import { Attendance } from "@/models/Attendance";
 import { Complaint } from "@/models/Complaint";
 import { Location } from "@/models/Location";
 import { Meeting } from "@/models/Meeting";
+import { Membership } from "@/models/Membership";
 import { Task } from "@/models/Task";
 import { User } from "@/models/User";
 
@@ -291,25 +292,30 @@ export async function DELETE(
 
     await connectDB();
 
-    const employee = await User.findOneAndUpdate(
+    const employee = await User.findOne(
       {
         _id: userId,
         locationId: session.user.locationId,
         role: "employee",
         isActive: { $ne: false },
-      },
-      {
-        $set: { isActive: false },
-        $unset: { locationId: "", organizationId: "" },
-      },
-      { new: true },
-    )
+      })
       .select("_id name email")
       .lean();
 
     if (!employee) {
       return NextResponse.json({ error: "Employee not found." }, { status: 404 });
     }
+
+    await Promise.all([
+      User.findByIdAndUpdate(employee._id, {
+        $set: { isActive: false },
+        $unset: { locationId: "", organizationId: "", activeMembershipId: "" },
+      }),
+      Membership.updateMany(
+        { userId: employee._id, locationId: session.user.locationId, status: { $ne: "left" } },
+        { $set: { status: "left", leftAt: new Date() } },
+      ),
+    ]);
 
     return NextResponse.json({
       message: "Employee profile deleted and login access disabled.",

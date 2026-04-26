@@ -3,7 +3,9 @@ import mongoose from "mongoose";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
+import { deactivateMembershipForLocation, upsertManagerMembership } from "@/lib/membership-sync";
 import { Location } from "@/models/Location";
+import { Membership } from "@/models/Membership";
 import { Organization } from "@/models/Organization";
 import { User } from "@/models/User";
 
@@ -42,7 +44,7 @@ export async function PATCH(
     const { name, email, employeeId, organizationId } = await req.json();
     const normalizedName = typeof name === "string" ? name.trim() : "";
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
-    const normalizedEmployeeId = typeof employeeId === "string" ? employeeId.trim() : "";
+    const normalizedEmployeeId = typeof employeeId === "string" ? employeeId.trim().toUpperCase() : "";
     const normalizedOrganizationId = normalizeOptionalObjectId(organizationId);
 
     if (!normalizedName || !normalizedEmail || !normalizedEmployeeId) {
@@ -64,19 +66,36 @@ export async function PATCH(
       return NextResponse.json({ error: "Organization not found." }, { status: 404 });
     }
 
-    const duplicateUser = await User.findOne({
-      _id: { $ne: managerId },
-      $or: [{ email: normalizedEmail }, { employeeId: normalizedEmployeeId }],
-    }).select("_id");
+    const [duplicateEmailUser, duplicateOrganizationUser, duplicateOrganizationMembership] = await Promise.all([
+      User.findOne({
+        _id: { $ne: managerId },
+        email: normalizedEmail,
+      }).select("_id"),
+      User.findOne({
+        _id: { $ne: managerId },
+        organizationId: normalizedOrganizationId,
+        employeeId: normalizedEmployeeId,
+      }).select("_id"),
+      Membership.findOne({
+        userId: { $ne: new mongoose.Types.ObjectId(managerId) },
+        organizationId: normalizedOrganizationId,
+        employeeId: normalizedEmployeeId,
+      }).select("_id"),
+    ]);
 
-    if (duplicateUser) {
-      return NextResponse.json({ error: "A user with this email or employee ID already exists." }, { status: 409 });
+    if (duplicateEmailUser || duplicateOrganizationUser || duplicateOrganizationMembership) {
+      return NextResponse.json(
+        { error: "A user with this email or employee ID already exists in this organization." },
+        { status: 409 },
+      );
     }
 
     const manager = await User.findOne({ _id: managerId, role: "manager" });
     if (!manager) {
       return NextResponse.json({ error: "Manager not found." }, { status: 404 });
     }
+
+    const previousLocationId = manager.locationId?.toString() ?? null;
 
     manager.name = normalizedName;
     manager.email = normalizedEmail;
@@ -87,10 +106,34 @@ export async function PATCH(
       const currentLocation = await Location.findById(manager.locationId).select("organizationId");
       if (!currentLocation || currentLocation.organizationId.toString() !== (normalizedOrganizationId ?? "")) {
         manager.locationId = undefined;
+        manager.activeMembershipId = undefined;
       }
     }
 
     await manager.save();
+
+    if (previousLocationId && !manager.locationId) {
+      await deactivateMembershipForLocation({
+        userId: manager._id,
+        locationId: previousLocationId,
+        status: "inactive",
+      });
+    }
+
+    if (manager.locationId) {
+      const membership = await upsertManagerMembership({
+        userId: manager._id,
+        organizationId: normalizedOrganizationId,
+        locationId: manager.locationId,
+        employeeId: normalizedEmployeeId,
+        actedByUserId: session.user.id,
+      });
+
+      if (manager.activeMembershipId?.toString() !== membership._id.toString()) {
+        manager.activeMembershipId = membership._id;
+        await manager.save();
+      }
+    }
 
     return NextResponse.json({
       manager: {
@@ -104,7 +147,10 @@ export async function PATCH(
     });
   } catch (error: unknown) {
     if (typeof error === "object" && error && "code" in error && error.code === 11000) {
-      return NextResponse.json({ error: "A user with this email or employee ID already exists." }, { status: 409 });
+      return NextResponse.json(
+        { error: "A user with this email or employee ID already exists in this organization." },
+        { status: 409 },
+      );
     }
 
     return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });

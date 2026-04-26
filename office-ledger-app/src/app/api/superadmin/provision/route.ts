@@ -4,7 +4,9 @@ import mongoose from "mongoose";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
+import { upsertManagerMembership } from "@/lib/membership-sync";
 import { Location } from "@/models/Location";
+import { Membership } from "@/models/Membership";
 import { Organization } from "@/models/Organization";
 import { User } from "@/models/User";
 
@@ -70,7 +72,7 @@ export async function POST(req: Request) {
   const normalizedManagerName = typeof managerName === "string" ? managerName.trim() : "";
   const normalizedManagerEmail = typeof managerEmail === "string" ? managerEmail.trim().toLowerCase() : "";
   const normalizedManagerPassword = typeof managerPassword === "string" ? managerPassword : "";
-  const normalizedManagerEmployeeId = typeof managerEmployeeId === "string" ? managerEmployeeId.trim() : "";
+  const normalizedManagerEmployeeId = typeof managerEmployeeId === "string" ? managerEmployeeId.trim().toUpperCase() : "";
   const normalizedOfficeName = typeof officeName === "string" ? officeName.trim() : "";
   const normalizedOfficeAddress = typeof officeAddress === "string" ? officeAddress.trim() : "";
   const normalizedOfficeTimezone =
@@ -170,14 +172,24 @@ export async function POST(req: Request) {
           }).save({ session: dbSession });
         }
 
-        const duplicateManager = await User.findOne({
-          $or: [{ email: normalizedManagerEmail }, { employeeId: normalizedManagerEmployeeId }],
-        })
-          .session(dbSession)
-          .select("_id");
+        const [duplicateManagerEmail, duplicateManagerEmployee, duplicateMembershipEmployee] = await Promise.all([
+          User.findOne({ email: normalizedManagerEmail }).session(dbSession).select("_id"),
+          User.findOne({
+            organizationId: organizationDoc._id,
+            employeeId: normalizedManagerEmployeeId,
+          })
+            .session(dbSession)
+            .select("_id"),
+          Membership.findOne({
+            organizationId: organizationDoc._id,
+            employeeId: normalizedManagerEmployeeId,
+          })
+            .session(dbSession)
+            .select("_id"),
+        ]);
 
-        if (duplicateManager) {
-          throw new Error("A user with this email or employee ID already exists.");
+        if (duplicateManagerEmail || duplicateManagerEmployee || duplicateMembershipEmployee) {
+          throw new Error("A user with this email or employee ID already exists in this organization.");
         }
 
         const hashedPassword = await bcrypt.hash(normalizedManagerPassword, 12);
@@ -203,7 +215,17 @@ export async function POST(req: Request) {
           inviteCode,
         }).save({ session: dbSession });
 
+        const membershipDoc = await upsertManagerMembership({
+          userId: managerDoc._id,
+          organizationId: organizationDoc._id,
+          locationId: locationDoc._id,
+          employeeId: normalizedManagerEmployeeId,
+          actedByUserId: managerDoc._id,
+          session: dbSession,
+        });
+
         managerDoc.locationId = locationDoc._id;
+        managerDoc.activeMembershipId = membershipDoc._id;
         await managerDoc.save({ session: dbSession });
 
         responseBody = {
@@ -245,7 +267,7 @@ export async function POST(req: Request) {
   } catch (error: unknown) {
     if (typeof error === "object" && error && "code" in error && error.code === 11000) {
       return NextResponse.json(
-        { error: "A record with one of these unique fields already exists." },
+        { error: "A record with one of these unique fields already exists in this organization." },
         { status: 409 },
       );
     }

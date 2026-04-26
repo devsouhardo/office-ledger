@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
+import { upsertManagerMembership } from "@/lib/membership-sync";
 import { Location } from "@/models/Location";
 import { User } from "@/models/User";
 import { getServerSession } from "next-auth/next";
@@ -123,7 +124,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "A manager account is required" }, { status: 400 });
       }
 
-      const managerUser = await User.findById(requestedManagerId).select("_id organizationId role");
+      const managerUser = await User.findById(requestedManagerId).select("_id organizationId role employeeId");
       if (!managerUser || managerUser.role !== "manager") {
         return NextResponse.json({ error: "Manager account not found" }, { status: 404 });
       }
@@ -157,9 +158,21 @@ export async function POST(req: Request) {
       inviteCode,
     });
 
+    const managerUser = await User.findById(resolvedManagerId).select("_id organizationId employeeId");
+    const membership = managerUser
+      ? await upsertManagerMembership({
+          userId: managerUser._id,
+          organizationId: managerUser.organizationId ?? location.organizationId,
+          locationId: location._id,
+          employeeId: managerUser.employeeId,
+          actedByUserId: session.user.id,
+        })
+      : null;
+
     await User.findByIdAndUpdate(resolvedManagerId, {
       organizationId: resolvedOrganizationId,
       locationId: location._id,
+      ...(membership ? { activeMembershipId: membership._id } : {}),
     });
 
     return NextResponse.json({
