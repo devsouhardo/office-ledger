@@ -2,6 +2,7 @@ import type { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { connectDB } from "@/lib/db";
+import { resolveMembershipContext } from "@/lib/membership-context";
 import { User } from "@/models/User";
 
 export const authOptions: NextAuthOptions = {
@@ -38,11 +39,20 @@ export const authOptions: NextAuthOptions = {
             return null;
           }
 
-          if (credentials.role === "employee" && user.role !== "employee") {
+          const membershipContext = await resolveMembershipContext({
+            userId: user._id,
+            activeMembershipId: user.activeMembershipId,
+            legacyOrganizationId: user.organizationId,
+            legacyLocationId: user.locationId,
+          });
+
+          const effectiveRole = user.role === "superadmin" ? "superadmin" : membershipContext.role ?? user.role;
+
+          if (credentials.role === "employee" && effectiveRole !== "employee") {
             throw new Error("Use an employee account for this login option.");
           }
 
-          if (credentials.role === "manager" && !["manager", "superadmin"].includes(user.role)) {
+          if (credentials.role === "manager" && !["manager", "superadmin"].includes(effectiveRole)) {
             throw new Error("Use a manager account for this login option.");
           }
 
@@ -50,9 +60,13 @@ export const authOptions: NextAuthOptions = {
             id: user._id.toString(),
             name: user.name,
             email: user.email,
-            role: user.role,
-            organizationId: user.organizationId?.toString() || null,
-            locationId: user.locationId?.toString() || null,
+            role: effectiveRole,
+            intendedRole: user.intendedRole ?? (user.role === "manager" || user.role === "employee" ? user.role : null),
+            systemRole: user.role === "superadmin" ? "superadmin" : null,
+            effectiveRole,
+            activeMembershipId: membershipContext.membershipId,
+            organizationId: membershipContext.organizationId,
+            locationId: membershipContext.locationId,
           };
         } catch (error) {
           if (
@@ -71,15 +85,21 @@ export const authOptions: NextAuthOptions = {
     async jwt({ token, user, trigger, session }) {
       if (user) {
         token.role = user.role;
+        token.intendedRole = user.intendedRole ?? null;
+        token.systemRole = user.systemRole ?? null;
+        token.effectiveRole = user.effectiveRole ?? user.role;
+        token.activeMembershipId = user.activeMembershipId ?? null;
         token.organizationId = user.organizationId;
         token.locationId = user.locationId;
         token.id = user.id;
       }
 
       if (trigger === "update" && session) {
-        if (session.organizationId) token.organizationId = session.organizationId;
-        if (session.locationId) token.locationId = session.locationId;
+        if (session.organizationId !== undefined) token.organizationId = session.organizationId;
+        if (session.locationId !== undefined) token.locationId = session.locationId;
+        if (session.activeMembershipId !== undefined) token.activeMembershipId = session.activeMembershipId;
         if (session.role) token.role = session.role;
+        if (session.effectiveRole) token.effectiveRole = session.effectiveRole;
         if (session.name) token.name = session.name;
       }
 
@@ -88,6 +108,10 @@ export const authOptions: NextAuthOptions = {
     async session({ session, token }) {
       if (session.user) {
         session.user.role = token.role;
+        session.user.intendedRole = token.intendedRole ?? null;
+        session.user.systemRole = token.systemRole ?? null;
+        session.user.effectiveRole = token.effectiveRole ?? token.role;
+        session.user.activeMembershipId = token.activeMembershipId ?? null;
         session.user.organizationId = token.organizationId;
         session.user.locationId = token.locationId;
         session.user.id = token.id;
