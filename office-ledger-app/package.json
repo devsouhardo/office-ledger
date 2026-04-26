@@ -10,7 +10,8 @@
     "test": "node --no-warnings --test tests/workspace-policy.test.mts",
     "db:create-superadmin": "node scripts/create-superadmin.js",
     "db:seed": "node scripts/seed-db.js",
-    "db:test-auth": "node scripts/test-auth.js"
+    "db:test-auth": "node scripts/test-auth.js",
+    "db:backfill-memberships": "node scripts/backfill-memberships.js"
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.2.2",

@@ -18,8 +18,12 @@ const LocationSchema = new Schema<ILocationDocument>(
     officeEndTime: { type: String, default: '17:30' },
     lateThresholdMinutes: { type: Number, default: 15 },
     weekendDays: { type: [Number], default: [5, 6] },
+    remoteWorkAllowed: { type: Boolean, default: true },
     remoteDaysPerWeek: { type: Number, default: 2 },
     requireManagerApproval: { type: Boolean, default: true },
+    paidLeaveEnabled: { type: Boolean, default: false },
+    paidSickLeavesPerYear: { type: Number, default: 0 },
+    paidCasualLeavesPerYear: { type: Number, default: 0 },
     scheduledBreaks: {
       type: [
         new Schema(

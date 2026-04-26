@@ -1,14 +1,19 @@
-export type UserRole = 'superadmin' | 'manager' | 'employee';
+export type UserRole = "superadmin" | "manager" | "employee";
+export type IntendedRole = "manager" | "employee";
+export type MembershipRole = "manager" | "employee";
+export type MembershipStatus = "active" | "pending" | "inactive" | "left";
 
 export interface IUser {
   _id: string;
   name: string;
   email: string;
   password?: string;
-  employeeId: string;
+  employeeId?: string;
   role: UserRole;
+  intendedRole?: IntendedRole;
   organizationId?: string;
   locationId?: string;
+  activeMembershipId?: string;
   designation?: string;
   department?: string;
   phone?: string;
@@ -19,6 +24,7 @@ export interface IOrganization {
   _id: string;
   name: string;
   billingEmail: string;
+  ownerUserId?: string;
   isActive: boolean;
   createdAt: Date;
 }
@@ -33,8 +39,12 @@ export interface ILocation {
   officeEndTime?: string;
   lateThresholdMinutes?: number;
   weekendDays?: number[];
+  remoteWorkAllowed?: boolean;
   remoteDaysPerWeek?: number;
   requireManagerApproval?: boolean;
+  paidLeaveEnabled?: boolean;
+  paidSickLeavesPerYear?: number;
+  paidCasualLeavesPerYear?: number;
   scheduledBreaks?: {
     id: string;
     name: string;
@@ -46,6 +56,25 @@ export interface ILocation {
   inviteCode: string;
   capacity?: number;
   isActive: boolean;
+  createdAt: Date;
+}
+
+export interface IMembership {
+  _id: string;
+  userId: string;
+  organizationId: string;
+  locationId: string;
+  role: MembershipRole;
+  status: MembershipStatus;
+  employeeId?: string;
+  department?: string;
+  designation?: string;
+  joiningDate?: Date;
+  employmentType?: string;
+  createdBy?: string;
+  approvedBy?: string;
+  approvedAt?: Date;
+  leftAt?: Date;
   createdAt: Date;
 }
 

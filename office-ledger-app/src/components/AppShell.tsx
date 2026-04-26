@@ -92,12 +92,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
-  const role = session?.user?.role;
+  const role = session?.user?.effectiveRole ?? session?.user?.role;
   const currentUserId = session?.user?.id;
   const currentLocationId = session?.user?.locationId;
+  const currentMembershipId = session?.user?.activeMembershipId;
+  const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
 
-  const requiresWorkspaceSetup = role === "manager" && !currentLocationId;
-  const requiresWorkspaceJoin = role === "employee" && !currentLocationId;
+  const requiresWorkspaceSetup = role === "manager" && !hasWorkspaceContext;
+  const requiresWorkspaceJoin = role === "employee" && !hasWorkspaceContext;
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -137,7 +139,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated") return;
 
-    if (!currentLocationId) {
+    if (!hasWorkspaceContext) {
       setSnapshot((current) => {
         const nextJoinedUserIds = currentUserId
           ? current.joinedUserIds.filter((id) => id !== currentUserId)
@@ -225,7 +227,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     void syncWorkspace();
     const interval = window.setInterval(() => { void syncWorkspace(); }, 15000);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [currentLocationId, currentUserId, isPublicRoute, setSnapshot, status]);
+  }, [currentLocationId, currentUserId, hasWorkspaceContext, isPublicRoute, setSnapshot, status]);
 
   useEffect(() => {
     if (!isPublicRoute && (requiresWorkspaceSetup || requiresWorkspaceJoin) && pathname !== "/setup-office") {

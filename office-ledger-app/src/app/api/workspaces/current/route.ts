@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
+import { resolveMembershipContext } from "@/lib/membership-context";
 import { Location } from "@/models/Location";
+import { User } from "@/models/User";
 import { normalizeWorkspacePolicyInput } from "@/lib/workspace-policy";
 
 function serializeWorkspace(location: {
@@ -17,8 +19,12 @@ function serializeWorkspace(location: {
   capacity?: number | null;
   lateThresholdMinutes?: number | null;
   weekendDays?: number[] | null;
+  remoteWorkAllowed?: boolean | null;
   remoteDaysPerWeek?: number | null;
   requireManagerApproval?: boolean | null;
+  paidLeaveEnabled?: boolean | null;
+  paidSickLeavesPerYear?: number | null;
+  paidCasualLeavesPerYear?: number | null;
   scheduledBreaks?: Array<{
     id: string;
     name: string;
@@ -39,8 +45,12 @@ function serializeWorkspace(location: {
     capacity: location.capacity ?? 0,
     lateThresholdMinutes: location.lateThresholdMinutes ?? 15,
     weekendDays: Array.isArray(location.weekendDays) ? location.weekendDays : [5, 6],
+    remoteWorkAllowed: location.remoteWorkAllowed ?? true,
     remoteDaysPerWeek: location.remoteDaysPerWeek ?? 2,
     requireManagerApproval: location.requireManagerApproval ?? true,
+    paidLeaveEnabled: location.paidLeaveEnabled ?? false,
+    paidSickLeavesPerYear: location.paidSickLeavesPerYear ?? 0,
+    paidCasualLeavesPerYear: location.paidCasualLeavesPerYear ?? 0,
     scheduledBreaks: Array.isArray(location.scheduledBreaks) ? location.scheduledBreaks : [],
   };
 }
@@ -54,12 +64,22 @@ async function createUniqueInviteCode() {
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const code = createInviteCode();
     const existing = await Location.findOne({ inviteCode: code }).select("_id").lean();
-    if (!existing) {
-      return code;
-    }
+    if (!existing) return code;
   }
 
   throw new Error("Failed to generate a unique invite code");
+}
+
+async function getCurrentContext(session: { user: { id: string; activeMembershipId?: string | null; organizationId?: string | null; locationId?: string | null } }) {
+  const user = await User.findById(session.user.id).select("activeMembershipId organizationId locationId role");
+  if (!user) return null;
+
+  return resolveMembershipContext({
+    userId: user._id,
+    activeMembershipId: user.activeMembershipId ?? session.user.activeMembershipId,
+    legacyOrganizationId: user.organizationId ?? session.user.organizationId,
+    legacyLocationId: user.locationId ?? session.user.locationId,
+  });
 }
 
 export async function GET() {
@@ -69,15 +89,16 @@ export async function GET() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (!session.user.locationId) {
-      return NextResponse.json({ workspace: null });
+    await connectDB();
+    const context = await getCurrentContext(session);
+
+    if (!context?.locationId) {
+      return NextResponse.json({ workspace: null, membership: null });
     }
 
-    await connectDB();
-
-    const location = await Location.findById(session.user.locationId);
+    const location = await Location.findById(context.locationId);
     if (!location) {
-      return NextResponse.json({ workspace: null });
+      return NextResponse.json({ workspace: null, membership: null });
     }
 
     if (!location.inviteCode) {
@@ -87,6 +108,15 @@ export async function GET() {
 
     return NextResponse.json({
       workspace: serializeWorkspace(location),
+      membership: context.membershipId
+        ? {
+            id: context.membershipId,
+            role: context.role,
+            status: context.status,
+            organizationId: context.organizationId,
+            locationId: context.locationId,
+          }
+        : null,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to load workspace";
@@ -97,7 +127,15 @@ export async function GET() {
 export async function PATCH(req: Request) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session?.user.locationId || !["manager", "superadmin"].includes(session.user.role)) {
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    await connectDB();
+    const context = await getCurrentContext(session);
+    const effectiveRole = session.user.systemRole === "superadmin" ? "superadmin" : context?.role ?? session.user.role;
+
+    if (!context?.locationId || !["manager", "superadmin"].includes(effectiveRole)) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -124,10 +162,8 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
-    await connectDB();
-
     const location = await Location.findByIdAndUpdate(
-      session.user.locationId,
+      context.locationId,
       {
         officeStartTime: normalized.data.officeStartTime,
         officeEndTime: normalized.data.officeEndTime,
