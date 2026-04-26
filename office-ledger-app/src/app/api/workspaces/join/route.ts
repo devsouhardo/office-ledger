@@ -19,13 +19,29 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const effectiveRole = session.user.effectiveRole ?? session.user.role;
+    if (session.user.systemRole === "superadmin" || effectiveRole === "manager") {
+      return NextResponse.json(
+        { error: "Manager accounts must create a workspace instead of joining with an invite code." },
+        { status: 403 },
+      );
+    }
+
     const { inviteCode, department, designation, joiningDate } = await req.json();
     const normalizedCode = String(inviteCode ?? "").trim().toUpperCase();
     const normalizedDepartment = typeof department === "string" ? department.trim() : "";
     const normalizedDesignation = typeof designation === "string" ? designation.trim() : "";
+    const normalizedJoiningDate = typeof joiningDate === "string" ? joiningDate.trim() : "";
 
     if (normalizedCode.length !== 6) {
       return NextResponse.json({ error: "Invite code must be exactly 6 characters" }, { status: 400 });
+    }
+
+    if (!normalizedDepartment || !normalizedDesignation || !normalizedJoiningDate) {
+      return NextResponse.json(
+        { error: "Department, designation, and joining date are required." },
+        { status: 400 },
+      );
     }
 
     await connectDB();
@@ -50,7 +66,7 @@ export async function POST(req: Request) {
         status: "active",
         department: normalizedDepartment || undefined,
         designation: normalizedDesignation || undefined,
-        joiningDate: parseOptionalDate(joiningDate),
+        joiningDate: parseOptionalDate(normalizedJoiningDate),
         createdBy: user._id,
       },
       { new: true, upsert: true, setDefaultsOnInsert: true },

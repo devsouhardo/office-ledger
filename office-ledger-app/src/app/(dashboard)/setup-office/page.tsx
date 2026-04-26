@@ -20,6 +20,18 @@ const dayOptions: Array<{ value: WeekendDay; label: string }> = [
   { value: 6, label: "Sat" },
 ];
 
+type WorkspaceSessionPayload = {
+  id: string;
+  organizationId: string;
+  membershipId?: string | null;
+  role?: "manager" | "employee" | null;
+  name: string;
+  address: string;
+  timezone: string;
+  inviteCode: string;
+  capacity?: number | null;
+};
+
 export default function SetupOfficePage() {
   const { data: session, status, update } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
@@ -74,7 +86,7 @@ export default function SetupOfficePage() {
     });
   };
 
-  const syncWorkspaceToClient = async (workspace: any) => {
+  const syncWorkspaceToClient = async (workspace: WorkspaceSessionPayload) => {
     setSnapshot((current) => ({
       ...current,
       office: {
@@ -173,8 +185,16 @@ export default function SetupOfficePage() {
     setLoading(true);
 
     const normalizedCode = joinForm.inviteCode.trim().toUpperCase();
+    const normalizedDepartment = joinForm.department.trim();
+    const normalizedDesignation = joinForm.designation.trim();
+    const normalizedJoiningDate = joinForm.joiningDate.trim();
     if (normalizedCode.length !== 6) {
       setError("Invite code must be exactly 6 characters.");
+      setLoading(false);
+      return;
+    }
+    if (!normalizedDepartment || !normalizedDesignation || !normalizedJoiningDate) {
+      setError("Department, designation, and joining date are required.");
       setLoading(false);
       return;
     }
@@ -185,9 +205,9 @@ export default function SetupOfficePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           inviteCode: normalizedCode,
-          department: joinForm.department,
-          designation: joinForm.designation,
-          joiningDate: joinForm.joiningDate,
+          department: normalizedDepartment,
+          designation: normalizedDesignation,
+          joiningDate: normalizedJoiningDate,
         }),
       });
 
@@ -233,25 +253,25 @@ export default function SetupOfficePage() {
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="input-shell">
                   <label className="input-label">Company name</label>
-                  <input className="input-control" value={createForm.companyName} onChange={(event) => updateCreateForm({ companyName: event.target.value })} placeholder="Acme Operations Ltd." />
+                  <input required className="input-control" value={createForm.companyName} onChange={(event) => updateCreateForm({ companyName: event.target.value })} placeholder="Acme Operations Ltd." />
                 </div>
                 <div className="input-shell">
                   <label className="input-label">Billing email</label>
-                  <input className="input-control" type="email" value={createForm.billingEmail} onChange={(event) => updateCreateForm({ billingEmail: event.target.value })} placeholder={session?.user?.email ?? "admin@company.com"} />
+                  <input required className="input-control" type="email" value={createForm.billingEmail} onChange={(event) => updateCreateForm({ billingEmail: event.target.value })} placeholder={session?.user?.email ?? "admin@company.com"} />
                 </div>
                 <div className="input-shell">
                   <label className="input-label">Workspace name</label>
-                  <input className="input-control" value={createForm.workspaceName} onChange={(event) => updateCreateForm({ workspaceName: event.target.value })} placeholder="Dhaka HQ" />
+                  <input required className="input-control" value={createForm.workspaceName} onChange={(event) => updateCreateForm({ workspaceName: event.target.value })} placeholder="Dhaka HQ" />
                 </div>
                 <div className="input-shell">
                   <label className="input-label">Timezone</label>
-                  <input className="input-control" value={createForm.timezone} onChange={(event) => updateCreateForm({ timezone: event.target.value })} placeholder="Asia/Dhaka" />
+                  <input required className="input-control" value={createForm.timezone} onChange={(event) => updateCreateForm({ timezone: event.target.value })} placeholder="Asia/Dhaka" />
                 </div>
               </div>
 
               <div className="input-shell">
                 <label className="input-label">Workspace address</label>
-                <textarea className="input-control min-h-24 resize-y" value={createForm.address} onChange={(event) => updateCreateForm({ address: event.target.value })} placeholder="House 14, Road 7, Banani, Dhaka" />
+                <textarea required className="input-control min-h-24 resize-y" value={createForm.address} onChange={(event) => updateCreateForm({ address: event.target.value })} placeholder="House 14, Road 7, Banani, Dhaka" />
               </div>
 
               <div className="surface-muted space-y-4 p-4">
@@ -338,11 +358,13 @@ export default function SetupOfficePage() {
           </SectionCard>
         ) : null}
 
+        {!isManager ? (
         <SectionCard title="Join existing company" description="Employee ID is intentionally not asked here. A manager assigns it later.">
           <form onSubmit={handleJoin} className="space-y-4">
             <div className="input-shell">
               <label className="input-label">Invite code</label>
               <input
+                required
                 className="input-control text-center text-lg font-semibold tracking-[0.35em] uppercase"
                 value={joinForm.inviteCode}
                 onChange={(event) => setJoinForm((current) => ({ ...current, inviteCode: event.target.value.toUpperCase() }))}
@@ -353,16 +375,16 @@ export default function SetupOfficePage() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="input-shell">
                 <label className="input-label">Department</label>
-                <input className="input-control" value={joinForm.department} onChange={(event) => setJoinForm((current) => ({ ...current, department: event.target.value }))} placeholder="Operations" />
+                <input required className="input-control" value={joinForm.department} onChange={(event) => setJoinForm((current) => ({ ...current, department: event.target.value }))} placeholder="Operations" />
               </div>
               <div className="input-shell">
                 <label className="input-label">Designation</label>
-                <input className="input-control" value={joinForm.designation} onChange={(event) => setJoinForm((current) => ({ ...current, designation: event.target.value }))} placeholder="Accounts Executive" />
+                <input required className="input-control" value={joinForm.designation} onChange={(event) => setJoinForm((current) => ({ ...current, designation: event.target.value }))} placeholder="Accounts Executive" />
               </div>
             </div>
             <div className="input-shell">
               <label className="input-label">Joining date</label>
-              <input className="input-control" type="date" value={joinForm.joiningDate} onChange={(event) => setJoinForm((current) => ({ ...current, joiningDate: event.target.value }))} />
+              <input required className="input-control" type="date" value={joinForm.joiningDate} onChange={(event) => setJoinForm((current) => ({ ...current, joiningDate: event.target.value }))} />
             </div>
             <button disabled={loading} className="cta-primary w-full">
               <KeyRound className="h-4 w-4" />
@@ -372,6 +394,7 @@ export default function SetupOfficePage() {
             {error ? <p className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</p> : null}
           </form>
         </SectionCard>
+        ) : null}
       </div>
 
       <SectionCard title="Workspace profile" description="This card updates after a company is created or joined.">

@@ -11,6 +11,13 @@ export type ResolvedMembershipContext = {
 };
 
 type IdLike = string | mongoose.Types.ObjectId | null | undefined;
+type MembershipRecord = {
+  _id: mongoose.Types.ObjectId;
+  organizationId: mongoose.Types.ObjectId;
+  locationId: mongoose.Types.ObjectId;
+  role: "manager" | "employee";
+  status: string;
+};
 
 function asObjectId(value: IdLike) {
   const stringValue = value?.toString();
@@ -19,7 +26,7 @@ function asObjectId(value: IdLike) {
     : null;
 }
 
-function serializeMembership(membership: any): ResolvedMembershipContext {
+function serializeMembership(membership: MembershipRecord): ResolvedMembershipContext {
   return {
     membershipId: membership._id.toString(),
     organizationId: membership.organizationId.toString(),

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
 /*
  * One-time migration helper for the Membership onboarding refactor.
  * Run manually on a branch/test database first:
@@ -51,7 +52,7 @@ async function main() {
   try {
     await User.collection.dropIndex("employeeId_1");
     console.log("Dropped old global employeeId index from users.");
-  } catch (error) {
+  } catch {
     console.log("No old global employeeId index to drop, continuing.");
   }
 
