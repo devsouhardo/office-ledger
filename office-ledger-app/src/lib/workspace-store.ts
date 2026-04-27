@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 
 export type AttendanceStatus = "present" | "late" | "remote" | "on_leave" | "absent";
+export type LeaveType = "paid" | "sick" | "casual" | "unpaid";
 export type TaskStatus = "backlog" | "todo" | "in_progress" | "done" | "blocked";
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
 export type ComplaintStatus = "new" | "reviewing" | "resolved";
@@ -27,6 +28,7 @@ export interface AttendanceRecord {
   userId: string;
   userName: string;
   status: AttendanceStatus;
+  leaveType?: LeaveType;
   checkIn?: string;
   checkOut?: string;
   note?: string;

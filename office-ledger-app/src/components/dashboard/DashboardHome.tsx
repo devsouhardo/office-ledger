@@ -787,7 +787,7 @@ Issues: ${openIssues} open`;
           </button>
         </div>
 
-        <div className="mt-5 flex flex-1 flex-col rounded-[24px] bg-slate-950 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <div className="mt-5 flex flex-1 flex-col rounded-[24px] bg-[linear-gradient(135deg,rgba(17,17,34,0.96)_0%,rgba(50,52,103,0.95)_44%,rgba(10,88,92,0.9)_100%)] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-emerald-300/80">Preview</p>
             <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-200">
@@ -872,7 +872,7 @@ Issues: ${openIssues} open`;
           </div>
         </div>
 
-        <div className="rounded-[28px] bg-slate-950 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-6">
+        <div className="rounded-[28px] bg-[linear-gradient(135deg,rgba(17,17,34,0.96)_0%,rgba(50,52,103,0.95)_44%,rgba(10,88,92,0.9)_100%)] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-6">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-emerald-300/80">Preview</p>

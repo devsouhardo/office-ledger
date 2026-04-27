@@ -5,11 +5,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import {
+  ChevronsLeft,
+  ChevronsRight,
   Flag,
   LogOut,
   Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
   Waypoints,
   X,
 } from "lucide-react";
@@ -27,6 +27,7 @@ import { BrandMark } from "@/components/app/brand-mark";
 import toast from "react-hot-toast";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
+const HEADER_NAV_TARGETS = new Set(["/daily-tracker", "/schedule", "/taskboard"]);
 
 function matchesPath(currentPath: string, href: string) {
   if (href === "/") {
@@ -92,12 +93,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
-  const role = session?.user?.role;
+  const role = session?.user?.effectiveRole ?? session?.user?.role;
   const currentUserId = session?.user?.id;
   const currentLocationId = session?.user?.locationId;
+  const currentMembershipId = session?.user?.activeMembershipId;
+  const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
 
-  const requiresWorkspaceSetup = role === "manager" && !currentLocationId;
-  const requiresWorkspaceJoin = role === "employee" && !currentLocationId;
+  const requiresWorkspaceSetup = role === "manager" && !hasWorkspaceContext;
+  const requiresWorkspaceJoin = role === "employee" && !hasWorkspaceContext;
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -137,7 +140,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated") return;
 
-    if (!currentLocationId) {
+    if (!hasWorkspaceContext) {
       setSnapshot((current) => {
         const nextJoinedUserIds = currentUserId
           ? current.joinedUserIds.filter((id) => id !== currentUserId)
@@ -225,7 +228,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     void syncWorkspace();
     const interval = window.setInterval(() => { void syncWorkspace(); }, 15000);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [currentLocationId, currentUserId, isPublicRoute, setSnapshot, status]);
+  }, [currentLocationId, currentUserId, hasWorkspaceContext, isPublicRoute, setSnapshot, status]);
 
   useEffect(() => {
     if (!isPublicRoute && (requiresWorkspaceSetup || requiresWorkspaceJoin) && pathname !== "/setup-office") {
@@ -297,9 +300,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const currentItem = getNavigationItem(pathname);
   const dashboardNav = getDashboardNavForRole(role);
-  const navItems = requiresWorkspaceSetup || requiresWorkspaceJoin
+  const availableNavItems = requiresWorkspaceSetup || requiresWorkspaceJoin
     ? dashboardNav.filter((item) => item.href === "/setup-office")
     : dashboardNav.filter((item) => item.href !== "/setup-office");
+  const headerNavItems = availableNavItems.filter((item) => HEADER_NAV_TARGETS.has(item.href));
+  const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices");
   const workspaceName = snapshot.office.name || "No workspace yet";
   const workspaceAddress = snapshot.office.address || "Create a workspace to add address details";
   const accountName = session?.user?.name ?? "Workspace user";
@@ -326,24 +331,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           }`}
           style={{ boxShadow: "2px 0 30px rgba(30, 41, 59, 0.28)" }}
         >
-          {/* Header section with Toggle moved to Top */}
-          <div className={`relative mb-7 flex items-center ${collapsed ? "flex-col gap-4" : "justify-between pr-2"}`}>
+          {/* Header section */}
+          <div className={`relative mb-7 flex items-center ${collapsed ? "justify-center" : ""}`}>
             <BrandMark compact={collapsed} href={dashboardHref} />
-            <button
-              type="button"
-              onClick={toggleCollapsed}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg text-[#d4eef7]/75 hover:bg-white/10 hover:text-white transition-colors ${collapsed ? "" : ""}`}
-            >
-              {collapsed ? (
-                <PanelLeftOpen className="h-5 w-5" />
-              ) : (
-                <PanelLeftClose className="h-5 w-5" />
-              )}
-            </button>
           </div>
 
-          <div className={`space-y-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
+          <div className={`shrink-0 space-y-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
             {!collapsed && role !== "superadmin" && (
               <div className="rounded-2xl border border-white/10 bg-[linear-gradient(135deg,rgba(255,255,255,0.08)_0%,rgba(170,221,238,0.10)_52%,rgba(255,170,0,0.10)_100%)] px-4 py-4 text-white shadow-[0_20px_44px_-22px_rgba(0,0,0,0.55)] animate-fade-in-up">
                 <div className="flex items-center justify-between gap-2">
@@ -351,9 +344,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                     <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#d4eef7]/80">Live workspace</p>
                     <h2 className="font-display truncate text-xl tracking-[-0.04em]">{workspaceName}</h2>
                   </div>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10">
-                    <Waypoints className="h-4 w-4 text-[#aaddee]" />
-                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleCollapsed}
+                    title="Collapse sidebar"
+                    aria-label="Collapse sidebar"
+                    aria-expanded="true"
+                    className="group relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-[#aaddee] shadow-[0_10px_28px_-16px_rgba(0,0,0,0.7)] ring-1 ring-white/10 transition hover:-translate-y-0.5 hover:bg-slate-950 hover:text-[#d4eef7] hover:ring-[#aaddee]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#aaddee] focus-visible:ring-offset-2 focus-visible:ring-offset-[#2f315c] active:scale-95"
+                  >
+                    <span className="absolute inset-0 rounded-2xl bg-[#aaddee]/20 opacity-0 blur-sm transition group-hover:opacity-100" />
+                    <span className="absolute inset-0 rounded-2xl ring-1 ring-[#aaddee]/25 animate-pulse" />
+                    <Waypoints className="relative h-4 w-4 text-[#aaddee]" />
+                    <span className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-slate-950 text-[#d4eef7] ring-1 ring-white/15 transition group-hover:bg-[#aaddee] group-hover:text-slate-950">
+                      <ChevronsLeft className="h-3 w-3" />
+                    </span>
+                  </button>
                 </div>
                 <div className="mt-4 space-y-2 text-xs text-slate-300">
                   <div className="flex items-center justify-between gap-2">
@@ -377,17 +382,26 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             )}
 
             {collapsed && role !== "superadmin" && (
-              <div
-                title={workspaceName}
-                className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-950 shadow-[0_6px_16px_-4px_rgba(15,23,42,0.6)]"
+              <button
+                type="button"
+                onClick={toggleCollapsed}
+                title="Expand sidebar"
+                aria-label="Expand sidebar"
+                aria-expanded="false"
+                className="group relative flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-[#aaddee] shadow-[0_6px_16px_-4px_rgba(15,23,42,0.6)] ring-1 ring-[#aaddee]/20 transition hover:-translate-y-0.5 hover:bg-white/10 hover:text-[#d4eef7] hover:ring-[#aaddee]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#aaddee] focus-visible:ring-offset-2 focus-visible:ring-offset-[#252746] active:scale-95"
               >
-                <Waypoints className="h-4 w-4 text-[#aaddee]" />
-              </div>
+                <span className="absolute inset-0 rounded-2xl bg-[#aaddee]/20 opacity-0 blur-sm transition group-hover:opacity-100" />
+                <span className="absolute inset-0 rounded-2xl ring-1 ring-[#aaddee]/25 animate-pulse" />
+                <Waypoints className="relative h-4 w-4 text-[#aaddee]" />
+                <span className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-[#aaddee] text-slate-950 ring-1 ring-white/15 transition group-hover:bg-white">
+                  <ChevronsRight className="h-3 w-3" />
+                </span>
+              </button>
             )}
           </div>
 
           {/* Nav items */}
-          <nav className="mt-7 flex-1 space-y-1">
+          <nav className="mt-7 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
             {navItems.map((item) => (
               <SidebarNavItem
                 key={item.href}
@@ -399,7 +413,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </nav>
 
           {/* Bottom section (cleans up icons here) */}
-          <div className="space-y-2 border-t border-white/10 pt-4">
+          <div className="shrink-0 space-y-2 border-t border-white/10 pt-4">
             {!collapsed && (
               <div className="rounded-xl border border-white/10 bg-white/6 px-3 py-3 backdrop-blur-md">
                 <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/55">Signed in as</p>
@@ -424,10 +438,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Top header bar */}
           <header className="sticky top-0 z-40 border-b border-white/10 bg-[linear-gradient(90deg,rgba(50,52,103,0.97)_0%,rgba(65,54,99,0.95)_52%,rgba(10,88,92,0.92)_100%)] backdrop-blur-2xl" style={{ boxShadow: "0 12px 28px -18px rgba(50, 52, 103, 0.65)" }}>
-            <div className="flex items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+            <div className="flex items-center gap-3 px-4 py-4 sm:px-6 lg:gap-4 lg:px-8">
 
               {/* Mobile: Drawer Trigger + logo */}
-              <div className="flex items-center gap-3 lg:hidden">
+              <div className="flex shrink-0 items-center gap-3 lg:hidden">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
@@ -440,7 +454,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </div>
 
               {/* Desktop: page title */}
-              <div className="hidden min-w-0 flex-1 lg:block">
+              <div className="hidden min-w-0 shrink-0 lg:block">
                 <p className="text-[10px] font-bold uppercase tracking-[0.32em] text-[#d4eef7]/85">
                   {requiresWorkspaceSetup || requiresWorkspaceJoin ? "Workspace setup required" : "Live operations"}
                 </p>
@@ -451,8 +465,44 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               </div>
 
+              {headerNavItems.length > 0 && (
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div className="hidden h-10 w-px shrink-0 bg-white/14 lg:block" aria-hidden="true" />
+                  <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+                  {headerNavItems.map((item) => {
+                    const active = matchesPath(pathname, item.href);
+                    const Icon = item.icon;
+
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        aria-current={active ? "page" : undefined}
+                        className={`sidebar-nav-item shrink-0 whitespace-nowrap ${
+                          active
+                            ? "sidebar-nav-item-active"
+                            : ""
+                        }`}
+                      >
+                        <span
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all ${
+                            active
+                              ? "bg-[linear-gradient(135deg,#6c5ba4_0%,#2aaad5_55%,#0f848a_100%)] text-white shadow-[0_6px_16px_-4px_rgba(108,91,164,0.45)]"
+                              : "bg-white/8 text-[#d4eef7]/80"
+                          }`}
+                        >
+                          <Icon className="h-[18px] w-[18px]" />
+                        </span>
+                        <span>{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                  </nav>
+                </div>
+              )}
+
               {/* Right actions */}
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {hasUnseenNotices && (
                   <Link
                     href="/notices"
@@ -494,7 +544,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           />
 
           {/* Sidebar */}
-          <aside className="absolute bottom-0 left-0 top-0 w-[280px] animate-slide-right flex flex-col bg-[linear-gradient(180deg,rgba(17,17,34,0.98)_0%,rgba(50,52,103,0.96)_38%,rgba(65,54,99,0.94)_68%,rgba(10,88,92,0.9)_100%)] p-6 shadow-2xl border-r border-white/10">
+          <aside className="absolute bottom-0 left-0 top-0 flex w-[280px] flex-col overflow-hidden border-r border-white/10 bg-[linear-gradient(180deg,rgba(17,17,34,0.98)_0%,rgba(50,52,103,0.96)_38%,rgba(65,54,99,0.94)_68%,rgba(10,88,92,0.9)_100%)] p-6 shadow-2xl animate-slide-right">
             <div className="mb-8 flex items-center justify-between">
               <BrandMark href={dashboardHref} />
               <button
@@ -506,7 +556,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            <nav className="flex-1 space-y-2">
+            <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
               {navItems.map((item) => (
                 <SidebarNavItem
                   key={item.href}

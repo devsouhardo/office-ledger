@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
+import { deactivateMembershipForLocation, upsertManagerMembership } from "@/lib/membership-sync";
 import { Location } from "@/models/Location";
 import { User } from "@/models/User";
 
@@ -47,7 +48,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Office not found." }, { status: 404 });
     }
 
-    const managerUser = await User.findById(normalizedManagerId).select("_id organizationId role locationId");
+    const managerUser = await User.findById(normalizedManagerId).select("_id organizationId role locationId employeeId");
     if (!managerUser || managerUser.role !== "manager") {
       return NextResponse.json({ error: "Manager account not found." }, { status: 404 });
     }
@@ -76,14 +77,32 @@ export async function PATCH(
     await location.save();
 
     if (previousManagerId !== normalizedManagerId) {
+      const previousMembership = await deactivateMembershipForLocation({
+        userId: previousManagerId,
+        locationId: location._id,
+        status: "inactive",
+      });
+
       await User.findByIdAndUpdate(previousManagerId, {
-        $unset: { locationId: 1 },
+        $unset: {
+          locationId: 1,
+          ...(previousMembership ? { activeMembershipId: 1 } : {}),
+        },
       });
     }
+
+    const membership = await upsertManagerMembership({
+      userId: normalizedManagerId,
+      organizationId: managerUser.organizationId,
+      locationId: location._id,
+      employeeId: managerUser.employeeId,
+      actedByUserId: session.user.id,
+    });
 
     await User.findByIdAndUpdate(normalizedManagerId, {
       organizationId: managerUser.organizationId,
       locationId: location._id,
+      activeMembershipId: membership._id,
     });
 
     return NextResponse.json({

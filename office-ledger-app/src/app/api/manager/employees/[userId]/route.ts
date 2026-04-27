@@ -8,6 +8,7 @@ import { Attendance } from "@/models/Attendance";
 import { Complaint } from "@/models/Complaint";
 import { Location } from "@/models/Location";
 import { Meeting } from "@/models/Meeting";
+import { Membership } from "@/models/Membership";
 import { Task } from "@/models/Task";
 import { User } from "@/models/User";
 
@@ -84,8 +85,9 @@ export async function GET(
       _id: userId,
       locationId: session.user.locationId,
       role: "employee",
+      isActive: { $ne: false },
     })
-      .select("employeeId name designation department createdAt phone email")
+      .select("employeeId name designation department joiningDate createdAt phone email")
       .lean();
 
     if (!employee) {
@@ -204,7 +206,8 @@ export async function GET(
       updatedAt: record.updatedAt.toISOString(),
     }));
 
-    const tenure = getEmploymentTenure(employee.createdAt ?? null);
+    const resolvedJoiningDate = employee.joiningDate ?? employee.createdAt ?? null;
+    const tenure = getEmploymentTenure(resolvedJoiningDate);
 
     const payload: EmployeeProfileResponse = {
       employee: {
@@ -215,7 +218,7 @@ export async function GET(
         contactNumber: normalizeTextField(employee.phone),
         department: normalizeTextField(employee.department),
         designation: normalizeTextField(employee.designation),
-        joiningDate: employee.createdAt ? new Date(employee.createdAt).toISOString() : null,
+        joiningDate: resolvedJoiningDate ? new Date(resolvedJoiningDate).toISOString() : null,
       },
       employment: {
         monthsSinceJoined: tenure.months,
@@ -267,6 +270,63 @@ export async function GET(
     return NextResponse.json(payload);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Failed to load employee profile.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  context: { params: Promise<{ userId: string }> },
+) {
+  try {
+    const session = await getServerSession(authOptions);
+
+    if (!session?.user.locationId || !isManagerRole(session.user.role)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { userId } = await context.params;
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return NextResponse.json({ error: "Employee not found." }, { status: 404 });
+    }
+
+    await connectDB();
+
+    const employee = await User.findOne(
+      {
+        _id: userId,
+        locationId: session.user.locationId,
+        role: "employee",
+        isActive: { $ne: false },
+      })
+      .select("_id name email")
+      .lean();
+
+    if (!employee) {
+      return NextResponse.json({ error: "Employee not found." }, { status: 404 });
+    }
+
+    await Promise.all([
+      User.findByIdAndUpdate(employee._id, {
+        $set: { isActive: false },
+        $unset: { locationId: "", organizationId: "", activeMembershipId: "" },
+      }),
+      Membership.updateMany(
+        { userId: employee._id, locationId: session.user.locationId, status: { $ne: "left" } },
+        { $set: { status: "left", leftAt: new Date() } },
+      ),
+    ]);
+
+    return NextResponse.json({
+      message: "Employee profile deleted and login access disabled.",
+      employee: {
+        userId: employee._id.toString(),
+        name: employee.name,
+        email: employee.email,
+      },
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Failed to delete employee profile.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

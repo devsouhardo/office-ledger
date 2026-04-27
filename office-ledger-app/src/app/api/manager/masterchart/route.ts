@@ -47,6 +47,7 @@ export async function GET(request: NextRequest) {
     const baseQuery: Record<string, unknown> = {
       locationId: session.user.locationId,
       role: "employee",
+      isActive: { $ne: false },
     };
     const query: Record<string, unknown> = { ...baseQuery };
 
@@ -72,7 +73,7 @@ export async function GET(request: NextRequest) {
 
     const [employees, totalItems, totalEmployees, departments, designations] = await Promise.all([
       User.find(query)
-        .select("employeeId name designation department createdAt phone email")
+        .select("employeeId name designation department joiningDate createdAt phone email")
         .sort({ name: 1, employeeId: 1 })
         .skip(skip)
         .limit(pageSize)
@@ -90,7 +91,11 @@ export async function GET(request: NextRequest) {
         name: employee.name,
         designation: normalizeTextField(employee.designation),
         department: normalizeTextField(employee.department),
-        joiningDate: employee.createdAt ? new Date(employee.createdAt).toISOString() : null,
+        joiningDate: employee.joiningDate
+          ? new Date(employee.joiningDate).toISOString()
+          : employee.createdAt
+            ? new Date(employee.createdAt).toISOString()
+            : null,
         contactNumber: normalizeTextField(employee.phone),
         email: employee.email,
       })),

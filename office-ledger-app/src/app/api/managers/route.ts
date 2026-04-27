@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
+import { Membership } from "@/models/Membership";
 import { Organization } from "@/models/Organization";
 import { User } from "@/models/User";
 
@@ -99,7 +100,7 @@ export async function POST(req: Request) {
     const normalizedName = typeof name === "string" ? name.trim() : "";
     const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
     const normalizedPassword = typeof password === "string" ? password : "";
-    const normalizedEmployeeId = typeof employeeId === "string" ? employeeId.trim() : "";
+    const normalizedEmployeeId = typeof employeeId === "string" ? employeeId.trim().toUpperCase() : "";
     const normalizedOrganizationId = normalizeOptionalObjectId(organizationId);
 
     if (!normalizedName || !normalizedEmail || !normalizedPassword || !normalizedEmployeeId) {
@@ -128,12 +129,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Organization not found." }, { status: 404 });
     }
 
-    const existingUser = await User.findOne({
-      $or: [{ email: normalizedEmail }, { employeeId: normalizedEmployeeId }],
-    }).select("_id");
+    const [existingEmailUser, existingOrganizationUser, existingOrganizationMembership] = await Promise.all([
+      User.findOne({ email: normalizedEmail }).select("_id"),
+      User.findOne({
+        organizationId: normalizedOrganizationId,
+        employeeId: normalizedEmployeeId,
+      }).select("_id"),
+      Membership.findOne({
+        organizationId: normalizedOrganizationId,
+        employeeId: normalizedEmployeeId,
+      }).select("_id"),
+    ]);
 
-    if (existingUser) {
-      return NextResponse.json({ error: "A user with this email or employee ID already exists." }, { status: 409 });
+    if (existingEmailUser || existingOrganizationUser || existingOrganizationMembership) {
+      return NextResponse.json(
+        { error: "A user with this email or employee ID already exists in this organization." },
+        { status: 409 },
+      );
     }
 
     const hashedPassword = await bcrypt.hash(normalizedPassword, 12);
@@ -159,7 +171,10 @@ export async function POST(req: Request) {
     }, { status: 201 });
   } catch (error: unknown) {
     if (typeof error === "object" && error && "code" in error && error.code === 11000) {
-      return NextResponse.json({ error: "A user with this email or employee ID already exists." }, { status: 409 });
+      return NextResponse.json(
+        { error: "A user with this email or employee ID already exists in this organization." },
+        { status: 409 },
+      );
     }
 
     return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });

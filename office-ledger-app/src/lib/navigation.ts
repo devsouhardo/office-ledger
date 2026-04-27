@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  BarChart3,
   BellRing,
   BriefcaseBusiness,
   CalendarClock,
@@ -81,6 +82,15 @@ export const DASHBOARD_NAV: NavigationItem[] = [
     shortLabel: "Tracker",
     icon: ClipboardCheck,
     accent: "from-sky-500/20 to-cyan-400/20",
+    mobile: true,
+    roles: ["manager"],
+  },
+  {
+    href: "/performance-index",
+    label: "Performance Index",
+    shortLabel: "Ranking",
+    icon: BarChart3,
+    accent: "from-emerald-500/20 to-cyan-400/20",
     mobile: true,
     roles: ["manager"],
   },

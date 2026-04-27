@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CalendarClock,
@@ -9,6 +10,7 @@ import {
   MapPinned,
   Phone,
   RefreshCw,
+  Trash2,
   UserRound,
 } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard } from "@/components/app/ui";
@@ -265,10 +267,12 @@ function ComplaintsTable({ rows }: { rows: EmployeeComplaintEntry[] }) {
 }
 
 export default function EmployeeProfileClient({ userId }: { userId: string }) {
+  const router = useRouter();
   const [response, setResponse] = useState<EmployeeProfileResponse>(EMPTY_RESPONSE);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -307,6 +311,36 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
     return () => controller.abort();
   }, [refreshKey, userId]);
 
+  const deleteEmployee = async () => {
+    const employeeName = response.employee.name || "this employee";
+    const confirmed = window.confirm(
+      `Delete ${employeeName}'s employee profile? This will remove the employee from manager reports and disable their login access.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setDeleting(true);
+      setErrorText("");
+
+      const apiResponse = await fetch(`/api/manager/employees/${userId}`, {
+        method: "DELETE",
+      });
+      const data = (await apiResponse.json()) as { error?: string };
+
+      if (!apiResponse.ok) {
+        throw new Error(data.error || "Failed to delete employee profile.");
+      }
+
+      router.push("/employee-masterchart");
+      router.refresh();
+    } catch (error: unknown) {
+      setErrorText(error instanceof Error ? error.message : "Failed to delete employee profile.");
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-[1500px] space-y-8">
       <PageHeader
@@ -336,22 +370,33 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
       <section className="overflow-hidden rounded-[34px] border border-[#c4bddb] bg-[linear-gradient(135deg,rgba(17,17,34,0.96)_0%,rgba(50,52,103,0.96)_38%,rgba(12,130,138,0.86)_100%)] p-6 text-white shadow-[0_30px_80px_-34px_rgba(17,17,34,0.7)] sm:p-7">
         <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
           <div className="space-y-5">
-            <div className="flex items-start gap-4">
-              <span className="flex h-14 w-14 items-center justify-center rounded-[22px] border border-white/15 bg-white/10 backdrop-blur-md">
-                <UserRound className="h-6 w-6" />
-              </span>
-              <div className="space-y-2">
-                <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-cyan-100/70">
-                  {response.employee.employeeId || "Employee record"}
-                </p>
-                <h1 className="font-display text-3xl tracking-[-0.05em] sm:text-4xl">
-                  {response.employee.name || "Loading employee"}
-                </h1>
-                <div className="flex flex-wrap gap-2 text-xs text-cyan-50/78">
-                  <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1">{response.employee.designation ?? "No designation"}</span>
-                  <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1">{response.employee.department ?? "No department"}</span>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 items-start gap-4">
+                <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[22px] border border-white/15 bg-white/10 backdrop-blur-md">
+                  <UserRound className="h-6 w-6" />
+                </span>
+                <div className="min-w-0 space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-cyan-100/70">
+                    {response.employee.employeeId || "Employee record"}
+                  </p>
+                  <h1 className="font-display text-3xl tracking-[-0.05em] sm:text-4xl">
+                    {response.employee.name || "Loading employee"}
+                  </h1>
+                  <div className="flex flex-wrap gap-2 text-xs text-cyan-50/78">
+                    <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1">{response.employee.designation ?? "No designation"}</span>
+                    <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1">{response.employee.department ?? "No department"}</span>
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-rose-200/30 bg-rose-500/12 px-4 py-2.5 text-sm font-bold text-rose-100 shadow-sm transition hover:bg-rose-500/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={loading || deleting || !response.employee.userId}
+                onClick={deleteEmployee}
+              >
+                <Trash2 className="h-4 w-4" />
+                {deleting ? "Deleting" : "Delete profile"}
+              </button>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
