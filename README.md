@@ -1,4 +1,4 @@
-# Office Ledger (testing)
+# Office Ledger (testing).
 
 Office Ledger is a Next.js application for office operations: attendance, notices, tasks, meetings, complaints, and workspace setup.
 
