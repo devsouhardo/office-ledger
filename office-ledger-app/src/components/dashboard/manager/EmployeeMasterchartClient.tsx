@@ -2,7 +2,8 @@
 
 import { useDeferredValue, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { RefreshCw, Search, Trash2 } from "lucide-react";
+import { useSession } from "next-auth/react";
+import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard } from "@/components/app/ui";
 import type { EmployeeMasterchartResponse, EmployeeMasterchartRow } from "@/lib/manager-reporting";
 import { formatDateLabel, PaginationControls } from "@/components/dashboard/manager/manager-report-ui";
@@ -28,15 +29,11 @@ const EMPTY_RESPONSE: EmployeeMasterchartResponse = {
 function MasterchartTable({
   rows,
   loading,
-  deletingUserId,
   onOpenEmployee,
-  onDeleteEmployee,
 }: {
   rows: EmployeeMasterchartRow[];
   loading: boolean;
-  deletingUserId: string | null;
   onOpenEmployee: (userId: string) => void;
-  onDeleteEmployee: (row: EmployeeMasterchartRow) => void;
 }) {
   if (loading) {
     return (
@@ -52,7 +49,7 @@ function MasterchartTable({
     return (
       <EmptyState
         title="No employees matched the active filters"
-        description="Adjust the search or filter controls to load another slice of the employee masterchart."
+        description="Adjust the search or filter controls to load another slice of the employee list."
       />
     );
   }
@@ -68,20 +65,22 @@ function MasterchartTable({
             <th className="pb-3 pr-4 font-semibold">Department</th>
             <th className="pb-3 pr-4 font-semibold">Joining date</th>
             <th className="pb-3 pr-4 font-semibold">Contact number</th>
+            <th className="pb-3 pr-4 font-semibold">Role</th>
+            <th className="pb-3 pr-4 font-semibold">Status</th>
             <th className="pb-3 font-semibold">Email</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100/80">
           {rows.map((row) => (
             <tr
-              key={row.userId}
+              key={row.membershipId ?? row.userId}
               tabIndex={0}
               role="button"
-              onClick={() => onOpenEmployee(row.userId)}
+              onClick={() => onOpenEmployee(row.membershipId ?? row.userId)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  onOpenEmployee(row.userId);
+                  onOpenEmployee(row.membershipId ?? row.userId);
                 }
               }}
               className="cursor-pointer transition-colors hover:bg-white/45 focus:outline-none focus:ring-2 focus:ring-[#5356ac]/35 focus:ring-inset"
@@ -94,23 +93,14 @@ function MasterchartTable({
               <td className="py-4 pr-4">{row.department ?? "Unassigned"}</td>
               <td className="py-4 pr-4 font-medium text-slate-700">{formatDateLabel(row.joiningDate)}</td>
               <td className="py-4 pr-4 font-medium text-slate-700">{row.contactNumber ?? "—"}</td>
+              <td className="py-4 pr-4">{row.isSupermanager ? "Organization owner" : row.role === "manager" ? "Manager" : "Employee"}</td>
+              <td className="py-4 pr-4 capitalize">{row.status ?? "active"}</td>
               <td className="py-4 text-slate-700">
                 <div className="flex min-w-[220px] items-center justify-between gap-3">
                   <span className="truncate">{row.email}</span>
-                  <button
-                    type="button"
-                    disabled={deletingUserId === row.userId}
-                    title={`Delete ${row.name}`}
-                    aria-label={`Delete ${row.name}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onDeleteEmployee(row);
-                    }}
-                    onKeyDown={(event) => event.stopPropagation()}
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500">
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
                 </div>
               </td>
             </tr>
@@ -123,21 +113,23 @@ function MasterchartTable({
 
 export default function EmployeeMasterchartClient() {
   const router = useRouter();
+  const { data: session } = useSession();
+  const canViewDeactivated = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
   const [response, setResponse] = useState<EmployeeMasterchartResponse>(EMPTY_RESPONSE);
   const [search, setSearch] = useState("");
   const [department, setDepartment] = useState("all");
   const [designation, setDesignation] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"active" | "pending" | "rejected" | "deactivated">("active");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const deferredSearch = useDeferredValue(search.trim());
 
   useEffect(() => {
     setPage(1);
-  }, [deferredSearch, department, designation, pageSize]);
+  }, [deferredSearch, department, designation, statusFilter, pageSize]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -163,6 +155,7 @@ export default function EmployeeMasterchartClient() {
         if (designation !== "all") {
           query.set("designation", designation);
         }
+        query.set("status", statusFilter);
 
         const response = await fetch(`/api/manager/masterchart?${query.toString()}`, {
           cache: "no-store",
@@ -171,7 +164,7 @@ export default function EmployeeMasterchartClient() {
         const data = (await response.json()) as EmployeeMasterchartResponse & { error?: string };
 
         if (!response.ok) {
-          throw new Error(data.error || "Failed to load employee masterchart.");
+          throw new Error(data.error || "Failed to load employee list.");
         }
 
         setResponse(data);
@@ -180,7 +173,7 @@ export default function EmployeeMasterchartClient() {
           return;
         }
 
-        setErrorText(error instanceof Error ? error.message : "Failed to load employee masterchart.");
+        setErrorText(error instanceof Error ? error.message : "Failed to load employee list.");
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
@@ -191,51 +184,24 @@ export default function EmployeeMasterchartClient() {
     void loadMasterchart();
 
     return () => controller.abort();
-  }, [deferredSearch, department, designation, page, pageSize, refreshKey]);
+  }, [deferredSearch, department, designation, statusFilter, page, pageSize, refreshKey]);
 
   const resetFilters = () => {
     setSearch("");
     setDepartment("all");
     setDesignation("all");
+    setStatusFilter("active");
     setPageSize(20);
     setPage(1);
   };
 
-  const deleteEmployee = async (row: EmployeeMasterchartRow) => {
-    const confirmed = window.confirm(
-      `Are you sure you want to delete ${row.name}'s employee profile?\n\nEmail: ${row.email}\n\nThis will remove the employee from manager reports and disable their login access.`,
-    );
-    if (!confirmed) {
-      return;
-    }
-
-    try {
-      setDeletingUserId(row.userId);
-      setErrorText("");
-
-      const apiResponse = await fetch(`/api/manager/employees/${row.userId}`, {
-        method: "DELETE",
-      });
-      const data = (await apiResponse.json()) as { error?: string };
-
-      if (!apiResponse.ok) {
-        throw new Error(data.error || "Failed to delete employee profile.");
-      }
-
-      setRefreshKey((current) => current + 1);
-    } catch (error: unknown) {
-      setErrorText(error instanceof Error ? error.message : "Failed to delete employee profile.");
-    } finally {
-      setDeletingUserId(null);
-    }
-  };
 
   return (
     <div className="mx-auto max-w-[1500px] space-y-8">
       <PageHeader
         eyebrow="Manager reporting"
-        title="Employee masterchart"
-        description="A manager-ready employee register with core HR identity, department, and contact fields. Use the filters to generate a focused masterchart for the current workspace."
+        title="Employees"
+        description="Manage active, pending, rejected, and deactivated memberships. Open a member profile to edit company information, review performance, or change access safely."
         actions={
           <button type="button" className="cta-secondary px-5 py-3" onClick={() => setRefreshKey((current) => current + 1)}>
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
@@ -244,8 +210,26 @@ export default function EmployeeMasterchartClient() {
         }
       />
 
+      <div className="flex flex-wrap gap-2">
+        {([
+          ["active", "Active"],
+          ["pending", "Pending"],
+          ["rejected", "Rejected"],
+          ...(canViewDeactivated ? [["deactivated", "Deactivated"] as const] : []),
+        ] as const).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className={statusFilter === value ? "cta-primary py-2.5 text-sm" : "cta-secondary py-2.5 text-sm"}
+            onClick={() => setStatusFilter(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       <SectionCard
-        title="Masterchart filters"
+        title="Search and filters"
         description="Search by employee ID, name, email, phone, department, or designation."
         className="border-[#c4bddb] bg-[linear-gradient(145deg,rgba(226,222,237,0.92)_0%,rgba(212,238,247,0.9)_100%)] shadow-[0_24px_54px_-34px_rgba(17,34,69,0.3)]"
         action={
@@ -303,7 +287,7 @@ export default function EmployeeMasterchartClient() {
       </SectionCard>
 
       <SectionCard
-        title="Masterchart records"
+        title="Employee list"
         description={`${response.summary.filteredEmployees} employees in view across ${response.filters.departments.length} departments.`}
         className="border-[#c4bddb] bg-[linear-gradient(145deg,rgba(226,222,237,0.92)_0%,rgba(240,239,246,0.9)_100%)] shadow-[0_24px_54px_-34px_rgba(17,34,69,0.3)]"
       >
@@ -316,9 +300,7 @@ export default function EmployeeMasterchartClient() {
         <MasterchartTable
           rows={response.data}
           loading={loading}
-          deletingUserId={deletingUserId}
-          onOpenEmployee={(userId) => router.push(`/employee-masterchart/${userId}`)}
-          onDeleteEmployee={deleteEmployee}
+          onOpenEmployee={(userId) => router.push(`/people/${userId}`)}
         />
 
         <PaginationControls

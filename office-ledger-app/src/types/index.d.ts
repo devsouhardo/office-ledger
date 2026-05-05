@@ -1,7 +1,7 @@
 export type UserRole = "superadmin" | "manager" | "employee";
 export type IntendedRole = "manager" | "employee";
 export type MembershipRole = "manager" | "employee";
-export type MembershipStatus = "active" | "pending" | "inactive" | "left";
+export type MembershipStatus = "active" | "pending" | "rejected" | "deactivated";
 
 export interface IUser {
   _id: string;
@@ -69,6 +69,7 @@ export interface IMembership {
   locationId: string;
   role: MembershipRole;
   status: MembershipStatus;
+  isSupermanager?: boolean;
   employeeId?: string;
   department?: string;
   designation?: string;
@@ -77,6 +78,11 @@ export interface IMembership {
   createdBy?: string;
   approvedBy?: string;
   approvedAt?: Date;
+  rejectedBy?: string;
+  rejectedAt?: Date;
+  deactivatedByMembershipId?: string;
+  deactivatedAt?: Date;
+  deactivationReason?: string;
   leftAt?: Date;
   createdAt: Date;
 }

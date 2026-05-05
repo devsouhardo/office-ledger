@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
-import { connectDB } from "@/lib/db";
+import { requireActiveMembership, requireManager } from "@/lib/membership-context";
 import { Task } from "@/models/Task";
+import { writeAuditLog } from "@/lib/audit-log";
+import { notifyActiveWorkspaceMembers } from "@/lib/notifications";
+import { safeErrorMessage } from "@/lib/format";
 
 const taskPriorities = new Set(["low", "medium", "high", "urgent"]);
 const taskStatuses = new Set(["backlog", "todo", "in_progress", "done", "blocked"]);
 
-function serializeTask(record: {
+type TaskLike = {
   _id: unknown;
   title: string;
   description?: string | null;
@@ -16,7 +17,11 @@ function serializeTask(record: {
   deadline: string;
   assignedToName: string;
   assignedByName: string;
-}) {
+  assignedToMembershipId?: { toString(): string } | null;
+  assignedByMembershipId?: { toString(): string } | null;
+};
+
+function serializeTask(record: TaskLike) {
   return {
     id: record._id?.toString(),
     title: record.title,
@@ -26,69 +31,90 @@ function serializeTask(record: {
     deadline: record.deadline,
     assignedToName: record.assignedToName,
     assignedByName: record.assignedByName,
+    assignedToMembershipId: record.assignedToMembershipId?.toString?.() ?? null,
+    assignedByMembershipId: record.assignedByMembershipId?.toString?.() ?? null,
   };
 }
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId) {
-      return NextResponse.json({ tasks: [] }, { status: session ? 200 : 401 });
+    const auth = await requireActiveMembership();
+    if (!auth.ok) return NextResponse.json({ tasks: [] }, { status: auth.status });
+
+    const isManager = auth.context.role === "manager" || auth.context.isSuperadmin;
+    const query: Record<string, unknown> = { locationId: auth.context.locationId, archivedAt: { $exists: false } };
+
+    if (!isManager) {
+      query.$or = [
+        { assignedToMembershipId: auth.context.membershipId },
+        { assignedToName: { $regex: new RegExp(auth.session.user.name ?? "", "i") } },
+        { assignedToName: "Workspace team" },
+      ];
     }
 
-    await connectDB();
-
-    const records = await Task.find({ locationId: session.user.locationId })
-      .sort({ deadline: 1, createdAt: -1 })
-      .limit(500);
-
+    const records = await Task.find(query).sort({ deadline: 1, createdAt: -1 }).limit(500);
     return NextResponse.json({ tasks: records.map(serializeTask) });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to load tasks";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to load tasks.") }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId || !["manager", "superadmin", "employee"].includes(session.user.role)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireManager();
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const { title, description, priority, status, deadline, assignedToName } = await req.json();
+    const { title, description, priority, status, deadline, assignedToName, assignedToMembershipId } = await req.json();
     const normalizedTitle = typeof title === "string" ? title.trim() : "";
     const normalizedDescription = typeof description === "string" ? description.trim() : "";
-    const normalizedPriority = String(priority ?? "");
-    const normalizedStatus = String(status ?? "");
+    const normalizedPriority = String(priority ?? "medium");
+    const normalizedStatus = String(status ?? "backlog");
     const normalizedDeadline = typeof deadline === "string" ? deadline.trim() : "";
-    const normalizedAssignedToName =
-      typeof assignedToName === "string" && assignedToName.trim() ? assignedToName.trim() : "Workspace team";
+    const normalizedAssignedToName = typeof assignedToName === "string" && assignedToName.trim() ? assignedToName.trim() : "Workspace team";
+    const normalizedAssignedToMembershipId = typeof assignedToMembershipId === "string" && assignedToMembershipId.trim() ? assignedToMembershipId.trim() : undefined;
 
-    if (!normalizedTitle || !normalizedDeadline) {
-      return NextResponse.json({ error: "Task title and deadline are required." }, { status: 400 });
-    }
-
-    if (!taskPriorities.has(normalizedPriority) || !taskStatuses.has(normalizedStatus)) {
-      return NextResponse.json({ error: "Task priority or status is invalid." }, { status: 400 });
-    }
-
-    await connectDB();
+    if (!normalizedTitle || !normalizedDeadline) return NextResponse.json({ error: "Task title and deadline are required." }, { status: 400 });
+    if (!taskPriorities.has(normalizedPriority) || !taskStatuses.has(normalizedStatus)) return NextResponse.json({ error: "Task priority or status is invalid." }, { status: 400 });
 
     const record = await Task.create({
-      locationId: session.user.locationId,
+      locationId: auth.context.locationId,
       title: normalizedTitle,
       description: normalizedDescription || undefined,
       priority: normalizedPriority,
       status: normalizedStatus,
       deadline: normalizedDeadline,
       assignedToName: normalizedAssignedToName,
-      assignedByName: session.user.name ?? "Manager",
+      assignedByName: auth.session.user.name ?? "Manager",
+      assignedToMembershipId: normalizedAssignedToMembershipId,
+      assignedByMembershipId: auth.context.membershipId,
     });
+
+    await writeAuditLog({
+      organizationId: auth.context.organizationId,
+      locationId: auth.context.locationId,
+      actorMembershipId: auth.context.membershipId,
+      actorUserId: auth.session.user.id,
+      action: "task.created",
+      targetType: "Task",
+      targetId: record._id,
+      after: serializeTask(record),
+    });
+
+    if (normalizedAssignedToMembershipId) {
+      await notifyActiveWorkspaceMembers({
+        organizationId: auth.context.organizationId,
+        locationId: auth.context.locationId,
+        excludeMembershipIds: [auth.context.membershipId],
+        sourceType: "task",
+        sourceId: record._id,
+        title: "New task assigned",
+        message: `${auth.session.user.name ?? "A manager"} created a task: ${normalizedTitle}`,
+        href: "/taskboard",
+      });
+    }
 
     return NextResponse.json({ task: serializeTask(record) }, { status: 201 });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to create task";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to create task.") }, { status: 500 });
   }
 }

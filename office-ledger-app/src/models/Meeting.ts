@@ -13,6 +13,13 @@ export interface IMeetingDocument extends Document {
   organizerName: string;
   conflictWithPrayer: boolean;
   conflictWithMeeting: boolean;
+  audienceType?: "specific" | "all" | "employees" | "managers" | "department";
+  attendeeMembershipIds?: mongoose.Types.ObjectId[];
+  organizerMembershipId?: mongoose.Types.ObjectId;
+  status?: "scheduled" | "cancelled";
+  cancelledAt?: Date;
+  cancelledByMembershipId?: mongoose.Types.ObjectId;
+  updatedByMembershipId?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -30,6 +37,13 @@ const MeetingSchema = new Schema<IMeetingDocument>(
     organizerName: { type: String, required: true, trim: true },
     conflictWithPrayer: { type: Boolean, default: false },
     conflictWithMeeting: { type: Boolean, default: false },
+    audienceType: { type: String, enum: ["specific", "all", "employees", "managers", "department"], default: "all" },
+    attendeeMembershipIds: [{ type: Schema.Types.ObjectId, ref: "Membership" }],
+    organizerMembershipId: { type: Schema.Types.ObjectId, ref: "Membership" },
+    status: { type: String, enum: ["scheduled", "cancelled"], default: "scheduled", index: true },
+    cancelledAt: { type: Date },
+    cancelledByMembershipId: { type: Schema.Types.ObjectId, ref: "Membership" },
+    updatedByMembershipId: { type: Schema.Types.ObjectId, ref: "Membership" },
   },
   { timestamps: true },
 );

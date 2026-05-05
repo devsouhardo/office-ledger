@@ -1,52 +1,20 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
-import { connectDB } from "@/lib/db";
+import { requireManager } from "@/lib/membership-context";
 import { Meeting } from "@/models/Meeting";
+import { notifyActiveWorkspaceMembers } from "@/lib/notifications";
+import { writeAuditLog } from "@/lib/audit-log";
+import { safeErrorMessage } from "@/lib/format";
 
-function toMinutes(value: string) {
-  const [hour, minute] = value.split(":").map(Number);
-  return hour * 60 + minute;
-}
+function toMinutes(value: string) { const [hour, minute] = value.split(":").map(Number); return hour * 60 + minute; }
+type MeetingLike = { _id: unknown; title: string; date: string; startTime: string; endTime: string; description?: string | null; meetingLink?: string | null; organizerId: { toString(): string }; organizerName: string; conflictWithPrayer: boolean; conflictWithMeeting: boolean; status?: string };
+function serializeMeeting(record: MeetingLike) { return { id: record._id?.toString(), title: record.title, date: record.date, startTime: record.startTime, endTime: record.endTime, description: record.description ?? "", meetingLink: record.meetingLink ?? undefined, organizerId: record.organizerId.toString(), organizerName: record.organizerName, conflictWithPrayer: record.conflictWithPrayer, conflictWithMeeting: record.conflictWithMeeting, status: record.status ?? "scheduled" }; }
 
-function serializeMeeting(record: {
-  _id: unknown;
-  title: string;
-  date: string;
-  startTime: string;
-  endTime: string;
-  description?: string | null;
-  meetingLink?: string | null;
-  organizerId: { toString(): string };
-  organizerName: string;
-  conflictWithPrayer: boolean;
-  conflictWithMeeting: boolean;
-}) {
-  return {
-    id: record._id?.toString(),
-    title: record.title,
-    date: record.date,
-    startTime: record.startTime,
-    endTime: record.endTime,
-    description: record.description ?? "",
-    meetingLink: record.meetingLink ?? undefined,
-    organizerId: record.organizerId.toString(),
-    organizerName: record.organizerName,
-    conflictWithPrayer: record.conflictWithPrayer,
-    conflictWithMeeting: record.conflictWithMeeting,
-  };
-}
+type RouteContext = { params: Promise<{ meetingId: string }> };
 
-export async function PATCH(
-  req: Request,
-  context: { params: Promise<{ meetingId: string }> },
-) {
+export async function PATCH(req: Request, context: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId || !["manager", "superadmin"].includes(session.user.role)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    const auth = await requireManager();
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const { meetingId } = await context.params;
     const { title, date, startTime, endTime, description, meetingLink, conflictWithPrayer } = await req.json();
     const normalizedTitle = typeof title === "string" ? title.trim() : "";
@@ -55,81 +23,32 @@ export async function PATCH(
     const normalizedEndTime = typeof endTime === "string" ? endTime.trim() : "";
     const normalizedDescription = typeof description === "string" ? description.trim() : "";
     const normalizedMeetingLink = typeof meetingLink === "string" ? meetingLink.trim() : "";
-
-    if (!normalizedTitle || !normalizedDate || !normalizedStartTime || !normalizedEndTime) {
-      return NextResponse.json({ error: "Meeting title, date, start time, and end time are required." }, { status: 400 });
-    }
-
-    if (toMinutes(normalizedEndTime) <= toMinutes(normalizedStartTime)) {
-      return NextResponse.json({ error: "End time must be later than start time." }, { status: 400 });
-    }
-
-    if (normalizedMeetingLink && !/^https?:\/\//i.test(normalizedMeetingLink)) {
-      return NextResponse.json({ error: "Meeting link must start with http:// or https://." }, { status: 400 });
-    }
-
-    await connectDB();
-
-    const overlappingMeeting = await Meeting.findOne({
-      _id: { $ne: meetingId },
-      locationId: session.user.locationId,
-      date: normalizedDate,
-      startTime: { $lt: normalizedEndTime },
-      endTime: { $gt: normalizedStartTime },
-    }).select("_id");
-
-    const record = await Meeting.findOneAndUpdate(
-      { _id: meetingId, locationId: session.user.locationId },
-      {
-        title: normalizedTitle,
-        date: normalizedDate,
-        startTime: normalizedStartTime,
-        endTime: normalizedEndTime,
-        description: normalizedDescription || undefined,
-        meetingLink: normalizedMeetingLink || undefined,
-        conflictWithPrayer: Boolean(conflictWithPrayer),
-        conflictWithMeeting: Boolean(overlappingMeeting),
-      },
-      { new: true },
-    );
-
-    if (!record) {
-      return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
-    }
-
+    if (!normalizedTitle || !normalizedDate || !normalizedStartTime || !normalizedEndTime) return NextResponse.json({ error: "Meeting title, date, start time, and end time are required." }, { status: 400 });
+    if (toMinutes(normalizedEndTime) <= toMinutes(normalizedStartTime)) return NextResponse.json({ error: "End time must be later than start time." }, { status: 400 });
+    if (normalizedMeetingLink && !/^https?:\/\//i.test(normalizedMeetingLink)) return NextResponse.json({ error: "Meeting link must start with http:// or https://." }, { status: 400 });
+    const before = await Meeting.findOne({ _id: meetingId, locationId: auth.context.locationId }).lean();
+    const overlappingMeeting = await Meeting.findOne({ _id: { $ne: meetingId }, locationId: auth.context.locationId, status: { $ne: "cancelled" }, date: normalizedDate, startTime: { $lt: normalizedEndTime }, endTime: { $gt: normalizedStartTime } }).select("_id");
+    const record = await Meeting.findOneAndUpdate({ _id: meetingId, locationId: auth.context.locationId }, { title: normalizedTitle, date: normalizedDate, startTime: normalizedStartTime, endTime: normalizedEndTime, description: normalizedDescription || undefined, meetingLink: normalizedMeetingLink || undefined, conflictWithPrayer: Boolean(conflictWithPrayer), conflictWithMeeting: Boolean(overlappingMeeting), updatedByMembershipId: auth.context.membershipId }, { new: true });
+    if (!record) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+    await writeAuditLog({ organizationId: auth.context.organizationId, locationId: auth.context.locationId, actorMembershipId: auth.context.membershipId, actorUserId: auth.session.user.id, action: "meeting.updated", targetType: "Meeting", targetId: record._id, before, after: serializeMeeting(record) });
+    await notifyActiveWorkspaceMembers({ organizationId: auth.context.organizationId, locationId: auth.context.locationId, excludeMembershipIds: [auth.context.membershipId], sourceType: "meeting", sourceId: record._id, title: "Meeting updated", message: `${normalizedTitle} was updated for ${normalizedDate}.`, href: "/calendar" });
     return NextResponse.json({ meeting: serializeMeeting(record) });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to update meeting";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to update meeting.") }, { status: 500 });
   }
 }
 
-export async function DELETE(
-  _req: Request,
-  context: { params: Promise<{ meetingId: string }> },
-) {
+export async function DELETE(_req: Request, context: RouteContext) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId || !["manager", "superadmin"].includes(session.user.role)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
+    const auth = await requireManager();
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const { meetingId } = await context.params;
-
-    await connectDB();
-
-    const record = await Meeting.findOneAndDelete({
-      _id: meetingId,
-      locationId: session.user.locationId,
-    });
-
-    if (!record) {
-      return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
-    }
-
+    const record = await Meeting.findOneAndUpdate({ _id: meetingId, locationId: auth.context.locationId }, { status: "cancelled", cancelledAt: new Date(), cancelledByMembershipId: auth.context.membershipId }, { new: true });
+    if (!record) return NextResponse.json({ error: "Meeting not found" }, { status: 404 });
+    await writeAuditLog({ organizationId: auth.context.organizationId, locationId: auth.context.locationId, actorMembershipId: auth.context.membershipId, actorUserId: auth.session.user.id, action: "meeting.cancelled", targetType: "Meeting", targetId: record._id, after: serializeMeeting(record) });
+    await notifyActiveWorkspaceMembers({ organizationId: auth.context.organizationId, locationId: auth.context.locationId, excludeMembershipIds: [auth.context.membershipId], sourceType: "meeting", sourceId: record._id, title: "Meeting cancelled", message: `${record.title} on ${record.date} was cancelled.`, href: "/calendar" });
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to delete meeting";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to cancel meeting.") }, { status: 500 });
   }
 }

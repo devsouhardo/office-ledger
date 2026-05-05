@@ -116,7 +116,7 @@ export async function PATCH(
       await deactivateMembershipForLocation({
         userId: manager._id,
         locationId: previousLocationId,
-        status: "inactive",
+        status: "deactivated",
       });
     }
 

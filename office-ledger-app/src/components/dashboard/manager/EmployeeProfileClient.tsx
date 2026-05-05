@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CalendarClock,
@@ -10,7 +10,6 @@ import {
   MapPinned,
   Phone,
   RefreshCw,
-  Trash2,
   UserRound,
 } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard } from "@/components/app/ui";
@@ -25,6 +24,10 @@ import { formatDateLabel, formatDateTimeLabel, formatTimeLabel, TrackerStatusBad
 const EMPTY_RESPONSE: EmployeeProfileResponse = {
   employee: {
     userId: "",
+    membershipId: "",
+    role: "employee",
+    status: "active",
+    isSupermanager: false,
     employeeId: "",
     name: "",
     email: "",
@@ -267,12 +270,14 @@ function ComplaintsTable({ rows }: { rows: EmployeeComplaintEntry[] }) {
 }
 
 export default function EmployeeProfileClient({ userId }: { userId: string }) {
-  const router = useRouter();
+  const { data: session } = useSession();
   const [response, setResponse] = useState<EmployeeProfileResponse>(EMPTY_RESPONSE);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const [deleting, setDeleting] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [savingAction, setSavingAction] = useState("");
+  const [editDraft, setEditDraft] = useState({ employeeId: "", department: "", designation: "", joiningDate: "" });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -293,6 +298,12 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
         }
 
         setResponse(data);
+        setEditDraft({
+          employeeId: data.employee.employeeId === "—" ? "" : data.employee.employeeId || "",
+          department: data.employee.department || "",
+          designation: data.employee.designation || "",
+          joiningDate: data.employee.joiningDate ? data.employee.joiningDate.slice(0, 10) : "",
+        });
       } catch (error: unknown) {
         if (controller.signal.aborted) {
           return;
@@ -311,33 +322,30 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
     return () => controller.abort();
   }, [refreshKey, userId]);
 
-  const deleteEmployee = async () => {
-    const employeeName = response.employee.name || "this employee";
-    const confirmed = window.confirm(
-      `Delete ${employeeName}'s employee profile? This will remove the employee from manager reports and disable their login access.`,
-    );
-    if (!confirmed) {
-      return;
-    }
+  const isOwner = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
+  const membershipId = response.employee.membershipId ?? userId;
+  const targetRole = response.employee.role ?? "employee";
+  const targetStatus = response.employee.status ?? "active";
+  const targetIsOwner = Boolean(response.employee.isSupermanager);
 
+  const handleMembershipAction = async (action: string, extra: Record<string, unknown> = {}) => {
+    if (!membershipId) return;
+    setSavingAction(action);
+    setErrorText("");
     try {
-      setDeleting(true);
-      setErrorText("");
-
-      const apiResponse = await fetch(`/api/manager/employees/${userId}`, {
-        method: "DELETE",
+      const apiResponse = await fetch(`/api/memberships/${membershipId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...extra }),
       });
-      const data = (await apiResponse.json()) as { error?: string };
-
-      if (!apiResponse.ok) {
-        throw new Error(data.error || "Failed to delete employee profile.");
-      }
-
-      router.push("/employee-masterchart");
-      router.refresh();
-    } catch (error: unknown) {
-      setErrorText(error instanceof Error ? error.message : "Failed to delete employee profile.");
-      setDeleting(false);
+      const data = await apiResponse.json();
+      if (!apiResponse.ok) throw new Error(data.error || "Failed to update member.");
+      setEditMode(false);
+      setRefreshKey((current) => current + 1);
+    } catch (error) {
+      setErrorText(error instanceof Error ? error.message : "Failed to update member.");
+    } finally {
+      setSavingAction("");
     }
   };
 
@@ -349,9 +357,9 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
         description="A manager-facing employee record covering identity, tenure, attendance, work hours, and issues."
         actions={
           <>
-            <Link href="/employee-masterchart" className="cta-secondary px-5 py-3">
+            <Link href="/employees" className="cta-secondary px-5 py-3">
               <ArrowLeft className="h-4 w-4" />
-              Back to masterchart
+              Back to Employees
             </Link>
             <button type="button" className="cta-secondary px-5 py-3" onClick={() => setRefreshKey((current) => current + 1)}>
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
@@ -366,6 +374,40 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
           {errorText}
         </div>
       ) : null}
+
+      <SectionCard
+        title="Member management"
+        description="Company-side employee information is controlled here. Personal account details remain editable only from the user profile."
+        className="bg-[linear-gradient(145deg,rgba(240,239,246,0.98)_0%,rgba(234,247,251,0.94)_100%)]"
+      >
+        {editMode ? (
+          <div className="grid gap-3 md:grid-cols-4">
+            <label className="input-shell"><span className="input-label">Employee ID</span><input className="input-control" value={editDraft.employeeId} onChange={(event) => setEditDraft((current) => ({ ...current, employeeId: event.target.value }))} /></label>
+            <label className="input-shell"><span className="input-label">Department</span><input className="input-control" value={editDraft.department} onChange={(event) => setEditDraft((current) => ({ ...current, department: event.target.value }))} /></label>
+            <label className="input-shell"><span className="input-label">Designation</span><input className="input-control" value={editDraft.designation} onChange={(event) => setEditDraft((current) => ({ ...current, designation: event.target.value }))} /></label>
+            <label className="input-shell"><span className="input-label">Joining date</span><input className="input-control" type="date" value={editDraft.joiningDate} onChange={(event) => setEditDraft((current) => ({ ...current, joiningDate: event.target.value }))} /></label>
+            <div className="md:col-span-4 flex flex-wrap justify-end gap-2">
+              <button className="cta-secondary py-2 text-sm" type="button" onClick={() => setEditMode(false)}>Cancel</button>
+              <button className="cta-primary py-2 text-sm" type="button" disabled={savingAction === "edit"} onClick={() => void handleMembershipAction("edit", editDraft)}>{savingAction === "edit" ? "Saving..." : "Save details"}</button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm text-slate-600">
+              <p><span className="font-semibold text-slate-900">Role:</span> {targetIsOwner ? "Organization owner" : targetRole === "manager" ? "Manager" : "Employee"}</p>
+              <p><span className="font-semibold text-slate-900">Status:</span> {targetStatus}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {targetStatus === "active" ? <button className="cta-secondary py-2 text-sm" type="button" onClick={() => setEditMode(true)}>Edit company details</button> : null}
+              {isOwner && targetStatus === "active" && targetRole === "employee" ? <button className="cta-primary py-2 text-sm" type="button" disabled={savingAction === "promote"} onClick={() => void handleMembershipAction("promote")}>Promote to Manager</button> : null}
+              {isOwner && targetStatus === "active" && targetRole === "manager" && !targetIsOwner ? <button className="cta-primary py-2 text-sm" type="button" disabled={savingAction === "grant_owner"} onClick={() => void handleMembershipAction("grant_owner")}>Grant owner access</button> : null}
+              {isOwner && targetStatus === "active" && targetRole === "manager" && targetIsOwner ? <button className="cta-secondary py-2 text-sm" type="button" disabled={savingAction === "revoke_owner"} onClick={() => void handleMembershipAction("revoke_owner")}>Revoke owner access</button> : null}
+              {isOwner && targetStatus === "active" && targetRole === "manager" ? <button className="cta-secondary py-2 text-sm" type="button" disabled={savingAction === "demote"} onClick={() => void handleMembershipAction("demote")}>Demote to Employee</button> : null}
+              {isOwner && targetStatus === "active" ? <button className="rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700" type="button" disabled={savingAction === "deactivate"} onClick={() => void handleMembershipAction("deactivate")}>Deactivate</button> : null}
+            </div>
+          </div>
+        )}
+      </SectionCard>
 
       <section className="overflow-hidden rounded-[34px] border border-[#c4bddb] bg-[linear-gradient(135deg,rgba(17,17,34,0.96)_0%,rgba(50,52,103,0.96)_38%,rgba(12,130,138,0.86)_100%)] p-6 text-white shadow-[0_30px_80px_-34px_rgba(17,17,34,0.7)] sm:p-7">
         <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
@@ -388,15 +430,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-rose-200/30 bg-rose-500/12 px-4 py-2.5 text-sm font-bold text-rose-100 shadow-sm transition hover:bg-rose-500/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
-                disabled={loading || deleting || !response.employee.userId}
-                onClick={deleteEmployee}
-              >
-                <Trash2 className="h-4 w-4" />
-                {deleting ? "Deleting" : "Delete profile"}
-              </button>
+
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">

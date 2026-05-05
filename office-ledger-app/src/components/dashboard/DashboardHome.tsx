@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
@@ -10,7 +10,7 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
-  Flame,
+  Inbox,
   Megaphone,
   MessageSquareShare,
   MessageSquareWarning,
@@ -22,11 +22,7 @@ import {
   Zap,
 } from "lucide-react";
 import { getUnseenNoticeIds } from "@/lib/notice-read-state";
-import {
-  getCurrentMinutesInTimezone,
-  isPastLateThreshold,
-  shouldRequireAttendanceReason,
-} from "@/lib/workspace-policy";
+import { shouldRequireAttendanceReason } from "@/lib/workspace-policy";
 import {
   useWorkspaceStore,
   type AttendanceStatus,
@@ -64,14 +60,6 @@ const EmployeePersonalAnalytics = dynamic(
 
 /* ── Constants ──────────────────────────────────────────── */
 
-const STATUS_DOT_CLASS: Record<string, string> = {
-  present: "streak-dot-present",
-  remote: "streak-dot-remote",
-  late: "streak-dot-late",
-  on_leave: "streak-dot-late",
-  absent: "streak-dot-absent",
-};
-
 const STATUS_LABEL: Record<string, string> = {
   present: "Present",
   remote: "Remote",
@@ -81,10 +69,8 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 const CHECKIN_OPTIONS: { status: AttendanceStatus; label: string; emoji: string }[] = [
-  { status: "present", label: "Present", emoji: "✅" },
-  { status: "remote", label: "Remote", emoji: "🏠" },
-  { status: "late", label: "Late", emoji: "⚠️" },
-  { status: "on_leave", label: "On Leave", emoji: "🏖️" },
+  { status: "present", label: "Office check-in", emoji: "🏢" },
+  { status: "remote", label: "Remote check-in", emoji: "🏠" },
 ];
 
 const REPORT_CHIPS: {
@@ -101,8 +87,6 @@ const REPORT_CHIPS: {
 ];
 
 const MS_PER_DAY = 86400000;
-const STREAK_QUALIFYING = new Set(["present", "remote", "late"]);
-
 function formatDateKeyInTimeZone(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -118,62 +102,12 @@ function getWeekdayInTimeZone(date: Date, timeZone: string): number {
   return map[label] ?? 0;
 }
 
-function computeWeekAttendanceDots(
-  myRecords: Array<{ date: string; status: string }>,
-  timeZone: string,
-  weekendDays: number[],
-): Array<{ date: string; dayLabel: string; status: string | null; isToday: boolean }> {
-  const now = new Date();
-  const todayKey = formatDateKeyInTimeZone(now, timeZone);
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(now.getTime() - (6 - i) * MS_PER_DAY);
-    const dateKey = formatDateKeyInTimeZone(d, timeZone);
-    const weekday = getWeekdayInTimeZone(d, timeZone);
-    const isWeekend = weekendDays.includes(weekday);
-    const record = myRecords.find((r) => r.date === dateKey);
-    return {
-      date: dateKey,
-      dayLabel: new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone }).format(d),
-      status: isWeekend ? null : record?.status ?? "absent",
-      isToday: dateKey === todayKey,
-    };
-  });
-}
-
-/** Consecutive qualifying workdays (skips configured weekend days; uses office timezone calendar). */
-function computeAttendanceStreak(
-  myRecords: Array<{ date: string; status: string }>,
-  timeZone: string,
-  weekendDays: number[],
-): number {
-  let streak = 0;
-  let cursor = new Date();
-  for (let _step = 0; _step < 370; _step++) {
-    const key = formatDateKeyInTimeZone(cursor, timeZone);
-    const dow = getWeekdayInTimeZone(cursor, timeZone);
-    if (weekendDays.includes(dow)) {
-      cursor = new Date(cursor.getTime() - MS_PER_DAY);
-      continue;
-    }
-    const rec = myRecords.find((r) => r.date === key);
-    if (rec && STREAK_QUALIFYING.has(rec.status)) {
-      streak++;
-      cursor = new Date(cursor.getTime() - MS_PER_DAY);
-    } else {
-      break;
-    }
-  }
-  return streak;
-}
-
 /* ── AttendancePulse widget ─────────────────────────────── */
 
 function AttendancePulse({
   myAttendanceToday,
   myAttendanceRows,
   weekendDays,
-  presentCheckInLocked,
-  lateThresholdMinutes,
   requireManagerApproval,
   role,
   timezone,
@@ -182,8 +116,6 @@ function AttendancePulse({
   myAttendanceToday: { status: string; checkIn?: string } | undefined;
   myAttendanceRows: Array<{ date: string; status: string }>;
   weekendDays: number[];
-  presentCheckInLocked: boolean;
-  lateThresholdMinutes: number;
   requireManagerApproval: boolean;
   role?: string | null;
   timezone: string;
@@ -194,20 +126,13 @@ function AttendancePulse({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const showStreak = role === "employee";
 
-  const dots = computeWeekAttendanceDots(myAttendanceRows, timezone, weekendDays);
-  const streak = computeAttendanceStreak(myAttendanceRows, timezone, weekendDays);
   const checkedIn = Boolean(myAttendanceToday);
   const needsReason =
     selectedStatus !== null && shouldRequireAttendanceReason(role, selectedStatus, requireManagerApproval);
 
   const handleSubmit = async () => {
     if (!selectedStatus) { setError("Choose a status first."); return; }
-    if (selectedStatus === "present" && presentCheckInLocked) {
-      setError(`Present check-in is unavailable after the ${lateThresholdMinutes}-minute late threshold.`);
-      return;
-    }
     if (needsReason && !reason.trim()) { setError("Please add a brief reason."); return; }
     setBusy(true);
     setError("");
@@ -239,11 +164,7 @@ function AttendancePulse({
                 {checkedIn ? "Logged" : "Pending"}
               </span>
               <span className="inline-flex items-center rounded-full bg-white/70 px-3 py-1 text-[11px] font-semibold text-slate-600">
-                {role === "employee"
-                  ? presentCheckInLocked
-                    ? "Late threshold passed"
-                    : "On time window"
-                  : "Flexible check-in"}
+                {role === "employee" ? "Office or remote" : "Flexible check-in"}
               </span>
             </div>
           </div>
@@ -266,23 +187,18 @@ function AttendancePulse({
               </button>
             ) : (
               <div className="animate-scale-in space-y-3 rounded-[24px] border border-white/70 bg-white/70 p-3 sm:p-4">
-                {presentCheckInLocked && (
-                  <p className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs font-semibold text-amber-700">
-                    The late threshold has passed. Choose <span className="font-bold">Late</span> instead of <span className="font-bold">Present</span>.
-                  </p>
-                )}
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {CHECKIN_OPTIONS.map((opt) => (
                     <button
                       key={opt.status}
                       type="button"
                       onClick={() => { setSelectedStatus(opt.status); setError(""); }}
-                      disabled={presentCheckInLocked && opt.status === "present"}
+                      disabled={false}
                       className={`flex min-h-[84px] flex-col items-start justify-between rounded-2xl border px-3 py-3 text-left text-xs font-semibold transition-all sm:text-sm ${
                         selectedStatus === opt.status
                           ? "border-[#6c5ba4] bg-[linear-gradient(135deg,rgba(240,239,246,0.98)_0%,rgba(232,252,253,0.92)_100%)] text-[#413663] shadow-[0_0_0_3px_rgba(108,91,164,0.12)]"
                           : "border-slate-200 bg-white/85 text-slate-700 hover:border-[#a79cc9] hover:bg-[#f0eff6]/70"
-                      } ${presentCheckInLocked && opt.status === "present" ? "cursor-not-allowed opacity-45" : ""}`}
+                      } ${""}`}
                     >
                       <span className="text-lg leading-none">{opt.emoji}</span>
                       {opt.label}
@@ -345,44 +261,6 @@ function AttendancePulse({
           <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>
-
-      {showStreak ? (
-        <div className="rounded-[24px] border border-[#c4bddb] bg-[linear-gradient(135deg,rgba(255,255,255,0.78)_0%,rgba(240,239,246,0.88)_100%)] px-4 py-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Workday streak</p>
-            <div className="inline-flex w-fit items-center gap-2 rounded-full border border-[#ffdd99] bg-[#fff7e5] px-3 py-1.5">
-              <Flame className={`h-4 w-4 ${streak > 0 ? "text-[#cc8800]" : "text-slate-300"}`} />
-              <span className={`font-display text-xl tabular-nums tracking-[-0.04em] ${streak > 0 ? "text-[#996600]" : "text-slate-400"}`}>
-                {streak}
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-4 grid w-full grid-cols-7 gap-2">
-            {dots.map((dot, i) => {
-              const dotClass = dot.status ? STATUS_DOT_CLASS[dot.status] : "";
-              const dotStatusLabel = dot.status ? STATUS_LABEL[dot.status] : "Weekend";
-              return (
-                <div key={dot.date} className="group/dot flex min-w-0 flex-col items-center gap-1.5 rounded-2xl border border-white/80 bg-white/82 px-1.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.92)]">
-                  <div
-                    style={{ animationDelay: `${i * 40}ms` }}
-                    className={`relative streak-dot ${dotClass} ${dot.isToday ? "streak-dot-today" : ""} ${dot.status ? "animate-streak-pop" : ""}`}
-                  >
-                    <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2 rounded-full border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold whitespace-nowrap text-slate-700 opacity-0 shadow-[0_10px_30px_-18px_rgba(15,23,42,0.45)] transition group-hover/dot:opacity-100">
-                      {dotStatusLabel}
-                    </span>
-                  </div>
-                  <span
-                    className={`w-full truncate text-center text-[9px] font-bold uppercase leading-none tracking-tight ${dot.isToday ? "text-[#564884]" : "text-slate-400"}`}
-                  >
-                    {dot.dayLabel}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -401,7 +279,7 @@ function TodayGlance({
   return (
     <div className="flex flex-col gap-4 rounded-[30px] border border-[#ddddee] bg-[linear-gradient(135deg,rgba(240,239,246,0.98)_0%,rgba(234,247,251,0.96)_56%,rgba(232,252,253,0.94)_100%)] p-5 shadow-[0_24px_60px_-34px_rgba(65,54,99,0.28)] sm:p-6">
       <div>
-        <h2 className="font-display text-xl tracking-[-0.04em] text-slate-900">Notices</h2>
+        <h2 className="font-display text-xl tracking-[-0.04em] text-slate-900">Announcements</h2>
       </div>
 
       <div className="flex flex-col gap-3">
@@ -411,7 +289,7 @@ function TodayGlance({
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#6c5ba4_0%,#5356ac_100%)] text-white shadow-[0_12px_22px_-18px_rgba(65,54,99,0.55)]">
                 <Megaphone className="h-4 w-4" />
               </span>
-              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#413663]">Notices</p>
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#413663]">Announcements</p>
             </div>
             {unseenIds.length > 0 ? (
               <span className="rounded-full bg-[#fa003f] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white">
@@ -435,7 +313,7 @@ function TodayGlance({
               ))}
             </ul>
           )}
-          <Link href="/notices" className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#413663] hover:text-[#161221]">
+          <Link href="/announcements" className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#413663] hover:text-[#161221]">
             All notices
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
@@ -987,11 +865,65 @@ function ManagerOperationsPulse({
 
 /* ── Main DashboardHome ─────────────────────────────────── */
 
+function ManagerInboxCard() {
+  const [count, setCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadInbox() {
+      try {
+        const response = await fetch("/api/manager/inbox", { cache: "no-store" });
+        if (!response.ok) return;
+        const data = await response.json();
+        const nextCount = (data.needsDecision?.length ?? 0) + (data.needsReview?.length ?? 0) + (data.dailyExceptions?.length ?? 0);
+        if (!cancelled) setCount(nextCount);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void loadInbox();
+    const interval = window.setInterval(() => void loadInbox(), 30000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, []);
+
+  return (
+    <Link
+      href="/inbox"
+      className="group relative overflow-hidden rounded-[30px] border border-amber-200/70 bg-[linear-gradient(135deg,rgba(255,247,229,0.98)_0%,rgba(234,247,251,0.94)_100%)] p-5 shadow-[0_24px_60px_-34px_rgba(17,34,69,0.3)] transition hover:-translate-y-0.5 hover:shadow-[0_28px_70px_-34px_rgba(17,34,69,0.42)]"
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-amber-700">Manager Inbox</p>
+          <h2 className="mt-2 font-display text-2xl tracking-[-0.05em] text-slate-900">{loading ? "Checking inbox" : count === 0 ? "Inbox clear" : `${count} update${count === 1 ? "" : "s"} need attention`}</h2>
+          <p className="mt-2 text-sm leading-6 text-slate-600">Review joins, leave, attendance, and complaints from one place.</p>
+        </div>
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#6c5ba4_0%,#2aaad5_55%,#0f848a_100%)] text-white shadow-[0_10px_24px_-10px_rgba(108,91,164,0.52)]">
+          <Inbox className="h-5 w-5" />
+        </span>
+      </div>
+      <span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-[#413663] group-hover:text-slate-950">Open Inbox <ArrowRight className="h-4 w-4" /></span>
+    </Link>
+  );
+}
+
+function OwnerAttendanceNotice() {
+  return (
+    <section className="surface-card p-5 sm:p-6">
+      <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-emerald-700">Attendance</p>
+      <h2 className="mt-2 font-display text-xl tracking-[-0.04em] text-slate-900">You are exempt from check-in</h2>
+      <p className="mt-2 text-sm leading-6 text-slate-500">Use Attendance Tracker to monitor employee and regular manager attendance.</p>
+      <Link href="/attendance-tracker" className="cta-primary mt-5 w-fit">Open Attendance Tracker <ArrowRight className="h-4 w-4" /></Link>
+    </section>
+  );
+}
+
 export default function DashboardHome() {
   const { data: session } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
-  const role = session?.user?.role;
+  const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isEmployee = role === "employee";
+  const isOrganizationOwner = Boolean(session?.user?.isSupermanager);
 
   const currentUserName = session?.user?.name ?? "Workspace user";
   const currentUserId = session?.user?.id ?? "guest";
@@ -1067,15 +999,6 @@ export default function DashboardHome() {
   });
 
   const myAttendanceRows = myAttendance.map((r) => ({ date: r.date, status: r.status }));
-  const presentCheckInLocked = isEmployee
-    ? isPastLateThreshold(
-        getCurrentMinutesInTimezone(officeTz),
-        snapshot.settings.officeStartTime,
-        snapshot.settings.officeEndTime,
-        snapshot.settings.lateThresholdMinutes,
-      )
-    : false;
-
   // Inline check-in handler
   const handleInlineCheckIn = useCallback(async (status: AttendanceStatus, note?: string) => {
     const existing = snapshot.attendance.find((r) => r.date === today && r.userId === currentUserId);
@@ -1084,7 +1007,7 @@ export default function DashboardHome() {
     const response = await fetch("/api/attendance", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status, note }),
+      body: JSON.stringify({ checkInType: status === "remote" ? "remote" : "office", note, lateReason: note }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error ?? "Failed to check in.");
@@ -1123,20 +1046,6 @@ export default function DashboardHome() {
   /* ── Employee view ──────────────────────────────────────── */
 
   if (isEmployee) {
-    const myStreak = (() => {
-      let streak = 0;
-      let cursor = new Date();
-      const MS_DAY = 86400000;
-      const qualifying = new Set(["present", "remote", "late"]);
-      for (let _s = 0; _s < 370; _s++) {
-        const key = formatDateKeyInTimeZone(cursor, officeTz);
-        const dow = getWeekdayInTimeZone(cursor, officeTz);
-        if (snapshot.settings.weekendDays.includes(dow)) { cursor = new Date(cursor.getTime() - MS_DAY); continue; }
-        const rec = myAttendance.find((r) => r.date === key);
-        if (rec && qualifying.has(rec.status)) { streak++; cursor = new Date(cursor.getTime() - MS_DAY); } else { break; }
-      }
-      return streak;
-    })();
 
     const myPendingTasks = snapshot.tasks.filter(
       (t) => t.status !== "done" && t.assignedToName.toLowerCase().includes(currentUserFirstName),
@@ -1169,9 +1078,9 @@ export default function DashboardHome() {
 
               <div className="grid grid-cols-3 gap-2.5 xl:shrink-0">
                 <div className="rounded-[22px] border border-white/20 bg-white/10 px-3.5 py-3.5 backdrop-blur-md">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Streak</p>
-                  <p className="mt-2 font-display text-3xl tracking-[-0.05em]">{myStreak}</p>
-                  <p className="mt-0.5 text-[10px] text-cyan-50/60">days</p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Today</p>
+                  <p className="mt-2 font-display text-2xl tracking-[-0.05em]">{myAttendanceToday ? STATUS_LABEL[myAttendanceToday.status] ?? "Checked" : "Pending"}</p>
+                  <p className="mt-0.5 text-[10px] text-cyan-50/60">status</p>
                 </div>
                 <div className="rounded-[22px] border border-white/20 bg-white/10 px-3.5 py-3.5 backdrop-blur-md">
                   <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">My tasks</p>
@@ -1179,7 +1088,7 @@ export default function DashboardHome() {
                   <p className="mt-0.5 text-[10px] text-cyan-50/60">open</p>
                 </div>
                 <div className="rounded-[22px] border border-white/20 bg-white/10 px-3.5 py-3.5 backdrop-blur-md">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Notices</p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Announcements</p>
                   <p className="mt-2 font-display text-3xl tracking-[-0.05em]">{unseenNoticeIds.length}</p>
                   <p className="mt-0.5 text-[10px] text-cyan-50/60">unread</p>
                 </div>
@@ -1196,8 +1105,6 @@ export default function DashboardHome() {
               myAttendanceToday={myAttendanceToday}
               myAttendanceRows={myAttendanceRows}
               weekendDays={snapshot.settings.weekendDays}
-              presentCheckInLocked={presentCheckInLocked}
-              lateThresholdMinutes={snapshot.settings.lateThresholdMinutes}
               requireManagerApproval={snapshot.settings.requireManagerApproval}
               role={role}
               timezone={officeTz}
@@ -1252,6 +1159,8 @@ export default function DashboardHome() {
             openIssues={openIssues.length}
           />
 
+          <ManagerInboxCard />
+
           <CommandCenterAnalytics
             attendanceTrend={attendanceTrend}
             operationsMix={operationsMix}
@@ -1259,17 +1168,19 @@ export default function DashboardHome() {
         </div>
 
         <div className="flex flex-col gap-5">
-          <AttendancePulse
-            myAttendanceToday={myAttendanceToday}
-            myAttendanceRows={myAttendanceRows}
-            weekendDays={snapshot.settings.weekendDays}
-            presentCheckInLocked={false}
-            lateThresholdMinutes={snapshot.settings.lateThresholdMinutes}
-            requireManagerApproval={snapshot.settings.requireManagerApproval}
-            role={role}
-            timezone={officeTz}
-            onCheckedIn={handleInlineCheckIn}
-          />
+          {isOrganizationOwner ? (
+            <OwnerAttendanceNotice />
+          ) : (
+            <AttendancePulse
+              myAttendanceToday={myAttendanceToday}
+              myAttendanceRows={myAttendanceRows}
+              weekendDays={snapshot.settings.weekendDays}
+              requireManagerApproval={snapshot.settings.requireManagerApproval}
+              role={role}
+              timezone={officeTz}
+              onCheckedIn={handleInlineCheckIn}
+            />
+          )}
 
           <ManagerDailySummary
             compact

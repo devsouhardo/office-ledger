@@ -26,12 +26,17 @@ export interface AttendanceRecord {
   id: string;
   date: string;
   userId: string;
+  membershipId?: string;
   userName: string;
   status: AttendanceStatus;
   leaveType?: LeaveType;
   checkIn?: string;
   checkOut?: string;
   note?: string;
+  lateReason?: string;
+  lateExcuseStatus?: "none" | "pending" | "excused" | "kept" | "kept_late";
+  remoteApprovalStatus?: "pending" | "approved" | "rejected" | "not_required";
+  remoteRejectionNote?: string;
   managerApproved: boolean;
   isEarlyLeave?: boolean;
   earlyLeaveReason?: string;

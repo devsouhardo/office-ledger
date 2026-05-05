@@ -136,7 +136,8 @@ export default function TaskboardPage() {
   const [composer, setComposer] = useState(EMPTY_ISSUE_FORM);
   const [errorText, setErrorText] = useState("");
 
-  const canManageTasks = ["manager", "superadmin", "employee"].includes(session?.user?.role ?? "");
+  const currentRole = session?.user?.effectiveRole ?? session?.user?.role;
+  const canManageTasks = currentRole === "manager" || currentRole === "superadmin";
   const tasks = snapshot.tasks;
 
   const orderedTasks = useMemo(
@@ -312,8 +313,8 @@ export default function TaskboardPage() {
     <div className="mx-auto max-w-[1480px] space-y-8">
       <PageHeader
         eyebrow="Taskboard"
-        title="Issue board"
-        description="A KanBan-style board for tracking workspace issues, moving work across lanes, and opening each issue in a focused detail view."
+        title={canManageTasks ? "Issue board" : "My Tasks"}
+        description={canManageTasks ? "A Kanban-style board for tracking workspace issues, moving work across lanes, and opening each issue in a focused detail view." : "View tasks assigned to you. Employees can update task status but cannot create or assign workspace issues."}
         actions={
           canManageTasks ? (
             <button className="cta-primary flex items-center gap-2" type="button" onClick={() => setShowComposer((current) => !current)}>
@@ -444,7 +445,7 @@ export default function TaskboardPage() {
           {orderedTasks.length === 0 ? (
             <div className="rounded-[28px] border border-dashed border-slate-200 bg-slate-50/80 px-5 py-16 text-center">
               <p className="font-semibold text-slate-900">No issues yet</p>
-              <p className="mt-1 text-sm text-slate-500">Create the first issue and it will appear in the board lanes.</p>
+              <p className="mt-1 text-sm text-slate-500">{canManageTasks ? "Create the first issue and it will appear in the board lanes." : "Tasks assigned to you will appear here."}</p>
             </div>
           ) : (
             <div className="overflow-x-auto pb-2">
@@ -553,15 +554,17 @@ export default function TaskboardPage() {
                   >
                     <X className="h-4 w-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteIssue(selectedTask.id)}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
-                    disabled={busyTaskId === selectedTask.id}
-                    aria-label={`Delete ${selectedTask.title}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {canManageTasks ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteIssue(selectedTask.id)}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
+                      disabled={busyTaskId === selectedTask.id}
+                      aria-label={`Archive ${selectedTask.title}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
@@ -570,6 +573,7 @@ export default function TaskboardPage() {
                   <label className="input-label">Issue title</label>
                   <input
                     className="input-control"
+                    disabled={!canManageTasks}
                     value={issueDraft.title}
                     onChange={(event) => setIssueDraft((current) => ({ ...current, title: event.target.value }))}
                   />
@@ -579,6 +583,7 @@ export default function TaskboardPage() {
                   <label className="input-label">Description</label>
                   <textarea
                     className="input-control min-h-10 resize-y"
+                    disabled={!canManageTasks}
                     value={issueDraft.description}
                     onChange={(event) => setIssueDraft((current) => ({ ...current, description: event.target.value }))}
                   />
@@ -604,6 +609,7 @@ export default function TaskboardPage() {
                     <label className="input-label">Priority</label>
                     <select
                       className="input-control"
+                      disabled={!canManageTasks}
                       value={issueDraft.priority}
                       onChange={(event) => setIssueDraft((current) => ({ ...current, priority: event.target.value as TaskPriority }))}
                     >
@@ -619,6 +625,7 @@ export default function TaskboardPage() {
                     <label className="input-label">Assignee</label>
                     <input
                       className="input-control"
+                    disabled={!canManageTasks}
                       value={issueDraft.assignedToName}
                       onChange={(event) => setIssueDraft((current) => ({ ...current, assignedToName: event.target.value }))}
                     />
@@ -628,6 +635,7 @@ export default function TaskboardPage() {
                     <label className="input-label">Deadline</label>
                     <input
                       className="input-control"
+                    disabled={!canManageTasks}
                       type="date"
                       value={issueDraft.deadline}
                       onChange={(event) => setIssueDraft((current) => ({ ...current, deadline: event.target.value }))}

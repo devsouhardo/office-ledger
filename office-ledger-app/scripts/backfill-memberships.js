@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 /*
- * One-time migration helper for the Membership onboarding refactor.
- * Run manually on a branch/test database first:
+ * Idempotent migration helper for the Membership redesign.
+ * Run on a copied/staging database first:
  *   node scripts/backfill-memberships.js
  */
 const mongoose = require("mongoose");
@@ -23,37 +23,65 @@ const membershipSchema = new mongoose.Schema(
     locationId: mongoose.Schema.Types.ObjectId,
     role: String,
     status: String,
+    isSupermanager: Boolean,
     employeeId: String,
     department: String,
     designation: String,
-    createdBy: mongoose.Schema.Types.ObjectId,
-    approvedBy: mongoose.Schema.Types.ObjectId,
+    joiningDate: Date,
+    employmentType: String,
+    createdByMembershipId: mongoose.Schema.Types.ObjectId,
+    approvedByMembershipId: mongoose.Schema.Types.ObjectId,
     approvedAt: Date,
+    rejectedByMembershipId: mongoose.Schema.Types.ObjectId,
+    rejectedAt: Date,
+    deactivatedByMembershipId: mongoose.Schema.Types.ObjectId,
+    deactivatedAt: Date,
+    deactivationReason: String,
   },
   { timestamps: true, collection: "memberships" },
 );
 
 membershipSchema.index({ userId: 1, locationId: 1 }, { unique: true });
+membershipSchema.index({ organizationId: 1, locationId: 1, status: 1 });
+membershipSchema.index({ organizationId: 1, locationId: 1, role: 1 });
+membershipSchema.index({ organizationId: 1, locationId: 1, employeeId: 1 });
 membershipSchema.index(
-  { organizationId: 1, employeeId: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { employeeId: { $type: "string", $exists: true, $gt: "" } },
-  },
+  { organizationId: 1, isSupermanager: 1, status: 1 },
+  { partialFilterExpression: { role: "manager", isSupermanager: true, status: "active" } },
 );
+
+function normalizeStatus(status) {
+  if (status === "left" || status === "inactive") return "deactivated";
+  if (status === "rejected" || status === "pending" || status === "active" || status === "deactivated") return status;
+  return "active";
+}
+
+async function dropIfExists(collection, indexName) {
+  try {
+    await collection.dropIndex(indexName);
+    console.log(`Dropped old index ${indexName}.`);
+  } catch {
+    console.log(`Index ${indexName} not present, continuing.`);
+  }
+}
 
 async function main() {
   await mongoose.connect(mongoUri);
   const User = mongoose.models.User || mongoose.model("User", userSchema);
   const Membership = mongoose.models.Membership || mongoose.model("Membership", membershipSchema);
 
-  // Old schema had a global unique employeeId. The new model needs employeeId unique per organization.
-  // Dropping may fail if the index does not exist, which is safe to ignore.
-  try {
-    await User.collection.dropIndex("employeeId_1");
-    console.log("Dropped old global employeeId index from users.");
-  } catch {
-    console.log("No old global employeeId index to drop, continuing.");
+  // Old versions may have global/per-organization employeeId unique indexes. Employee IDs now warn only.
+  await dropIfExists(User.collection, "employeeId_1");
+  await dropIfExists(Membership.collection, "organizationId_1_employeeId_1");
+  await dropIfExists(Membership.collection, "organizationId_1_locationId_1_employeeId_1");
+
+  const existingMemberships = await Membership.find({}).select("_id status isSupermanager role organizationId locationId userId");
+  for (const membership of existingMemberships) {
+    const normalized = normalizeStatus(membership.status);
+    const update = {};
+    if (membership.status !== normalized) update.status = normalized;
+    if (membership.isSupermanager === undefined) update.isSupermanager = false;
+    if (Object.keys(update).length) await Membership.updateOne({ _id: membership._id }, { $set: update });
   }
 
   const users = await User.find({ organizationId: { $exists: true }, locationId: { $exists: true } });
@@ -70,27 +98,45 @@ async function main() {
       organizationId: user.organizationId,
       locationId: user.locationId,
       role: user.role === "manager" ? "manager" : "employee",
-      status: "active",
-      employeeId: user.employeeId || undefined,
-      department: user.department || undefined,
-      designation: user.designation || undefined,
-      createdBy: user._id,
-      approvedBy: user.role === "manager" ? user._id : undefined,
-      approvedAt: user.role === "manager" ? new Date() : undefined,
+      status: normalizeStatus(existing?.status ?? "active"),
+      isSupermanager: Boolean(existing?.isSupermanager),
+      employeeId: user.employeeId || existing?.employeeId || undefined,
+      department: user.department || existing?.department || undefined,
+      designation: user.designation || existing?.designation || undefined,
+      joiningDate: user.joiningDate || existing?.joiningDate || undefined,
+      employmentType: user.employmentType || existing?.employmentType || undefined,
+      approvedAt: existing?.approvedAt || (user.role === "manager" ? new Date() : undefined),
     };
 
     const membership = existing
-      ? await Membership.findByIdAndUpdate(existing._id, payload, { new: true })
+      ? await Membership.findByIdAndUpdate(existing._id, { $set: payload }, { new: true })
       : await Membership.create(payload);
 
-    user.activeMembershipId = membership._id;
-    await user.save();
+    if (membership.status === "active") {
+      user.activeMembershipId = membership._id;
+      await user.save();
+    }
 
     if (existing) updated += 1;
     else created += 1;
   }
 
-  console.log(`Membership backfill complete. Created: ${created}. Updated: ${updated}.`);
+  // Ensure every organization has at least one active organization owner-level manager.
+  const organizations = await Membership.distinct("organizationId", { status: "active", role: "manager" });
+  let ownerAssigned = 0;
+  for (const organizationId of organizations) {
+    const hasOwner = await Membership.exists({ organizationId, status: "active", role: "manager", isSupermanager: true });
+    if (hasOwner) continue;
+    const firstManager = await Membership.findOne({ organizationId, status: "active", role: "manager" }).sort({ createdAt: 1 });
+    if (firstManager) {
+      firstManager.isSupermanager = true;
+      await firstManager.save();
+      ownerAssigned += 1;
+    }
+  }
+
+  await Membership.syncIndexes();
+  console.log(`Membership backfill complete. Created: ${created}. Updated: ${updated}. Owners assigned: ${ownerAssigned}.`);
   await mongoose.disconnect();
 }
 

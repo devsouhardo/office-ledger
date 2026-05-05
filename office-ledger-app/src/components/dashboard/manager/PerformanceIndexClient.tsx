@@ -56,8 +56,6 @@ function formatMetric(value: number, suffix = "") {
 interface AppliedTimeline {
   startDate: string;
   endDate: string;
-  dailyOfficeHours: string;
-  expectedWorkingDays: string;
 }
 
 function getRankingMetricLabel(metric: PerformanceRankingMetric) {
@@ -176,8 +174,6 @@ export default function PerformanceIndexClient() {
   const [designation, setDesignation] = useState("all");
   const [draftStartDate, setDraftStartDate] = useState(initialStartDate);
   const [draftEndDate, setDraftEndDate] = useState(initialEndDate);
-  const [draftDailyOfficeHours, setDraftDailyOfficeHours] = useState("");
-  const [draftExpectedWorkingDays, setDraftExpectedWorkingDays] = useState("");
   const [appliedTimeline, setAppliedTimeline] = useState<AppliedTimeline | null>(null);
   const [rankingMetric, setRankingMetric] = useState<PerformanceRankingMetric>("performanceIndex");
   const [page, setPage] = useState(1);
@@ -224,13 +220,6 @@ export default function PerformanceIndexClient() {
           query.set("designation", designation);
         }
 
-        if (appliedTimeline.dailyOfficeHours.trim()) {
-          query.set("dailyOfficeHours", appliedTimeline.dailyOfficeHours.trim());
-        }
-
-        if (appliedTimeline.expectedWorkingDays.trim()) {
-          query.set("expectedWorkingDays", appliedTimeline.expectedWorkingDays.trim());
-        }
 
         const result = await fetch(`/api/manager/performance-index?${query.toString()}`, {
           cache: "no-store",
@@ -290,8 +279,6 @@ export default function PerformanceIndexClient() {
     setAppliedTimeline({
       startDate: draftStartDate,
       endDate: draftEndDate,
-      dailyOfficeHours: draftDailyOfficeHours,
-      expectedWorkingDays: draftExpectedWorkingDays,
     });
   };
 
@@ -316,7 +303,7 @@ export default function PerformanceIndexClient() {
       <PageHeader
         eyebrow="Manager reporting"
         title="Performance index ranking"
-        description="Select a reporting timeline first, then inspect the ranking and apply compact filters on that result set. Office hours are auto-derived from office end time minus office start time unless you use an override."
+        description="Select a reporting timeline first, then inspect the ranking and apply compact filters on that result set. Office hours and expected working days are calculated automatically."
         actions={
           <button
             type="button"
@@ -332,7 +319,7 @@ export default function PerformanceIndexClient() {
 
       <SectionCard
         title="Timeline selection"
-        description="Choose the reporting period first. Hours are auto-calculated from the office schedule, and optional overrides stay here so the filter bar can stay compact after the data loads."
+        description="Choose the reporting period. The system automatically calculates office hours and expected working days from workspace settings."
         className="border-[#c4bddb] bg-[linear-gradient(145deg,rgba(226,222,237,0.92)_0%,rgba(212,238,247,0.9)_100%)] shadow-[0_24px_54px_-34px_rgba(17,34,69,0.3)]"
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -348,7 +335,7 @@ export default function PerformanceIndexClient() {
           </div>
         }
       >
-        <div className="grid gap-3 lg:grid-cols-[0.8fr_0.8fr_0.7fr_0.7fr]">
+        <div className="grid gap-3 lg:grid-cols-2">
           <label className="input-shell">
             <span className="input-label">Start date</span>
             <input className="input-control py-2.5 text-sm" type="date" value={draftStartDate} onChange={(event) => setDraftStartDate(event.target.value)} />
@@ -357,32 +344,6 @@ export default function PerformanceIndexClient() {
           <label className="input-shell">
             <span className="input-label">End date</span>
             <input className="input-control py-2.5 text-sm" type="date" value={draftEndDate} onChange={(event) => setDraftEndDate(event.target.value)} />
-          </label>
-
-          <label className="input-shell">
-            <span className="input-label">Daily office hours override</span>
-            <input
-              className="input-control py-2.5 text-sm"
-              type="number"
-              min="0"
-              step="0.25"
-              value={draftDailyOfficeHours}
-              onChange={(event) => setDraftDailyOfficeHours(event.target.value)}
-              placeholder={`Auto: ${response.filters.dailyOfficeHours || "0.00"}`}
-            />
-          </label>
-
-          <label className="input-shell">
-            <span className="input-label">Expected days override</span>
-            <input
-              className="input-control py-2.5 text-sm"
-              type="number"
-              min="0"
-              step="1"
-              value={draftExpectedWorkingDays}
-              onChange={(event) => setDraftExpectedWorkingDays(event.target.value)}
-              placeholder={`Auto: ${response.filters.expectedWorkingDays || 0}`}
-            />
           </label>
         </div>
 

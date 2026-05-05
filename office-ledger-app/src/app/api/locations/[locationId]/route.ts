@@ -80,7 +80,7 @@ export async function PATCH(
       const previousMembership = await deactivateMembershipForLocation({
         userId: previousManagerId,
         locationId: location._id,
-        status: "inactive",
+        status: "deactivated",
       });
 
       await User.findByIdAndUpdate(previousManagerId, {

@@ -10,6 +10,10 @@ export interface ITaskDocument extends Document {
   deadline: string;
   assignedToName: string;
   assignedByName: string;
+  assignedToMembershipId?: mongoose.Types.ObjectId;
+  assignedByMembershipId?: mongoose.Types.ObjectId;
+  archivedAt?: Date;
+  archivedByMembershipId?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -34,6 +38,10 @@ const TaskSchema = new Schema<ITaskDocument>(
     deadline: { type: String, required: true },
     assignedToName: { type: String, required: true, trim: true, default: "Workspace team" },
     assignedByName: { type: String, required: true, trim: true },
+    assignedToMembershipId: { type: Schema.Types.ObjectId, ref: "Membership", index: true },
+    assignedByMembershipId: { type: Schema.Types.ObjectId, ref: "Membership" },
+    archivedAt: { type: Date, index: true },
+    archivedByMembershipId: { type: Schema.Types.ObjectId, ref: "Membership" },
   },
   { timestamps: true },
 );
