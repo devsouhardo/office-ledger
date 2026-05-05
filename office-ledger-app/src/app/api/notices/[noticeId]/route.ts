@@ -85,10 +85,11 @@ export async function DELETE(
 
     await connectDB();
 
-    const record = await Notice.findOneAndDelete({
-      _id: noticeId,
-      locationId: session.user.locationId,
-    });
+    const record = await Notice.findOneAndUpdate(
+      { _id: noticeId, locationId: session.user.locationId },
+      { archivedAt: new Date(), archivedByMembershipId: session.user.activeMembershipId ?? undefined },
+      { new: true },
+    );
 
     if (!record) {
       return NextResponse.json({ error: "Notice not found" }, { status: 404 });
@@ -96,7 +97,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to delete notice";
+    const message = error instanceof Error ? error.message : "Failed to archive announcement";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

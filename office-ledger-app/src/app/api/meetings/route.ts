@@ -1,69 +1,32 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
-import { connectDB } from "@/lib/db";
+import { requireActiveMembership, requireManager } from "@/lib/membership-context";
 import { Meeting } from "@/models/Meeting";
+import { notifyActiveWorkspaceMembers } from "@/lib/notifications";
+import { writeAuditLog } from "@/lib/audit-log";
+import { safeErrorMessage } from "@/lib/format";
 
-function toMinutes(value: string) {
-  const [hour, minute] = value.split(":").map(Number);
-  return hour * 60 + minute;
-}
+function toMinutes(value: string) { const [hour, minute] = value.split(":").map(Number); return hour * 60 + minute; }
 
-function serializeMeeting(record: {
-  _id: unknown;
-  title: string;
-  date: string;
-  startTime: string;
-  endTime: string;
-  description?: string | null;
-  meetingLink?: string | null;
-  organizerId: { toString(): string };
-  organizerName: string;
-  conflictWithPrayer: boolean;
-  conflictWithMeeting: boolean;
-}) {
-  return {
-    id: record._id?.toString(),
-    title: record.title,
-    date: record.date,
-    startTime: record.startTime,
-    endTime: record.endTime,
-    description: record.description ?? "",
-    meetingLink: record.meetingLink ?? undefined,
-    organizerId: record.organizerId.toString(),
-    organizerName: record.organizerName,
-    conflictWithPrayer: record.conflictWithPrayer,
-    conflictWithMeeting: record.conflictWithMeeting,
-  };
+type MeetingLike = { _id: unknown; title: string; date: string; startTime: string; endTime: string; description?: string | null; meetingLink?: string | null; organizerId: { toString(): string }; organizerName: string; conflictWithPrayer: boolean; conflictWithMeeting: boolean; status?: string };
+function serializeMeeting(record: MeetingLike) {
+  return { id: record._id?.toString(), title: record.title, date: record.date, startTime: record.startTime, endTime: record.endTime, description: record.description ?? "", meetingLink: record.meetingLink ?? undefined, organizerId: record.organizerId.toString(), organizerName: record.organizerName, conflictWithPrayer: record.conflictWithPrayer, conflictWithMeeting: record.conflictWithMeeting, status: record.status ?? "scheduled" };
 }
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId) {
-      return NextResponse.json({ meetings: [] }, { status: session ? 200 : 401 });
-    }
-
-    await connectDB();
-
-    const records = await Meeting.find({ locationId: session.user.locationId })
-      .sort({ date: 1, startTime: 1 })
-      .limit(500);
-
+    const auth = await requireActiveMembership();
+    if (!auth.ok) return NextResponse.json({ meetings: [] }, { status: auth.status });
+    const records = await Meeting.find({ locationId: auth.context.locationId, status: { $ne: "cancelled" } }).sort({ date: 1, startTime: 1 }).limit(500);
     return NextResponse.json({ meetings: records.map(serializeMeeting) });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to load meetings";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to load meetings.") }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId) {
-      return NextResponse.json({ error: "Join a workspace before scheduling meetings." }, { status: 400 });
-    }
-
+    const auth = await requireManager();
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const { title, date, startTime, endTime, description, meetingLink, conflictWithPrayer } = await req.json();
     const normalizedTitle = typeof title === "string" ? title.trim() : "";
     const normalizedDate = typeof date === "string" ? date.trim() : "";
@@ -71,48 +34,17 @@ export async function POST(req: Request) {
     const normalizedEndTime = typeof endTime === "string" ? endTime.trim() : "";
     const normalizedDescription = typeof description === "string" ? description.trim() : "";
     const normalizedMeetingLink = typeof meetingLink === "string" ? meetingLink.trim() : "";
+    if (!normalizedTitle || !normalizedDate || !normalizedStartTime || !normalizedEndTime) return NextResponse.json({ error: "Meeting title, date, start time, and end time are required." }, { status: 400 });
+    if (toMinutes(normalizedEndTime) <= toMinutes(normalizedStartTime)) return NextResponse.json({ error: "End time must be later than start time." }, { status: 400 });
+    if (normalizedMeetingLink && !/^https?:\/\//i.test(normalizedMeetingLink)) return NextResponse.json({ error: "Meeting link must start with http:// or https://." }, { status: 400 });
 
-    if (!normalizedTitle || !normalizedDate || !normalizedStartTime || !normalizedEndTime) {
-      return NextResponse.json({ error: "Meeting title, date, start time, and end time are required." }, { status: 400 });
-    }
+    const overlappingMeeting = await Meeting.findOne({ locationId: auth.context.locationId, status: { $ne: "cancelled" }, date: normalizedDate, startTime: { $lt: normalizedEndTime }, endTime: { $gt: normalizedStartTime } }).select("_id");
+    const record = await Meeting.create({ locationId: auth.context.locationId, title: normalizedTitle, date: normalizedDate, startTime: normalizedStartTime, endTime: normalizedEndTime, description: normalizedDescription || undefined, meetingLink: normalizedMeetingLink || undefined, organizerId: auth.session.user.id, organizerName: auth.session.user.name ?? "Workspace user", organizerMembershipId: auth.context.membershipId, conflictWithPrayer: Boolean(conflictWithPrayer), conflictWithMeeting: Boolean(overlappingMeeting), status: "scheduled" });
 
-    if (toMinutes(normalizedEndTime) <= toMinutes(normalizedStartTime)) {
-      return NextResponse.json({ error: "End time must be later than start time." }, { status: 400 });
-    }
-
-    if (normalizedMeetingLink && !/^https?:\/\//i.test(normalizedMeetingLink)) {
-      return NextResponse.json(
-        { error: "Meeting link must start with http:// or https://." },
-        { status: 400 },
-      );
-    }
-
-    await connectDB();
-
-    const overlappingMeeting = await Meeting.findOne({
-      locationId: session.user.locationId,
-      date: normalizedDate,
-      startTime: { $lt: normalizedEndTime },
-      endTime: { $gt: normalizedStartTime },
-    }).select("_id");
-
-    const record = await Meeting.create({
-      locationId: session.user.locationId,
-      title: normalizedTitle,
-      date: normalizedDate,
-      startTime: normalizedStartTime,
-      endTime: normalizedEndTime,
-      description: normalizedDescription || undefined,
-      meetingLink: normalizedMeetingLink || undefined,
-      organizerId: session.user.id,
-      organizerName: session.user.name ?? "Workspace user",
-      conflictWithPrayer: Boolean(conflictWithPrayer),
-      conflictWithMeeting: Boolean(overlappingMeeting),
-    });
-
+    await writeAuditLog({ organizationId: auth.context.organizationId, locationId: auth.context.locationId, actorMembershipId: auth.context.membershipId, actorUserId: auth.session.user.id, action: "meeting.created", targetType: "Meeting", targetId: record._id, after: serializeMeeting(record) });
+    await notifyActiveWorkspaceMembers({ organizationId: auth.context.organizationId, locationId: auth.context.locationId, excludeMembershipIds: [auth.context.membershipId], sourceType: "meeting", sourceId: record._id, title: "New meeting scheduled", message: `${normalizedTitle} is scheduled for ${normalizedDate} at ${normalizedStartTime}.`, href: "/calendar" });
     return NextResponse.json({ meeting: serializeMeeting(record) }, { status: 201 });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to create meeting";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to create meeting.") }, { status: 500 });
   }
 }

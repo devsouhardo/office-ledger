@@ -1,170 +1,82 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-
-type RegisterRole = "manager" | "employee";
+import { useRouter } from "next/navigation";
 
 function RegisterPageContent() {
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    password: "",
-    phone: "",
-    role: "employee" as RegisterRole,
-  });
+  const [form, setForm] = useState({ name: "", email: "", password: "", phone: "" });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const requestedRole = searchParams.get("role");
 
-  useEffect(() => {
-    if (requestedRole === "manager" || requestedRole === "employee") {
-      setForm((current) => ({ ...current, role: requestedRole }));
-    }
-  }, [requestedRole]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setError("");
     setLoading(true);
 
     try {
-      const res = await fetch("/api/register", {
+      const response = await fetch("/api/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: form.name,
-          email: form.email,
-          password: form.password,
-          phone: form.phone,
-          intendedRole: form.role,
-          role: form.role,
-        }),
+        body: JSON.stringify(form),
       });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        router.push(`/login?registered=true&role=${form.role}`);
-      } else {
-        setError(data.error || "Something went wrong");
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error || "Something went wrong.");
+        return;
       }
+      router.push("/login?registered=true");
     } catch {
-      setError("Failed to connect to server");
+      setError("Failed to connect to server.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-[80vh] flex items-center justify-center p-4">
+    <div className="flex min-h-[80vh] items-center justify-center p-4">
       <div className="w-full max-w-2xl animate-fadeInUp">
-        <div className="text-center mb-10">
-          <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-white border border-slate-200 shadow-sm text-2xl mb-4">
-            🏢
-          </div>
-          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Create Account</h1>
-          <p className="text-slate-500 mt-2">Create your personal account first. Company details are added after login.</p>
+        <div className="mb-10 text-center">
+          <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-2xl shadow-sm">🏢</div>
+          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Create account</h1>
+          <p className="mt-2 text-slate-500">Create your personal account first. Company access is handled after login.</p>
         </div>
 
         <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-xl shadow-slate-200/50">
           <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="space-y-2">
-              <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Account Type</label>
-              <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-1">
-                {(["employee", "manager"] as RegisterRole[]).map((role) => (
-                  <button
-                    key={role}
-                    type="button"
-                    onClick={() => setForm((current) => ({ ...current, role }))}
-                    className={`rounded-xl px-3 py-2 text-sm font-bold capitalize transition-all ${
-                      form.role === role
-                        ? "bg-slate-950 text-white shadow-sm"
-                        : "text-slate-500 hover:bg-white hover:text-slate-950"
-                    }`}
-                  >
-                    {role}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
-              Signup now collects only personal account information. Employee ID, department, and designation are added after joining a company.
-            </div>
-
             <div className="grid gap-5 md:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Full Name</label>
-                <input
-                  required
-                  type="text"
-                  placeholder="John Doe"
-                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition-all"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                />
+                <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Full name</label>
+                <input required className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="John Doe" />
               </div>
-
               <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Email Address</label>
-                <input
-                  required
-                  type="email"
-                  placeholder="name@office.com"
-                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition-all"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                />
+                <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Email address</label>
+                <input required type="email" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="name@office.com" />
               </div>
             </div>
 
             <div className="grid gap-5 md:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Contact Number</label>
-                <input
-                  required
-                  type="tel"
-                  placeholder="+8801XXXXXXXXX"
-                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition-all"
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                />
+                <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Contact number</label>
+                <input type="tel" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+8801XXXXXXXXX" />
               </div>
-
               <div className="space-y-1.5">
                 <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Password</label>
-                <input
-                  required
-                  type="password"
-                  placeholder="••••••••"
-                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition-all"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                />
+                <input required type="password" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="••••••••" />
               </div>
             </div>
 
-            {error && <p className="text-xs font-bold text-rose-500 animate-pulse">{error}</p>}
+            {error ? <p className="text-xs font-bold text-rose-500">{error}</p> : null}
 
-            <button
-              disabled={loading}
-              type="submit"
-              className="w-full rounded-xl bg-slate-900 py-4 text-sm font-bold text-white shadow-lg shadow-slate-200 hover:bg-slate-800 transition-all flex items-center justify-center gap-2"
-            >
+            <button disabled={loading} type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-4 text-sm font-bold text-white shadow-lg shadow-slate-200 transition-all hover:bg-slate-800 disabled:opacity-60">
               {loading ? "Creating account..." : "Create account →"}
             </button>
           </form>
 
           <div className="mt-8 text-center">
             <p className="text-sm text-slate-500">
-              Already have an account?{" "}
-              <Link href={`/login?role=${form.role}`} className="font-bold text-emerald-600 hover:underline">
-                Sign in here
-              </Link>
+              Already have an account? <Link href="/login" className="font-bold text-emerald-600 hover:underline">Sign in here</Link>
             </p>
           </div>
         </div>

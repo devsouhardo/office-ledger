@@ -12,6 +12,8 @@ declare module "next-auth" {
       organizationId: string | null;
       locationId: string | null;
       activeMembershipId?: string | null;
+      membershipStatus?: "active" | "pending" | "rejected" | "deactivated" | "legacy" | null;
+      isSupermanager?: boolean;
     } & DefaultSession["user"];
   }
 
@@ -23,6 +25,8 @@ declare module "next-auth" {
     organizationId: string | null;
     locationId: string | null;
     activeMembershipId?: string | null;
+    membershipStatus?: "active" | "pending" | "rejected" | "deactivated" | "legacy" | null;
+    isSupermanager?: boolean;
   }
 }
 
@@ -36,5 +40,7 @@ declare module "next-auth/jwt" {
     organizationId: string | null;
     locationId: string | null;
     activeMembershipId?: string | null;
+    membershipStatus?: "active" | "pending" | "rejected" | "deactivated" | "legacy" | null;
+    isSupermanager?: boolean;
   }
 }

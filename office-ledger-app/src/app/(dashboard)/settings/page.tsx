@@ -6,6 +6,8 @@ import { CalendarDays, Clock3, CloudSun, ShieldCheck, Sparkles } from "lucide-re
 import { PageHeader, SectionCard } from "@/components/app/ui";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 
+type AuditItem = { id: string; action: string; targetType: string; note?: string; createdAt: string };
+
 const WEEKDAY_OPTIONS = [
   { value: 0, label: "Sunday" },
   { value: 1, label: "Monday" },
@@ -31,14 +33,31 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
   const [hasLocalChanges, setHasLocalChanges] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [auditItems, setAuditItems] = useState<AuditItem[]>([]);
 
-  const isManager = ["manager", "superadmin"].includes(session?.user?.role ?? "");
+  const isManager = ["manager", "superadmin"].includes(session?.user?.role ?? "") || session?.user?.effectiveRole === "manager";
+  const isOwner = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
+  const fieldsLocked = !isManager || !isEditing;
 
   useEffect(() => {
     if (!hasLocalChanges) {
       setForm(snapshot.settings);
     }
   }, [snapshot.settings, hasLocalChanges]);
+
+  useEffect(() => {
+    if (!isOwner) return;
+    let cancelled = false;
+    const loadAudit = async () => {
+      const response = await fetch("/api/audit-log", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (!cancelled) setAuditItems(data.logs ?? []);
+    };
+    void loadAudit();
+    return () => { cancelled = true; };
+  }, [isOwner, saveStatus]);
 
   const updateForm = (
     next:
@@ -115,6 +134,7 @@ export default function SettingsPage() {
       }
 
       setHasLocalChanges(false);
+      setIsEditing(false);
       setSaveStatus("success");
       setTimeout(() => setSaveStatus(""), 2500);
     } catch {
@@ -175,6 +195,13 @@ export default function SettingsPage() {
     }));
   };
 
+  const handleCancelEdit = () => {
+    setForm(snapshot.settings);
+    setHasLocalChanges(false);
+    setSaveStatus("");
+    setIsEditing(false);
+  };
+
   const indexedSchedules = form.scheduledBreaks.map((schedule, index) => ({ schedule, index }));
   const prayerSchedules = indexedSchedules.filter(({ schedule }) => schedule.category === "prayer");
   const otherSchedules = indexedSchedules.filter(({ schedule }) => schedule.category !== "prayer");
@@ -192,6 +219,27 @@ export default function SettingsPage() {
       {!isManager ? (
         <div className="rounded-[24px] border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-700 shadow-[0_18px_36px_-28px_rgba(146,64,14,0.25)]">
           You are viewing settings in read-only mode because you are an employee.
+        </div>
+      ) : null}
+
+      {isManager ? (
+        <div className="flex flex-col gap-3 rounded-[24px] border border-white/70 bg-white/74 p-4 shadow-[0_18px_45px_-34px_rgba(17,34,69,0.28)] sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-bold text-slate-900">Settings edit mode</p>
+            <p className="text-sm text-slate-500">Settings are locked by default. Click edit before changing office policy.</p>
+          </div>
+          <div className="flex gap-2">
+            {isEditing ? (
+              <>
+                <button type="button" onClick={handleCancelEdit} className="cta-secondary px-4 py-2">Cancel</button>
+                <button type="submit" form="workspace-settings-form" disabled={saving} className="cta-primary px-4 py-2">
+                  {saving ? "Saving..." : "Save changes"}
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => setIsEditing(true)} className="cta-primary px-4 py-2">Edit settings</button>
+            )}
+          </div>
         </div>
       ) : null}
 
@@ -245,7 +293,7 @@ export default function SettingsPage() {
                   className="input-control"
                   type="time"
                   value={form.officeStartTime}
-                  readOnly={!isManager}
+                  readOnly={fieldsLocked}
                   onChange={(event) => updateForm({ ...form, officeStartTime: event.target.value })}
                 />
               </div>
@@ -255,7 +303,7 @@ export default function SettingsPage() {
                   className="input-control"
                   type="time"
                   value={form.officeEndTime}
-                  readOnly={!isManager}
+                  readOnly={fieldsLocked}
                   onChange={(event) => updateForm({ ...form, officeEndTime: event.target.value })}
                 />
               </div>
@@ -265,7 +313,7 @@ export default function SettingsPage() {
                   className="input-control"
                   type="number"
                   value={form.lateThresholdMinutes}
-                  readOnly={!isManager}
+                  readOnly={fieldsLocked}
                   onChange={(event) => updateForm({ ...form, lateThresholdMinutes: Number(event.target.value) })}
                 />
               </div>
@@ -275,7 +323,7 @@ export default function SettingsPage() {
                   className="input-control"
                   type="number"
                   value={form.remoteDaysPerWeek}
-                  readOnly={!isManager}
+                  readOnly={fieldsLocked}
                   onChange={(event) => updateForm({ ...form, remoteDaysPerWeek: Number(event.target.value) })}
                 />
               </div>
@@ -323,7 +371,7 @@ export default function SettingsPage() {
             <select
               className="input-control"
               value={form.requireManagerApproval ? "yes" : "no"}
-              disabled={!isManager}
+              disabled={fieldsLocked}
               onChange={(event) => updateForm({ ...form, requireManagerApproval: event.target.value === "yes" })}
             >
               <option value="yes">Required</option>
@@ -342,7 +390,7 @@ export default function SettingsPage() {
               <div className="space-y-1">
                 <label className="input-label">Weekend selection</label>
                 <p className="text-sm text-slate-500">
-                  Selected days are treated as non-working days and excluded from streak expectations.
+                  Selected days are treated as non-working days and excluded from attendance, leave, and report calculations.
                 </p>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
@@ -352,13 +400,13 @@ export default function SettingsPage() {
                     <button
                       key={day.value}
                       type="button"
-                      disabled={!isManager}
+                      disabled={fieldsLocked}
                       onClick={() => toggleWeekendDay(day.value)}
                       className={`rounded-full border px-4 py-2 text-sm font-semibold transition ${
                         selected
                           ? "border-[#6c5ba4]/30 bg-[#6c5ba4]/12 text-[#413663]"
                           : "border-slate-200 bg-white text-slate-600 hover:border-[#c4bddb] hover:text-[#413663]"
-                      } ${!isManager ? "cursor-default opacity-70" : ""}`}
+                      } ${fieldsLocked ? "cursor-default opacity-70" : ""}`}
                       aria-pressed={selected}
                     >
                       {day.label}
@@ -392,7 +440,7 @@ export default function SettingsPage() {
           description="These windows are used by the schedule view to flag meeting overlaps before conflicts happen."
           className="border-[#c4bddb] bg-[linear-gradient(145deg,rgba(234,247,251,0.96)_0%,rgba(240,239,246,0.92)_100%)] shadow-[0_24px_60px_-36px_rgba(17,34,69,0.24)]"
           action={
-            isManager ? (
+            isManager && isEditing ? (
               <div className="flex items-center gap-2">
                 <button type="button" onClick={addPrayerTime} className="cta-secondary px-3 py-1.5 text-sm">
                   Add prayer time
@@ -412,17 +460,17 @@ export default function SettingsPage() {
                   <div className="grid gap-3 md:grid-cols-12">
                     <div className="input-shell md:col-span-5">
                       <label className="input-label">Prayer name</label>
-                      <input className="input-control" value={schedule.name} readOnly={!isManager} onChange={(event) => updateSchedule(index, "name", event.target.value)} />
+                      <input className="input-control" value={schedule.name} readOnly={fieldsLocked} onChange={(event) => updateSchedule(index, "name", event.target.value)} />
                     </div>
                     <div className="input-shell md:col-span-3">
                       <label className="input-label">Start</label>
-                      <input className="input-control" type="time" value={schedule.start} readOnly={!isManager} onChange={(event) => updateSchedule(index, "start", event.target.value)} />
+                      <input className="input-control" type="time" value={schedule.start} readOnly={fieldsLocked} onChange={(event) => updateSchedule(index, "start", event.target.value)} />
                     </div>
                     <div className="input-shell md:col-span-3">
                       <label className="input-label">End</label>
-                      <input className="input-control" type="time" value={schedule.end} readOnly={!isManager} onChange={(event) => updateSchedule(index, "end", event.target.value)} />
+                      <input className="input-control" type="time" value={schedule.end} readOnly={fieldsLocked} onChange={(event) => updateSchedule(index, "end", event.target.value)} />
                     </div>
-                    {isManager ? (
+                    {isManager && isEditing ? (
                       <div className="md:col-span-1 flex items-end">
                         <button type="button" className="cta-ghost w-full" onClick={() => removeSchedule(index)}>
                           Remove
@@ -441,7 +489,7 @@ export default function SettingsPage() {
           description="Define recurring lunch, focus, or custom break windows used by the shared schedule board."
           className="border-[#c4bddb] bg-[linear-gradient(145deg,rgba(240,239,246,0.96)_0%,rgba(255,247,229,0.92)_100%)] shadow-[0_24px_60px_-36px_rgba(17,34,69,0.24)]"
           action={
-            isManager ? (
+            isManager && isEditing ? (
               <button type="button" onClick={addSchedule} className="cta-secondary">
                 Add break
               </button>
@@ -459,7 +507,7 @@ export default function SettingsPage() {
                   <div className="grid gap-3 md:grid-cols-12">
                     <div className="input-shell md:col-span-3">
                       <label className="input-label">Type</label>
-                      <select className="input-control" value={schedule.category} disabled={!isManager} onChange={(event) => updateSchedule(index, "category", event.target.value)}>
+                      <select className="input-control" value={schedule.category} disabled={fieldsLocked} onChange={(event) => updateSchedule(index, "category", event.target.value)}>
                         <option value="lunch">Lunch</option>
                         <option value="focus">Focus</option>
                         <option value="other">Other</option>
@@ -467,17 +515,17 @@ export default function SettingsPage() {
                     </div>
                     <div className="input-shell md:col-span-4">
                       <label className="input-label">Label</label>
-                      <input className="input-control" value={schedule.name} readOnly={!isManager} onChange={(event) => updateSchedule(index, "name", event.target.value)} />
+                      <input className="input-control" value={schedule.name} readOnly={fieldsLocked} onChange={(event) => updateSchedule(index, "name", event.target.value)} />
                     </div>
                     <div className="input-shell md:col-span-2">
                       <label className="input-label">Start</label>
-                      <input className="input-control" type="time" value={schedule.start} readOnly={!isManager} onChange={(event) => updateSchedule(index, "start", event.target.value)} />
+                      <input className="input-control" type="time" value={schedule.start} readOnly={fieldsLocked} onChange={(event) => updateSchedule(index, "start", event.target.value)} />
                     </div>
                     <div className="input-shell md:col-span-2">
                       <label className="input-label">End</label>
-                      <input className="input-control" type="time" value={schedule.end} readOnly={!isManager} onChange={(event) => updateSchedule(index, "end", event.target.value)} />
+                      <input className="input-control" type="time" value={schedule.end} readOnly={fieldsLocked} onChange={(event) => updateSchedule(index, "end", event.target.value)} />
                     </div>
-                    {isManager ? (
+                    {isManager && isEditing ? (
                       <div className="md:col-span-1 flex items-end">
                         <button type="button" className="cta-ghost w-full" onClick={() => removeSchedule(index)}>
                           Remove
@@ -492,7 +540,7 @@ export default function SettingsPage() {
         </SectionCard>
 
         {isManager ? (
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="rounded-[20px] border border-white/70 bg-white/72 px-4 py-3">
             <span className={`text-sm font-bold ${
               saveStatus === "success"
                 ? "text-emerald-600"
@@ -508,14 +556,40 @@ export default function SettingsPage() {
                   ? "Failed to save settings"
                   : hasLocalChanges
                     ? "Unsaved changes"
-                    : "No pending changes"}
+                    : isEditing
+                      ? "Editing enabled"
+                      : "Settings are locked"}
             </span>
-            <button type="submit" form="workspace-settings-form" disabled={saving} className="cta-primary">
-              {saving ? "Saving..." : "Save settings"}
-            </button>
           </div>
         ) : null}
       </form>
+
+      {isOwner ? (
+        <SectionCard
+          title="Audit Trail"
+          description="Recent sensitive actions. Only the organization owner can see this record."
+          className="border-[#c4bddb] bg-[linear-gradient(145deg,rgba(240,239,246,0.96)_0%,rgba(234,247,251,0.92)_100%)]"
+        >
+          {auditItems.length ? (
+            <div className="space-y-3">
+              {auditItems.map((item) => (
+                <div key={item.id} className="rounded-2xl border border-white/80 bg-white/78 px-4 py-3 text-sm text-slate-600">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="font-semibold text-slate-900">{item.action.replaceAll("_", " ")}</p>
+                    <span className="text-xs text-slate-400">{new Date(item.createdAt).toLocaleString()}</span>
+                  </div>
+                  <p className="mt-1 text-xs uppercase tracking-[0.18em] text-slate-400">{item.targetType}</p>
+                  {item.note ? <p className="mt-2">{item.note}</p> : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-[24px] border border-dashed border-slate-200 bg-white/65 px-4 py-8 text-center text-sm text-slate-400">
+              No audit entries yet
+            </div>
+          )}
+        </SectionCard>
+      ) : null}
     </div>
   );
 }

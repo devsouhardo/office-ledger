@@ -1,51 +1,23 @@
+import mongoose from "mongoose";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
-import { connectDB } from "@/lib/db";
-import {
-  getCurrentMinutesInTimezone,
-  isPastLateThreshold,
-  isWithinOfficeHours,
-  shouldRequireAttendanceReason,
-  shouldRequireManagerApproval,
-  toMinutes,
-} from "@/lib/workspace-policy";
-import { Attendance } from "@/models/Attendance";
+import { requireActiveMembership, requireManager } from "@/lib/membership-context";
+import { getCurrentMinutesInTimezone, getTodayInTimezone, isPastLateThreshold, isWithinOfficeHours, toMinutes } from "@/lib/workspace-policy";
+import { Attendance, type IAttendanceDocument } from "@/models/Attendance";
+import { LeaveRequest } from "@/models/LeaveRequest";
 import { Location } from "@/models/Location";
+import { safeErrorMessage } from "@/lib/format";
 
-const attendanceStatuses = new Set(["present", "late", "remote", "on_leave", "absent"]);
-const leaveTypes = new Set(["paid", "sick", "casual", "unpaid"]);
-
-function formatDateKeyInTimeZone(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
-
-function serializeAttendance(record: {
-  _id: unknown;
-  date: string;
-  userId: { toString(): string };
-  userName: string;
-  status: string;
-  leaveType?: string | null;
-  checkIn?: Date | null;
-  checkOut?: Date | null;
-  note?: string | null;
-  managerApproved: boolean;
-  isEarlyLeave?: boolean;
-  earlyLeaveReason?: string | null;
-}) {
+function serializeAttendance(record: IAttendanceDocument) {
   return {
     id: record._id?.toString(),
     date: record.date,
     userId: record.userId.toString(),
+    membershipId: record.membershipId?.toString?.(),
     userName: record.userName,
     status: record.status,
-    leaveType: record.leaveType ?? undefined,
+    remoteApprovalStatus: record.remoteApprovalStatus,
+    lateExcuseStatus: record.lateExcuseStatus,
+    lateReason: record.lateReason ?? undefined,
     checkIn: record.checkIn?.toISOString(),
     checkOut: record.checkOut?.toISOString(),
     note: record.note ?? undefined,
@@ -57,109 +29,87 @@ function serializeAttendance(record: {
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId) {
-      return NextResponse.json({ attendance: [] }, { status: session ? 200 : 401 });
-    }
-
-    await connectDB();
+    const auth = await requireActiveMembership();
+    if (!auth.ok) return NextResponse.json({ attendance: [], error: auth.error }, { status: auth.status === 401 ? 401 : 200 });
 
     const query =
-      session.user.role === "employee"
-        ? { locationId: session.user.locationId, userId: session.user.id }
-        : { locationId: session.user.locationId };
+      auth.context.role === "employee"
+        ? { locationId: auth.context.locationId, userId: auth.session.user.id }
+        : { locationId: auth.context.locationId };
 
     const records = await Attendance.find(query).sort({ date: -1, checkIn: -1 }).limit(250);
-
     return NextResponse.json({ attendance: records.map(serializeAttendance) });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to load attendance";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to load attendance.") }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId) {
-      return NextResponse.json({ error: "Workspace setup is required before check-in" }, { status: 400 });
+    const auth = await requireActiveMembership();
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    if (auth.context.isSupermanager) return NextResponse.json({ error: "Organization owners are exempt from attendance tracking." }, { status: 400 });
+
+    const { checkInType, note, lateReason } = await req.json();
+    const normalizedType = String(checkInType ?? "").trim().toLowerCase();
+    if (!["office", "remote"].includes(normalizedType)) {
+      return NextResponse.json({ error: "Choose Office check-in or Remote check-in." }, { status: 400 });
     }
 
-    const { status, note, leaveType } = await req.json();
-    const normalizedStatus = String(status ?? "");
-    const normalizedNote = typeof note === "string" ? note.trim() : "";
-    const normalizedLeaveType = typeof leaveType === "string" ? leaveType.trim().toLowerCase() : "";
+    const location = await Location.findById(auth.context.locationId).select("timezone officeStartTime officeEndTime lateThresholdMinutes requireManagerApproval remoteWorkAllowed");
+    if (!location) return NextResponse.json({ error: "Workspace not found." }, { status: 404 });
 
-    if (!attendanceStatuses.has(normalizedStatus)) {
-      return NextResponse.json({ error: "Invalid attendance status" }, { status: 400 });
+    if (normalizedType === "remote" && location.remoteWorkAllowed === false) {
+      return NextResponse.json({ error: "Remote check-in is not enabled for this workspace." }, { status: 400 });
     }
 
-    if (normalizedStatus === "on_leave" && !leaveTypes.has(normalizedLeaveType)) {
-      return NextResponse.json({ error: "A valid leave type is required for leave attendance." }, { status: 400 });
+    const today = getTodayInTimezone(location.timezone ?? "UTC");
+    const approvedFullDayLeave = await LeaveRequest.findOne({
+      membershipId: auth.context.membershipId,
+      requestKind: "full_day_leave",
+      status: "approved",
+      startDate: { $lte: today },
+      endDate: { $gte: today },
+    }).select("_id").lean();
+    if (approvedFullDayLeave) {
+      return NextResponse.json({ error: "You are on approved leave today. No check-in is required." }, { status: 400 });
     }
 
-    await connectDB();
-    const location = await Location.findById(session.user.locationId).select(
-      "timezone officeStartTime officeEndTime lateThresholdMinutes requireManagerApproval",
-    );
-    if (!location) {
-      return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
-    }
-
-    const today = formatDateKeyInTimeZone(new Date(), location.timezone ?? "UTC");
     const currentMinutes = getCurrentMinutesInTimezone(location.timezone ?? "UTC");
     const officeStartTime = location.officeStartTime ?? "09:00";
     const officeEndTime = location.officeEndTime ?? "17:30";
     const lateThresholdMinutes = location.lateThresholdMinutes ?? 15;
     const requireManagerApproval = location.requireManagerApproval ?? true;
 
-    if (shouldRequireAttendanceReason(session.user.role, normalizedStatus, requireManagerApproval) && !normalizedNote) {
-      return NextResponse.json({ error: "A reason is required for late or remote attendance." }, { status: 400 });
+    if (!isWithinOfficeHours(currentMinutes, officeStartTime, officeEndTime)) {
+      return NextResponse.json({ error: `Attendance can only be submitted during office hours: ${officeStartTime} - ${officeEndTime}.` }, { status: 400 });
     }
 
-    if (
-      session.user.role === "employee" &&
-      !isWithinOfficeHours(
-        currentMinutes,
-        officeStartTime,
-        officeEndTime,
-      )
-    ) {
-      return NextResponse.json(
-        {
-          error: `Attendance can only be submitted during office hours: ${officeStartTime} - ${officeEndTime}.`,
-        },
-        { status: 400 },
-      );
-    }
-
-    if (
-      session.user.role === "employee" &&
-      normalizedStatus === "present" &&
-      isPastLateThreshold(currentMinutes, officeStartTime, officeEndTime, lateThresholdMinutes)
-    ) {
-      return NextResponse.json(
-        {
-          error: `Present check-in is unavailable after the ${lateThresholdMinutes}-minute late threshold. Use Late instead.`,
-        },
-        { status: 400 },
-      );
-    }
+    const isLate = normalizedType === "office" && isPastLateThreshold(currentMinutes, officeStartTime, officeEndTime, lateThresholdMinutes);
+    const status = normalizedType === "remote" ? "remote" : isLate ? "late" : "present";
+    const isEmployee = auth.context.role === "employee";
+    const remoteApprovalStatus = status === "remote"
+      ? isEmployee && requireManagerApproval
+        ? "pending"
+        : "not_required"
+      : undefined;
+    const managerApproved = status === "remote" ? remoteApprovalStatus !== "pending" : true;
+    const lateExcuseStatus = status === "late" ? (lateReason || note ? "pending" : "none") : "none";
 
     const record = await Attendance.create({
-      locationId: session.user.locationId,
-      userId: session.user.id,
-      userName: session.user.name ?? "Workspace user",
+      organizationId: auth.context.organizationId,
+      locationId: auth.context.locationId,
+      membershipId: auth.context.membershipId,
+      userId: auth.session.user.id,
+      userName: auth.session.user.name ?? "Workspace user",
       date: today,
-      status: normalizedStatus,
-      leaveType: normalizedStatus === "on_leave" ? normalizedLeaveType : undefined,
+      status,
+      remoteApprovalStatus,
+      lateReason: typeof lateReason === "string" ? lateReason.trim() : undefined,
+      lateExcuseStatus,
       checkIn: new Date(),
-      note: normalizedNote || undefined,
-      managerApproved: !shouldRequireManagerApproval(
-        session.user.role,
-        normalizedStatus,
-        requireManagerApproval,
-      ),
+      note: typeof note === "string" && note.trim() ? note.trim() : undefined,
+      managerApproved,
     });
 
     return NextResponse.json({ attendance: serializeAttendance(record) }, { status: 201 });
@@ -167,101 +117,82 @@ export async function POST(req: Request) {
     if (typeof error === "object" && error && "code" in error && error.code === 11000) {
       return NextResponse.json({ error: "Today already has a check-in for this user." }, { status: 409 });
     }
-
-    const message = error instanceof Error ? error.message : "Failed to create attendance";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to create attendance.") }, { status: 500 });
   }
 }
 
 export async function PUT(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId) {
-      return NextResponse.json({ error: "Workspace setup is required before check-out" }, { status: 400 });
-    }
+    const auth = await requireActiveMembership();
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const body = await req.json();
     const earlyLeaveReason = typeof body?.earlyLeaveReason === "string" ? body.earlyLeaveReason.trim() : "";
+    const location = await Location.findById(auth.context.locationId).select("timezone officeEndTime");
+    if (!location) return NextResponse.json({ error: "Workspace not found." }, { status: 404 });
 
-    await connectDB();
-    const location = await Location.findById(session.user.locationId).select(
-      "timezone officeEndTime",
-    );
-    if (!location) {
-      return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
-    }
-
-    const today = formatDateKeyInTimeZone(new Date(), location.timezone ?? "UTC");
+    const today = getTodayInTimezone(location.timezone ?? "UTC");
     const currentMinutes = getCurrentMinutesInTimezone(location.timezone ?? "UTC");
     const officeEndTime = location.officeEndTime ?? "17:30";
-    const officeEndMinutes = toMinutes(officeEndTime);
+    const isEarlyLeave = currentMinutes < toMinutes(officeEndTime);
 
-    // Detect early leave: current time is strictly before office end time
-    const isEarlyLeave = currentMinutes < officeEndMinutes;
+    if (isEarlyLeave && !earlyLeaveReason) return NextResponse.json({ error: "A reason is required when leaving early." }, { status: 400 });
 
-    if (isEarlyLeave && !earlyLeaveReason) {
-      return NextResponse.json(
-        { error: "A reason is required when leaving early." },
-        { status: 400 },
-      );
-    }
-
-    // Find today's open attendance record for this user
-    const record = await Attendance.findOne({
-      locationId: session.user.locationId,
-      userId: session.user.id,
-      date: today,
-    });
-
-    if (!record) {
-      return NextResponse.json({ error: "No check-in found for today. Please check in first." }, { status: 404 });
-    }
-
-    if (record.checkOut) {
-      return NextResponse.json({ error: "You have already checked out today." }, { status: 409 });
-    }
+    const record = await Attendance.findOne({ locationId: auth.context.locationId, userId: auth.session.user.id, date: today });
+    if (!record) return NextResponse.json({ error: "No check-in found for today. Please check in first." }, { status: 404 });
+    if (record.checkOut) return NextResponse.json({ error: "You have already checked out today." }, { status: 409 });
 
     record.checkOut = new Date();
     record.isEarlyLeave = isEarlyLeave;
-    if (isEarlyLeave) {
-      record.earlyLeaveReason = earlyLeaveReason;
-    }
+    if (isEarlyLeave) record.earlyLeaveReason = earlyLeaveReason;
     await record.save();
-
     return NextResponse.json({ attendance: serializeAttendance(record) });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to check out";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to check out.") }, { status: 500 });
   }
 }
 
 export async function PATCH(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId || !["manager", "superadmin"].includes(session.user.role)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requireManager();
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+    const { attendanceId, action, note } = await req.json();
+    if (!attendanceId) return NextResponse.json({ error: "Attendance id is required." }, { status: 400 });
+
+    const record = await Attendance.findOne({ _id: attendanceId, locationId: auth.context.locationId });
+    if (!record) return NextResponse.json({ error: "Attendance record not found." }, { status: 404 });
+    const reviewerMembershipId = new mongoose.Types.ObjectId(auth.context.membershipId!);
+
+    if (action === "approve_remote") {
+      record.remoteApprovalStatus = "approved";
+      record.managerApproved = true;
+      record.remoteReviewedByMembershipId = reviewerMembershipId;
+      record.remoteReviewedAt = new Date();
+    } else if (action === "reject_remote") {
+      const reviewNote = typeof note === "string" ? note.trim() : "";
+      if (!reviewNote) return NextResponse.json({ error: "A rejection note is required." }, { status: 400 });
+      record.remoteApprovalStatus = "rejected";
+      record.managerApproved = false;
+      record.remoteReviewNote = reviewNote;
+      record.remoteReviewedByMembershipId = reviewerMembershipId;
+      record.remoteReviewedAt = new Date();
+    } else if (action === "excuse_late") {
+      record.lateExcuseStatus = "excused";
+      record.lateReviewedByMembershipId = reviewerMembershipId;
+      record.lateReviewedAt = new Date();
+      record.lateReviewNote = typeof note === "string" ? note.trim() : undefined;
+    } else if (action === "keep_late") {
+      record.lateExcuseStatus = "kept_late";
+      record.lateReviewedByMembershipId = reviewerMembershipId;
+      record.lateReviewedAt = new Date();
+      record.lateReviewNote = typeof note === "string" ? note.trim() : undefined;
+    } else {
+      record.managerApproved = true;
     }
 
-    const { attendanceId } = await req.json();
-    if (!attendanceId) {
-      return NextResponse.json({ error: "Attendance id is required" }, { status: 400 });
-    }
-
-    await connectDB();
-
-    const record = await Attendance.findOneAndUpdate(
-      { _id: attendanceId, locationId: session.user.locationId },
-      { managerApproved: true },
-      { new: true },
-    );
-
-    if (!record) {
-      return NextResponse.json({ error: "Attendance record not found" }, { status: 404 });
-    }
-
+    await record.save();
     return NextResponse.json({ attendance: serializeAttendance(record) });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to update attendance";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to update attendance.") }, { status: 500 });
   }
 }

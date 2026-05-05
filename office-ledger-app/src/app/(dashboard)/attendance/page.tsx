@@ -1,24 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { EmptyState, PageHeader, SectionCard } from "@/components/app/ui";
-import {
-  getCurrentMinutesInTimezone,
-  isPastLateThreshold,
-  isWithinOfficeHours,
-  shouldRequireAttendanceReason,
-  toMinutes,
-} from "@/lib/workspace-policy";
-import { useWorkspaceStore, type AttendanceRecord, type AttendanceStatus, type LeaveType } from "@/lib/workspace-store";
+import { ArrowRight, Building2, Home, RefreshCw } from "lucide-react";
+import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
+import { useWorkspaceStore, type AttendanceRecord } from "@/lib/workspace-store";
 
-const STATUS_BADGE: Record<string, string> = {
-  present: "bg-emerald-100 text-emerald-800",
-  late: "bg-amber-100 text-amber-800",
-  absent: "bg-rose-100 text-rose-800",
-  remote: "bg-blue-100 text-blue-800",
-  on_leave: "bg-slate-100 text-slate-800",
-};
+type CheckInType = "office" | "remote";
 
 const STATUS_LABEL: Record<string, string> = {
   present: "Present",
@@ -28,661 +17,206 @@ const STATUS_LABEL: Record<string, string> = {
   on_leave: "On leave",
 };
 
-const CHECK_IN_OPTIONS: { status: AttendanceStatus; label: string; emoji: string; style: string }[] = [
-  { status: "present", label: "Present", emoji: "✅", style: "bg-emerald-600 text-white hover:bg-emerald-700" },
-  { status: "late", label: "Late", emoji: "⚠️", style: "border border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100" },
-  { status: "remote", label: "Remote", emoji: "🏠", style: "border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100" },
-  { status: "on_leave", label: "On Leave", emoji: "🏖️", style: "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" },
-];
-const LEAVE_TYPE_OPTIONS: { value: LeaveType; label: string }[] = [
-  { value: "paid", label: "Paid leave" },
-  { value: "sick", label: "Sick leave" },
-  { value: "casual", label: "Casual leave" },
-  { value: "unpaid", label: "Unpaid leave" },
-];
+const STATUS_TONE: Record<string, "emerald" | "amber" | "sky" | "orange" | "rose" | "slate"> = {
+  present: "emerald",
+  late: "orange",
+  remote: "sky",
+  on_leave: "slate",
+  absent: "rose",
+};
 
-function formatTime(iso: string) {
+function formatTime(iso?: string) {
+  if (!iso) return "—";
   return new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
 }
 
-function calcDuration(checkIn: string, checkOut: string) {
-  const diffMs = new Date(checkOut).getTime() - new Date(checkIn).getTime();
-  const totalMinutes = Math.floor(diffMs / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours === 0) return `${minutes}m`;
-  return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
+function todayKey(timeZone: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
 export default function AttendancePage() {
   const { data: session } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
-
-  // Check-in state
   const [busy, setBusy] = useState(false);
-  const [approvingId, setApprovingId] = useState<string | null>(null);
-  const [errorText, setErrorText] = useState("");
-  const [selectedStatus, setSelectedStatus] = useState<AttendanceStatus | null>(null);
-  const [reason, setReason] = useState("");
-  const [leaveType, setLeaveType] = useState<LeaveType>("paid");
+  const [loading, setLoading] = useState(true);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
 
-  // Check-out state
-  const [checkoutBusy, setCheckoutBusy] = useState(false);
-  const [checkoutError, setCheckoutError] = useState("");
-  const [earlyLeaveReason, setEarlyLeaveReason] = useState("");
-
-  // Use the workspace timezone for date filtering so it matches what the server stores
-  const today = snapshot.office.timezone
-    ? new Intl.DateTimeFormat("en-CA", {
-        timeZone: snapshot.office.timezone,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(new Date())
-    : new Date().toISOString().split("T")[0];
-  const records = snapshot.attendance;
-  const todayRecords = records.filter((r) => r.date === today);
-  const pastRecords = records.filter((r) => r.date !== today);
-
+  const role = session?.user?.effectiveRole ?? session?.user?.role;
+  const isManager = role === "manager" || role === "superadmin";
+  const isOwner = Boolean(session?.user?.isSupermanager);
   const currentUserId = session?.user?.id ?? "";
-  const isEmployee = session?.user?.role === "employee";
-  const isManager = session?.user?.role === "manager" || session?.user?.role === "superadmin";
-
-  // Today's record for the current user
-  const myTodayRecord = todayRecords.find((r) => r.userId === currentUserId) ?? null;
-  const hasCheckedIn = Boolean(myTodayRecord);
-  const hasCheckedOut = Boolean(myTodayRecord?.checkOut);
-
-  const requiresReason =
-    selectedStatus !== null &&
-    shouldRequireAttendanceReason(
-      session?.user?.role,
-      selectedStatus,
-      snapshot.settings.requireManagerApproval,
-    );
-
-  const pendingApprovals = records.filter(
-    (r) => !r.managerApproved && (r.status === "late" || r.status === "remote"),
+  const today = todayKey(snapshot.office.timezone || "Asia/Dhaka");
+  const todayRecords = snapshot.attendance.filter((record) => record.date === today);
+  const myTodayRecord = todayRecords.find((record) => record.userId === currentUserId);
+  const pendingApprovals = snapshot.attendance.filter(
+    (record) =>
+      record.status === "late" ||
+      (record.status === "remote" && record.remoteApprovalStatus === "pending") ||
+      (record.status === "remote" && record.managerApproved === false),
   );
 
-  const earlyLeaveRecords = todayRecords.filter((r) => r.isEarlyLeave === true);
-
-  const officeTimeLabel = `${snapshot.settings.officeStartTime} – ${snapshot.settings.officeEndTime}`;
-
-  const withinOfficeHours = isEmployee
-    ? isWithinOfficeHours(
-        getCurrentMinutesInTimezone(snapshot.office.timezone),
-        snapshot.settings.officeStartTime,
-        snapshot.settings.officeEndTime,
-      )
-    : true;
-
-  const presentLocked = isEmployee
-    ? isPastLateThreshold(
-        getCurrentMinutesInTimezone(snapshot.office.timezone),
-        snapshot.settings.officeStartTime,
-        snapshot.settings.officeEndTime,
-        snapshot.settings.lateThresholdMinutes,
-      )
-    : false;
-
-  // Detect if current checkout would be early leave
-  const currentMinutes = getCurrentMinutesInTimezone(snapshot.office.timezone);
-  const officeEndMinutes = toMinutes(snapshot.settings.officeEndTime);
-  const isCurrentlyEarlyLeave = currentMinutes < officeEndMinutes;
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadAttendance = async () => {
-      try {
-        const response = await fetch("/api/attendance", { cache: "no-store" });
-        if (!response.ok) return;
-
-        const data = await response.json();
-        if (cancelled || !Array.isArray(data.attendance)) return;
-
-        setSnapshot((current) => ({
-          ...current,
-          attendance: data.attendance as AttendanceRecord[],
-        }));
-      } catch {
-        return;
+  const loadAttendance = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await fetch("/api/attendance", { cache: "no-store" });
+      const data = await response.json();
+      if (response.ok && Array.isArray(data.attendance)) {
+        setSnapshot((current) => ({ ...current, attendance: data.attendance as AttendanceRecord[] }));
       }
-    };
-
-    void loadAttendance();
-    return () => { cancelled = true; };
+    } finally {
+      setLoading(false);
+    }
   }, [setSnapshot]);
 
-  const handleCheckIn = async () => {
-    if (!selectedStatus) {
-      setErrorText("Select an attendance status first.");
-      return;
-    }
-    if (requiresReason && !reason.trim()) {
-      setErrorText("A reason is required when an employee checks in as late or remote.");
-      return;
-    }
-    if (selectedStatus === "present" && presentLocked) {
-      setErrorText(
-        `Present check-in is unavailable after the ${snapshot.settings.lateThresholdMinutes}-minute late threshold. Use Late instead.`,
-      );
-      return;
-    }
-    if (!withinOfficeHours) {
-      setErrorText(`Attendance can only be submitted during office hours: ${officeTimeLabel}.`);
-      return;
-    }
+  useEffect(() => {
+    void loadAttendance();
+  }, [loadAttendance]);
 
+  const handleCheckIn = async (checkInType: CheckInType) => {
     setBusy(true);
-    setErrorText("");
-
-    const existing = records.find((r) => r.date === today && r.userId === currentUserId);
-    if (existing) {
-      setErrorText("Today already has a check-in for this user.");
-      setBusy(false);
-      return;
-    }
-
+    setError("");
     try {
       const response = await fetch("/api/attendance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status: selectedStatus,
-          note: reason.trim() || undefined,
-          leaveType: selectedStatus === "on_leave" ? leaveType : undefined,
-        }),
+        body: JSON.stringify({ checkInType, note: note.trim() || undefined, lateReason: note.trim() || undefined }),
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.error || "Failed to check in.");
+        setError(data.error || "Failed to check in.");
         return;
       }
-
-      setSnapshot((current) => ({
-        ...current,
-        attendance: [data.attendance as AttendanceRecord, ...current.attendance],
-      }));
-      setSelectedStatus(null);
-      setReason("");
-      setLeaveType("paid");
+      setSnapshot((current) => ({ ...current, attendance: [data.attendance as AttendanceRecord, ...current.attendance] }));
+      setNote("");
     } catch {
-      setErrorText("Failed to check in.");
+      setError("Failed to check in.");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCheckOut = async () => {
-    if (isCurrentlyEarlyLeave && !earlyLeaveReason.trim()) {
-      setCheckoutError("Please provide a reason for leaving early.");
-      return;
-    }
-
-    setCheckoutBusy(true);
-    setCheckoutError("");
-
-    try {
-      const response = await fetch("/api/attendance", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          earlyLeaveReason: isCurrentlyEarlyLeave ? earlyLeaveReason.trim() : undefined,
-        }),
-      });
-
-      let data: { attendance?: AttendanceRecord; error?: string } = {};
-      try {
-        data = await response.json();
-      } catch {
-        setCheckoutError("Server returned an unexpected response. Please restart the dev server and try again.");
-        return;
-      }
-
-      if (!response.ok) {
-        setCheckoutError(data.error || "Failed to check out.");
-        return;
-      }
-
-      setSnapshot((current) => ({
-        ...current,
-        attendance: current.attendance.map((r) =>
-          r.userId === currentUserId && r.date === today
-            ? (data.attendance as AttendanceRecord)
-            : r,
-        ),
-      }));
-      setEarlyLeaveReason("");
-    } catch {
-      setCheckoutError("Failed to check out.");
-    } finally {
-      setCheckoutBusy(false);
-    }
-  };
-
-  const handleApprove = async (attendanceId: string) => {
-    setApprovingId(attendanceId);
-    setErrorText("");
-
+  const handleReview = async (attendanceId: string, action: "approve_remote" | "reject_remote" | "excuse_late" | "keep_late") => {
+    setReviewingId(attendanceId);
+    setError("");
     try {
       const response = await fetch("/api/attendance", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ attendanceId }),
+        body: JSON.stringify({ attendanceId, action, note: action === "reject_remote" ? "Remote request rejected" : undefined }),
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.error || "Failed to approve attendance.");
+        setError(data.error || "Failed to update attendance.");
         return;
       }
-
       setSnapshot((current) => ({
         ...current,
-        attendance: current.attendance.map((r) =>
-          r.id === attendanceId ? (data.attendance as AttendanceRecord) : r,
-        ),
+        attendance: current.attendance.map((record) => (record.id === attendanceId ? (data.attendance as AttendanceRecord) : record)),
       }));
     } catch {
-      setErrorText("Failed to approve attendance.");
+      setError("Failed to update attendance.");
     } finally {
-      setApprovingId(null);
+      setReviewingId(null);
     }
   };
 
-  const presentCount = todayRecords.filter((r) => r.status === "present").length;
-  const lateCount = todayRecords.filter((r) => r.status === "late").length;
-  const remoteCount = todayRecords.filter((r) => r.status === "remote").length;
-  const checkedOutCount = todayRecords.filter((r) => Boolean(r.checkOut)).length;
+  const presentCount = todayRecords.filter((record) => record.status === "present").length;
+  const lateCount = todayRecords.filter((record) => record.status === "late").length;
+  const remoteCount = todayRecords.filter((record) => record.status === "remote").length;
+  const checkedOutCount = todayRecords.filter((record) => Boolean(record.checkOut)).length;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8">
+    <div className="mx-auto max-w-6xl space-y-8">
       <PageHeader
         eyebrow="Attendance"
-        title="Track today's workforce presence"
-        description={`Live attendance for ${new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}.`}
+        title={isOwner ? "Attendance report" : "Today’s attendance"}
+        description={isOwner ? "You are exempt from personal check-in. Monitor attendance from the tracker." : `Office and remote check-in for ${new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}.`}
+        actions={
+          <button className="cta-secondary" onClick={() => void loadAttendance()}>
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
+          </button>
+        }
       />
 
-      {/* Summary chips */}
-      <div className="flex flex-wrap gap-3">
-        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 shadow-sm">
-          <span className="flex h-5 items-center justify-center rounded-full bg-emerald-100 px-2 text-xs font-bold text-emerald-800">{presentCount}</span>
-          <span className="text-sm font-semibold text-slate-700">Present</span>
-        </div>
-        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 shadow-sm">
-          <span className="flex h-5 items-center justify-center rounded-full bg-amber-100 px-2 text-xs font-bold text-amber-800">{lateCount}</span>
-          <span className="text-sm font-semibold text-slate-700">Late</span>
-        </div>
-        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 shadow-sm">
-          <span className="flex h-5 items-center justify-center rounded-full bg-blue-100 px-2 text-xs font-bold text-blue-800">{remoteCount}</span>
-          <span className="text-sm font-semibold text-slate-700">Remote</span>
-        </div>
-        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 shadow-sm">
-          <span className="flex h-5 items-center justify-center rounded-full bg-slate-100 px-2 text-xs font-bold text-slate-600">{checkedOutCount}</span>
-          <span className="text-sm font-semibold text-slate-700">Checked out</span>
-        </div>
+      <div className="grid gap-3 sm:grid-cols-4">
+        <div className="surface-card p-4"><p className="text-xs font-bold uppercase tracking-[0.22em] text-slate-400">Present</p><p className="mt-2 text-3xl font-semibold text-slate-900">{presentCount}</p></div>
+        <div className="surface-card p-4"><p className="text-xs font-bold uppercase tracking-[0.22em] text-slate-400">Late</p><p className="mt-2 text-3xl font-semibold text-slate-900">{lateCount}</p></div>
+        <div className="surface-card p-4"><p className="text-xs font-bold uppercase tracking-[0.22em] text-slate-400">Remote</p><p className="mt-2 text-3xl font-semibold text-slate-900">{remoteCount}</p></div>
+        <div className="surface-card p-4"><p className="text-xs font-bold uppercase tracking-[0.22em] text-slate-400">Checked out</p><p className="mt-2 text-3xl font-semibold text-slate-900">{checkedOutCount}</p></div>
       </div>
 
-      <div className="grid gap-6 md:grid-cols-3">
-        {/* ── Left panel: Check-in OR Check-out ── */}
-        <div className="md:col-span-1 h-fit space-y-4">
-
-          {/* CHECK-IN PANEL — shown when the user hasn't checked in yet */}
-          {!hasCheckedIn && (
-            <SectionCard title="Check in" description="Duplicate same-day check-ins are blocked.">
-              {!withinOfficeHours && isEmployee ? (
-                <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-700">
-                  Attendance is available only during office hours: {officeTimeLabel}.
-                </div>
-              ) : null}
-              {withinOfficeHours && presentLocked && isEmployee ? (
-                <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-700">
-                  The {snapshot.settings.lateThresholdMinutes}-min late threshold has passed. Check in as Late.
-                </div>
-              ) : null}
-
-              <div className="flex flex-col gap-3">
-                {CHECK_IN_OPTIONS.map((option) => (
-                  <button
-                    key={option.status}
-                    type="button"
-                    className={`flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-all shadow-sm ${
-                      selectedStatus === option.status ? "ring-2 ring-slate-950 ring-offset-2" : ""
-                    } ${option.style} ${busy || (presentLocked && option.status === "present") ? "opacity-50 cursor-not-allowed" : ""}`}
-                    onClick={() => {
-                      setSelectedStatus(option.status);
-                      setErrorText("");
-                      if (option.status !== "on_leave") {
-                        setLeaveType("paid");
-                      }
-                    }}
-                    disabled={busy || !withinOfficeHours || (presentLocked && option.status === "present")}
-                  >
-                    <span className="text-lg">{option.emoji}</span>
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-
-              {selectedStatus ? (
-                <div className="mt-4 space-y-3">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs font-semibold text-slate-600">
-                    Selected: {STATUS_LABEL[selectedStatus]}
-                  </div>
-                  {selectedStatus === "on_leave" ? (
-                    <label className="input-shell">
-                      <span className="input-label">Leave type</span>
-                      <select
-                        className="input-control"
-                        value={leaveType}
-                        onChange={(event) => setLeaveType(event.target.value as LeaveType)}
-                      >
-                        {LEAVE_TYPE_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : null}
-                  {requiresReason || selectedStatus === "on_leave" ? (
-                    <div className="input-shell">
-                      <label className="input-label">{selectedStatus === "on_leave" ? "Leave note" : "Reason"}</label>
-                      <textarea
-                        className="input-control min-h-24 resize-y"
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                        placeholder={
-                          selectedStatus === "late"
-                            ? "Why are you late today?"
-                            : selectedStatus === "remote"
-                              ? "Why are you working remotely today?"
-                              : "Add any leave details or approval note."
-                        }
-                      />
-                    </div>
-                  ) : null}
-                  <button type="button" className="cta-primary w-full" onClick={handleCheckIn} disabled={busy || !withinOfficeHours}>
-                    {busy ? "Submitting..." : "Submit attendance"}
-                  </button>
-                </div>
-              ) : null}
-
-              {errorText ? (
-                <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-700">{errorText}</div>
-              ) : null}
-            </SectionCard>
-          )}
-
-          {/* CHECKED IN — waiting for check-out */}
-          {hasCheckedIn && !hasCheckedOut && myTodayRecord && (
-            <SectionCard
-              title="Check out"
-              description="You are currently in the office."
-            >
-              {/* Status pill */}
-              <div className="mb-5 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-                <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white text-lg">✓</div>
-                <div>
-                  <p className="text-sm font-bold text-emerald-900">Checked in</p>
-                  <p className="text-xs text-emerald-700">
-                    {myTodayRecord.checkIn ? formatTime(myTodayRecord.checkIn) : "—"} · {STATUS_LABEL[myTodayRecord.status]}
-                  </p>
-                </div>
-              </div>
-
-              {/* Early leave warning */}
-              {isCurrentlyEarlyLeave ? (
-                <div className="mb-4 rounded-xl border border-orange-200 bg-orange-50 p-3 text-xs font-semibold text-orange-700">
-                  ⚠️ Leaving before {snapshot.settings.officeEndTime} is considered an <strong>early leave</strong>. A reason is required.
-                </div>
-              ) : null}
-
-              {isCurrentlyEarlyLeave ? (
-                <div className="mb-4 input-shell">
-                  <label className="input-label">Early leave reason <span className="text-rose-500">*</span></label>
-                  <textarea
-                    className="input-control min-h-24 resize-y"
-                    value={earlyLeaveReason}
-                    onChange={(e) => setEarlyLeaveReason(e.target.value)}
-                    placeholder="Describe why you need to leave early today…"
-                  />
-                </div>
-              ) : null}
-
-              <button
-                type="button"
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={handleCheckOut}
-                disabled={checkoutBusy}
-              >
-                {checkoutBusy
-                  ? "Checking out…"
-                  : isCurrentlyEarlyLeave
-                  ? "🚪 Request Early Leave"
-                  : "🚪 Check Out"}
-              </button>
-
-              {checkoutError ? (
-                <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-700">{checkoutError}</div>
-              ) : null}
-            </SectionCard>
-          )}
-
-          {/* CHECKED OUT */}
-          {hasCheckedIn && hasCheckedOut && myTodayRecord && (
-            <SectionCard title="Attendance recorded" description="Your attendance is complete for today.">
-              <div className="space-y-3">
-                <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-700 text-white text-lg">✓</div>
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">Checked out</p>
-                    <p className="text-xs text-slate-600">
-                      In: {myTodayRecord.checkIn ? formatTime(myTodayRecord.checkIn) : "—"} · Out: {myTodayRecord.checkOut ? formatTime(myTodayRecord.checkOut) : "—"}
-                    </p>
-                    {myTodayRecord.checkIn && myTodayRecord.checkOut ? (
-                      <p className="text-xs font-semibold text-slate-500 mt-0.5">
-                        Duration: {calcDuration(myTodayRecord.checkIn, myTodayRecord.checkOut)}
-                      </p>
-                    ) : null}
-                  </div>
-                </div>
-                {myTodayRecord.isEarlyLeave ? (
-                  <div className="rounded-xl border border-orange-200 bg-orange-50 p-3 text-xs text-orange-700">
-                    <span className="font-bold">Early leave</span> — {myTodayRecord.earlyLeaveReason ?? "No reason provided."}
-                  </div>
-                ) : null}
-              </div>
-            </SectionCard>
-          )}
-        </div>
-
-        {/* ── Right panel: Today's log ── */}
-        <SectionCard title="Today's log" description={`${todayRecords.length} records`} className="md:col-span-2 overflow-hidden">
-          {todayRecords.length === 0 ? (
-            <EmptyState title="No check-ins yet" description="Use the check-in actions to create the first attendance record for today." />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm text-slate-600">
-                <thead className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-400">
-                  <tr>
-                    <th className="pb-3 font-semibold">Employee</th>
-                    <th className="pb-3 font-semibold">Status</th>
-                    <th className="pb-3 font-semibold">In</th>
-                    <th className="pb-3 font-semibold">Out</th>
-                    <th className="pb-3 font-semibold">Approval</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-50">
-                  {todayRecords.map((record) => (
-                    <tr key={record.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="py-3 font-semibold text-slate-800">{record.userName}</td>
-                      <td className="py-3">
-                        <div className="flex flex-wrap gap-1">
-                          <span className={`inline-flex items-center rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${STATUS_BADGE[record.status]}`}>
-                            {STATUS_LABEL[record.status]}
-                          </span>
-                          {record.status === "on_leave" && record.leaveType ? (
-                            <span className="inline-flex items-center rounded-md bg-slate-200 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-700">
-                              {record.leaveType.replace("_", " ")}
-                            </span>
-                          ) : null}
-                          {record.isEarlyLeave ? (
-                            <span className="inline-flex items-center rounded-md bg-orange-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-orange-700">
-                              Early leave
-                            </span>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td className="py-3 text-slate-500 font-medium">
-                        {record.checkIn ? formatTime(record.checkIn) : "—"}
-                      </td>
-                      <td className="py-3 text-slate-500 font-medium">
-                        {record.checkOut ? formatTime(record.checkOut) : <span className="text-amber-500 font-semibold">Pending</span>}
-                      </td>
-                      <td className="py-3 text-xs font-semibold">
-                        {record.managerApproved ? <span className="text-emerald-600">Approved</span> : <span className="text-slate-400">Pending</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </SectionCard>
-      </div>
-
-      {/* ── Manager: Early Leave Requests ── */}
-      {isManager && earlyLeaveRecords.length > 0 ? (
-        <SectionCard
-          title="Early leave today"
-          description={`${earlyLeaveRecords.length} employee${earlyLeaveRecords.length !== 1 ? "s" : ""} left early today`}
-        >
-          <div className="space-y-4">
-            {earlyLeaveRecords.map((record) => (
-              <div key={record.id} className="rounded-2xl border border-orange-200 bg-orange-50/40 p-5">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-semibold text-slate-900">{record.userName}</p>
-                      <span className={`inline-flex items-center rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${STATUS_BADGE[record.status]}`}>
-                        {STATUS_LABEL[record.status]}
-                      </span>
-                      <span className="inline-flex items-center rounded-md bg-orange-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-orange-700">
-                        Early Leave
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      In: {record.checkIn ? formatTime(record.checkIn) : "—"} · Out: {record.checkOut ? formatTime(record.checkOut) : "—"}
-                      {record.checkIn && record.checkOut ? ` · ${calcDuration(record.checkIn, record.checkOut)} worked` : ""}
-                    </p>
-                    <p className="text-sm text-slate-700">
-                      <span className="font-semibold">Reason:</span> {record.earlyLeaveReason ?? "No reason provided."}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ))}
+      {isOwner ? (
+        <SectionCard title="Owner attendance access" description="Organization owners do not need to check in or request leave.">
+          <div className="rounded-3xl border border-emerald-200 bg-emerald-50/70 p-5">
+            <p className="font-semibold text-emerald-900">You are exempt from attendance check-in.</p>
+            <p className="mt-2 text-sm text-emerald-800">Use Attendance Tracker to review employees and regular managers.</p>
+            <Link href="/attendance-tracker" className="cta-primary mt-5 w-fit">Open Attendance Tracker <ArrowRight className="h-4 w-4" /></Link>
           </div>
         </SectionCard>
-      ) : null}
-
-      {/* ── Manager: Pending Approvals ── */}
-      {isManager ? (
-        <SectionCard title="Pending approvals" description={`${pendingApprovals.length} late or remote requests need approval`}>
-          {pendingApprovals.length === 0 ? (
-            <EmptyState title="No approvals pending" description="Late and remote employee check-ins that need approval will appear here." />
+      ) : (
+        <SectionCard title={myTodayRecord ? "Your check-in" : "Check in"} description="Choose Office or Remote. The system decides whether the check-in is on time or late.">
+          {myTodayRecord ? (
+            <div className="rounded-3xl border border-emerald-200 bg-emerald-50/70 p-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <StatusBadge label={STATUS_LABEL[myTodayRecord.status] ?? myTodayRecord.status} tone={STATUS_TONE[myTodayRecord.status] ?? "slate"} />
+                <p className="text-sm font-semibold text-slate-700">Checked in at {formatTime(myTodayRecord.checkIn)}</p>
+              </div>
+              {myTodayRecord.remoteApprovalStatus === "pending" ? <p className="mt-3 text-sm text-amber-700">Remote check-in is waiting for manager approval.</p> : null}
+            </div>
           ) : (
             <div className="space-y-4">
-              {pendingApprovals.map((record) => (
-                <div key={record.id} className="rounded-2xl border border-amber-200 bg-amber-50/40 p-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-semibold text-slate-900">{record.userName}</p>
-                        <span className={`inline-flex items-center rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${STATUS_BADGE[record.status]}`}>
-                          {STATUS_LABEL[record.status]}
-                        </span>
-                        <span className="inline-flex items-center rounded-md bg-white px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-700">
-                          Pending
-                        </span>
-                      </div>
-                      <p className="text-sm text-slate-600">
-                        {record.date} {record.checkIn ? `at ${formatTime(record.checkIn)}` : ""}
-                      </p>
-                      <p className="text-sm text-slate-700">{record.note ?? "No reason provided."}</p>
-                    </div>
-                    <button
-                      type="button"
-                      className="cta-primary"
-                      disabled={approvingId === record.id}
-                      onClick={() => handleApprove(record.id)}
-                    >
-                      {approvingId === record.id ? "Approving..." : "Approve"}
-                    </button>
-                  </div>
-                </div>
-              ))}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button className="cta-primary justify-center py-4" disabled={busy} onClick={() => handleCheckIn("office")}><Building2 className="h-5 w-5" /> Check in Office</button>
+                <button className="cta-secondary justify-center py-4" disabled={busy} onClick={() => handleCheckIn("remote")}><Home className="h-5 w-5" /> Check in Remote</button>
+              </div>
+              <label className="input-shell">
+                <span className="input-label">Reason / note, optional</span>
+                <textarea className="input-control min-h-24" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Use this for remote reason or late explanation." />
+              </label>
+              {error ? <p className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</p> : null}
             </div>
           )}
         </SectionCard>
-      ) : null}
+      )}
 
-      {/* ── Attendance History ── */}
-      <SectionCard title="Attendance history" description={`${pastRecords.length} previous records`} className="overflow-hidden">
-        {pastRecords.length === 0 ? (
-          <EmptyState title="No attendance history" description="Once multiple days are recorded, they will appear here." />
-        ) : (
+      <SectionCard title="Today’s log" description={`${todayRecords.length} records for today.`}>
+        {todayRecords.length ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm text-slate-600">
-              <thead className="border-b border-slate-100 bg-slate-50/50 text-xs uppercase tracking-wider text-slate-400">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Date</th>
-                  <th className="px-4 py-3 font-semibold">Employee</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold">In</th>
-                  <th className="px-4 py-3 font-semibold">Out</th>
-                  <th className="px-4 py-3 font-semibold">Duration</th>
-                  <th className="px-4 py-3 font-semibold text-right">Approval</th>
-                </tr>
+              <thead className="border-b border-slate-100 text-xs uppercase tracking-[0.22em] text-slate-400">
+                <tr><th className="py-3 pr-4">Employee</th><th className="py-3 pr-4">Status</th><th className="py-3 pr-4">Check in</th><th className="py-3 pr-4">Approval</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {pastRecords.slice(0, 30).map((record) => (
-                  <tr key={record.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="px-4 py-4 font-semibold text-slate-700 whitespace-nowrap">{record.date}</td>
-                    <td className="px-4 py-4 font-medium">{record.userName}</td>
-                    <td className="px-4 py-4">
-                      <div className="flex flex-wrap gap-1">
-                        <span className={`inline-flex items-center rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${STATUS_BADGE[record.status]}`}>
-                          {STATUS_LABEL[record.status]}
-                        </span>
-                        {record.isEarlyLeave ? (
-                          <span className="inline-flex items-center rounded-md bg-orange-100 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-orange-700">
-                            Early Leave
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 text-slate-500 whitespace-nowrap">
-                      {record.checkIn ? formatTime(record.checkIn) : "—"}
-                    </td>
-                    <td className="px-4 py-4 text-slate-500 whitespace-nowrap">
-                      {record.checkOut ? formatTime(record.checkOut) : "—"}
-                    </td>
-                    <td className="px-4 py-4 text-slate-500 whitespace-nowrap">
-                      {record.checkIn && record.checkOut ? calcDuration(record.checkIn, record.checkOut) : "—"}
-                    </td>
-                    <td className="px-4 py-4 text-right text-xs font-semibold">
-                      {record.managerApproved ? <span className="text-emerald-600">Approved</span> : <span className="text-slate-400">Pending</span>}
-                    </td>
-                  </tr>
+                {todayRecords.map((record) => (
+                  <tr key={record.id}><td className="py-4 pr-4 font-semibold text-slate-900">{record.userName}</td><td className="py-4 pr-4"><StatusBadge label={STATUS_LABEL[record.status] ?? record.status} tone={STATUS_TONE[record.status] ?? "slate"} /></td><td className="py-4 pr-4">{formatTime(record.checkIn)}</td><td className="py-4 pr-4 text-xs font-semibold">{record.remoteApprovalStatus === "pending" ? "Pending" : record.managerApproved ? "Approved" : "Not approved"}</td></tr>
                 ))}
               </tbody>
             </table>
           </div>
-        )}
+        ) : <EmptyState title="No check-ins yet" description="Attendance records for today will appear here." />}
       </SectionCard>
+
+      {isManager ? (
+        <SectionCard title="Pending approvals" description={`${pendingApprovals.length} late or remote items need review.`}>
+          {pendingApprovals.length ? (
+            <div className="grid gap-4 md:grid-cols-2">
+              {pendingApprovals.map((record) => (
+                <div key={record.id} className="rounded-3xl border border-slate-200 bg-white/70 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div><p className="font-semibold text-slate-900">{record.userName}</p><p className="mt-1 text-sm text-slate-500">{record.date} · {STATUS_LABEL[record.status] ?? record.status}</p><p className="mt-2 text-sm text-slate-600">{record.note || record.lateReason || "No reason provided."}</p></div>
+                    <StatusBadge label={record.status === "remote" ? "Remote" : "Late"} tone={record.status === "remote" ? "sky" : "orange"} />
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {record.status === "remote" ? <><button className="cta-primary px-4 py-2 text-sm" disabled={reviewingId === record.id} onClick={() => handleReview(record.id, "approve_remote")}>Approve</button><button className="cta-secondary px-4 py-2 text-sm" disabled={reviewingId === record.id} onClick={() => handleReview(record.id, "reject_remote")}>Reject</button></> : <><button className="cta-primary px-4 py-2 text-sm" disabled={reviewingId === record.id} onClick={() => handleReview(record.id, "excuse_late")}>Excuse</button><button className="cta-secondary px-4 py-2 text-sm" disabled={reviewingId === record.id} onClick={() => handleReview(record.id, "keep_late")}>Keep late</button></>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : <EmptyState title="No approvals pending" description="Late and remote review items will appear here." />}
+        </SectionCard>
+      ) : null}
     </div>
   );
 }

@@ -27,13 +27,45 @@ import { BrandMark } from "@/components/app/brand-mark";
 import toast from "react-hot-toast";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
-const HEADER_NAV_TARGETS = new Set(["/daily-tracker", "/schedule", "/taskboard"]);
+const HEADER_NAV_TARGETS = new Set(["/attendance-tracker", "/calendar", "/taskboard"]);
 
 function matchesPath(currentPath: string, href: string) {
   if (href === "/") {
     return currentPath === "/";
   }
   return currentPath.startsWith(href);
+}
+
+type ShellNavItem = { href: string; label: string; description?: string; icon: React.ElementType };
+
+function buildSidebarGroups(items: ShellNavItem[]) {
+  const order = [
+    {
+      label: "Main",
+      hrefs: ["/manager-dashboard", "/employee-dashboard", "/superadmin-dashboard", "/setup-office", "/inbox", "/employees"],
+    },
+    {
+      label: "Operations",
+      hrefs: ["/attendance", "/attendance-tracker", "/leave-requests", "/taskboard", "/calendar"],
+    },
+    {
+      label: "Reports",
+      hrefs: ["/performance-index", "/eod-summary"],
+    },
+    {
+      label: "Workspace",
+      hrefs: ["/announcements", "/complaints", "/settings"],
+    },
+  ];
+
+  return order
+    .map((group) => ({
+      label: group.label,
+      items: group.hrefs
+        .map((href) => items.find((item) => item.href === href))
+        .filter(Boolean) as ShellNavItem[],
+    }))
+    .filter((group) => group.items.length > 0);
 }
 
 /* ── Collapsible sidebar nav item ── */
@@ -92,15 +124,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     }
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
   const role = session?.user?.effectiveRole ?? session?.user?.role;
+  const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
   const currentUserId = session?.user?.id;
   const currentLocationId = session?.user?.locationId;
   const currentMembershipId = session?.user?.activeMembershipId;
   const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
 
-  const requiresWorkspaceSetup = role === "manager" && !hasWorkspaceContext;
-  const requiresWorkspaceJoin = role === "employee" && !hasWorkspaceContext;
+  const requiresWorkspaceSetup = status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
+  const requiresWorkspaceJoin = requiresWorkspaceSetup;
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -277,7 +311,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [snapshot.meetings, currentUserId, isPublicRoute, status]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || isPublicRoute || !currentUserId || !pathname.startsWith("/notices")) return;
+    if (typeof window === "undefined" || isPublicRoute || !currentUserId || !pathname.startsWith("/announcements") && !pathname.startsWith("/notices")) return;
     markNoticesSeen(snapshot.notices.map((notice) => notice.id), currentUserId);
   }, [currentUserId, isPublicRoute, pathname, snapshot.notices]);
 
@@ -289,6 +323,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [isPublicRoute, pathname]);
 
+
+  useEffect(() => {
+    if (isPublicRoute || status !== "authenticated" || !hasActiveMembership) return;
+    let cancelled = false;
+    const loadNotifications = async () => {
+      try {
+        const response = await fetch("/api/notifications", { cache: "no-store" });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!cancelled) setUnreadNotificationCount(Number(data.unreadCount ?? 0));
+      } catch {
+        return;
+      }
+    };
+    void loadNotifications();
+    const interval = window.setInterval(() => { void loadNotifications(); }, 30000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [hasActiveMembership, isPublicRoute, status]);
+
   if (isPublicRoute) return <>{children}</>;
 
   const hasValidBrowserSession =
@@ -299,21 +352,23 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const currentItem = getNavigationItem(pathname);
-  const dashboardNav = getDashboardNavForRole(role);
+  const dashboardNav = getDashboardNavForRole(role, hasActiveMembership);
   const availableNavItems = requiresWorkspaceSetup || requiresWorkspaceJoin
-    ? dashboardNav.filter((item) => item.href === "/setup-office")
+    ? dashboardNav.filter((item) => item.href === "/setup-office" || item.href === "/my-profile")
     : dashboardNav.filter((item) => item.href !== "/setup-office");
   const headerNavItems = availableNavItems.filter((item) => HEADER_NAV_TARGETS.has(item.href));
-  const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices");
+  const profileItem = availableNavItems.find((item) => item.href === "/my-profile");
+  const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices" && item.href !== "/announcements" && item.href !== "/my-profile");
+  const sidebarGroups = buildSidebarGroups(navItems);
   const workspaceName = snapshot.office.name || "No workspace yet";
   const workspaceAddress = snapshot.office.address || "Create a workspace to add address details";
   const accountName = session?.user?.name ?? "Workspace user";
   const hasUnseenNotices =
     typeof window !== "undefined" &&
-    !pathname.startsWith("/notices") &&
+    !pathname.startsWith("/announcements") && !pathname.startsWith("/notices") &&
     Boolean(currentUserId) &&
     getUnseenNoticeIds(snapshot.notices, currentUserId).length > 0;
-  const dashboardHref = getDashboardPathForRole(role);
+  const dashboardHref = getDashboardPathForRole(role, hasActiveMembership);
 
   const handleLogout = () => {
     clearSessionLifecycle();
@@ -401,14 +456,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           {/* Nav items */}
-          <nav className="mt-7 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
-            {navItems.map((item) => (
-              <SidebarNavItem
-                key={item.href}
-                item={item}
-                active={matchesPath(pathname, item.href)}
-                collapsed={collapsed}
-              />
+          <nav className="mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+            {sidebarGroups.map((group) => (
+              <div key={group.label} className="space-y-1.5">
+                {!collapsed && (
+                  <p className="px-3 text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/45">{group.label}</p>
+                )}
+                {group.items.map((item) => (
+                  <SidebarNavItem
+                    key={item.href}
+                    item={item}
+                    active={matchesPath(pathname, item.href)}
+                    collapsed={collapsed}
+                  />
+                ))}
+              </div>
             ))}
           </nav>
 
@@ -419,6 +481,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/55">Signed in as</p>
                 <p className="mt-0.5 truncate text-sm font-semibold text-white/88">{accountName}</p>
               </div>
+            )}
+
+            {profileItem && (
+              <SidebarNavItem
+                item={profileItem}
+                active={matchesPath(pathname, profileItem.href)}
+                collapsed={collapsed}
+              />
             )}
 
             <button
@@ -505,23 +575,34 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <div className="flex shrink-0 items-center gap-2">
                 {hasUnseenNotices && (
                   <Link
-                    href="/notices"
+                    href="/notifications"
                     className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/12 transition hover:bg-white/16"
-                    aria-label="New notices"
+                    aria-label="New announcements"
                   >
                     <span className="h-2 w-2 rounded-full bg-[#ffcf00] animate-pulse" />
                   </Link>
                 )}
                 <Link
-                  href="/notices"
+                  href="/notifications"
                   className="hidden items-center gap-2 rounded-full border border-white/12 bg-white/8 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm shadow-sm transition hover:bg-white/16 hover:text-white lg:inline-flex relative"
-                  aria-label="Notices"
+                  aria-label="Notifications"
+                >
+                  <span className="relative">
+                    <Flag className="h-4 w-4" />
+                    {unreadNotificationCount > 0 && <span className="absolute -top-2 -right-2 grid h-5 min-w-5 place-items-center rounded-full bg-[#ffcf00] px-1 text-[10px] font-bold text-slate-950">{unreadNotificationCount}</span>}
+                  </span>
+                  <span>Updates</span>
+                </Link>
+                <Link
+                  href="/announcements"
+                  className="hidden items-center gap-2 rounded-full border border-white/12 bg-white/8 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm shadow-sm transition hover:bg-white/16 hover:text-white lg:inline-flex relative"
+                  aria-label="Announcements"
                 >
                   <span className="relative">
                     <Flag className="h-4 w-4" />
                     {hasUnseenNotices && <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-[#ffcf00] animate-pulse" />}
                   </span>
-                  <span>Notices</span>
+                  <span>Announcements</span>
                 </Link>
               </div>
             </div>
@@ -556,19 +637,34 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-              {navItems.map((item) => (
-                <SidebarNavItem
-                  key={item.href}
-                  item={item}
-                  active={matchesPath(pathname, item.href)}
-                  collapsed={false}
-                  onClick={() => setMobileMenuOpen(false)}
-                />
+            <nav className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+              {sidebarGroups.map((group) => (
+                <div key={group.label} className="space-y-1.5">
+                  <p className="px-3 text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/45">{group.label}</p>
+                  {group.items.map((item) => (
+                    <SidebarNavItem
+                      key={item.href}
+                      item={item}
+                      active={matchesPath(pathname, item.href)}
+                      collapsed={false}
+                      onClick={() => setMobileMenuOpen(false)}
+                    />
+                  ))}
+                </div>
               ))}
             </nav>
 
             <div className="mt-auto border-t border-white/10 pt-6">
+              {profileItem && (
+                <div className="mb-3">
+                  <SidebarNavItem
+                    item={profileItem}
+                    active={matchesPath(pathname, profileItem.href)}
+                    collapsed={false}
+                    onClick={() => setMobileMenuOpen(false)}
+                  />
+                </div>
+              )}
               <div className="mb-4 rounded-xl bg-white/6 px-4 py-3">
                 <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/55">Account</p>
                 <p className="mt-0.5 truncate font-semibold text-white/88">{accountName}</p>

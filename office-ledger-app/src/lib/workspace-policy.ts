@@ -195,3 +195,66 @@ export function normalizeWorkspacePolicyInput(input: WorkspacePolicyInput):
     },
   };
 }
+
+export function getDatePartsInTimezone(date: Date, timezone: string) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find((part) => part.type === "year")?.value ?? "1970";
+  const month = parts.find((part) => part.type === "month")?.value ?? "01";
+  const day = parts.find((part) => part.type === "day")?.value ?? "01";
+  return { year, month, day, isoDate: `${year}-${month}-${day}` };
+}
+
+export function getTodayInTimezone(timezone: string) {
+  return getDatePartsInTimezone(new Date(), timezone).isoDate;
+}
+
+export function getDayOfWeekForISODate(isoDate: string, timezone = "UTC") {
+  const date = new Date(`${isoDate}T12:00:00.000Z`);
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short" }).format(date);
+  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekday);
+}
+
+export function isWeekendDate(isoDate: string, weekendDays: number[] = [5, 6], timezone = "UTC") {
+  return weekendDays.includes(getDayOfWeekForISODate(isoDate, timezone));
+}
+
+export function isWorkingDay(params: {
+  isoDate: string;
+  weekendDays?: number[];
+  timezone?: string;
+  officeHolidayDates?: string[];
+}) {
+  const weekend = isWeekendDate(params.isoDate, params.weekendDays ?? [5, 6], params.timezone ?? "UTC");
+  const holiday = (params.officeHolidayDates ?? []).includes(params.isoDate);
+  return !weekend && !holiday;
+}
+
+export function countWorkingDays(params: {
+  startDate: string;
+  endDate: string;
+  weekendDays?: number[];
+  timezone?: string;
+  officeHolidayDates?: string[];
+}) {
+  const start = new Date(`${params.startDate}T12:00:00.000Z`);
+  const end = new Date(`${params.endDate}T12:00:00.000Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
+  let count = 0;
+  for (let cursor = new Date(start); cursor <= end; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    const isoDate = cursor.toISOString().slice(0, 10);
+    if (isWorkingDay({
+      isoDate,
+      weekendDays: params.weekendDays,
+      timezone: params.timezone,
+      officeHolidayDates: params.officeHolidayDates,
+    })) {
+      count += 1;
+    }
+  }
+  return count;
+}

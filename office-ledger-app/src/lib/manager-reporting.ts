@@ -25,6 +25,7 @@ export interface ManagerReportFilters {
 
 export interface EmployeeMasterchartRow {
   userId: string;
+  membershipId?: string;
   employeeId: string;
   name: string;
   designation: string | null;
@@ -32,6 +33,9 @@ export interface EmployeeMasterchartRow {
   joiningDate: string | null;
   contactNumber: string | null;
   email: string;
+  role?: "employee" | "manager";
+  status?: "active" | "pending" | "rejected" | "deactivated";
+  isSupermanager?: boolean;
 }
 
 export interface DailyTrackerRow {
@@ -121,6 +125,10 @@ export type EmployeeComplaintCategory = "office_issue" | "hr_issue" | "technical
 
 export interface EmployeeProfileIdentity {
   userId: string;
+  membershipId?: string;
+  role?: "employee" | "manager";
+  status?: "active" | "pending" | "rejected" | "deactivated";
+  isSupermanager?: boolean;
   employeeId: string;
   name: string;
   email: string;
