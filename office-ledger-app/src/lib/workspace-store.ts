@@ -54,6 +54,8 @@ export interface MeetingRecord {
   organizerName: string;
   conflictWithPrayer: boolean;
   conflictWithMeeting: boolean;
+  status?: "scheduled" | "cancelled";
+  cancelledAt?: string | null;
 }
 
 export interface TaskRecord {
@@ -65,6 +67,7 @@ export interface TaskRecord {
   deadline: string;
   assignedToName: string;
   assignedByName: string;
+  archivedAt?: string | null;
 }
 
 export interface ComplaintRecord {
@@ -85,6 +88,7 @@ export interface NoticeRecord {
   type: NoticeType;
   authorName: string;
   createdAt: string;
+  archivedAt?: string | null;
 }
 
 export interface ScheduledBreak {
