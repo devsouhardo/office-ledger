@@ -1,19 +1,23 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
-import { connectDB } from "@/lib/db";
+import { requireActiveMembership, requireManager } from "@/lib/membership-context";
 import { Notice } from "@/models/Notice";
+import { writeAuditLog } from "@/lib/audit-log";
+import { safeErrorMessage } from "@/lib/format";
 
 const noticeTypes = new Set(["general", "event", "holiday", "urgent"]);
 
-function serializeNotice(record: {
+type NoticeLike = {
   _id: unknown;
   title: string;
   content: string;
   type: string;
   authorName: string;
   createdAt: Date;
-}) {
+  archivedAt?: Date | string | null;
+  archivedByMembershipId?: { toString(): string } | null;
+};
+
+function serializeNotice(record: NoticeLike) {
   return {
     id: record._id?.toString(),
     title: record.title,
@@ -21,62 +25,76 @@ function serializeNotice(record: {
     type: record.type,
     authorName: record.authorName,
     createdAt: record.createdAt.toISOString(),
+    archivedAt: record.archivedAt ? new Date(record.archivedAt).toISOString() : null,
+    archivedByMembershipId: record.archivedByMembershipId?.toString?.() ?? null,
   };
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId) {
-      return NextResponse.json({ notices: [] }, { status: session ? 200 : 401 });
+    const auth = await requireActiveMembership();
+    if (!auth.ok) return NextResponse.json({ notices: [] }, { status: auth.status });
+
+    const { searchParams } = new URL(req.url);
+    const archiveStatus = searchParams.get("status") === "archived" ? "archived" : "active";
+    const isManager = auth.context.role === "manager" || auth.context.isSuperadmin;
+
+    if (archiveStatus === "archived" && !isManager) {
+      return NextResponse.json({ error: "Only managers can view archived announcements." }, { status: 403 });
     }
 
-    await connectDB();
-
-    const records = await Notice.find({ locationId: session.user.locationId })
-      .sort({ createdAt: -1 })
+    const records = await Notice.find({
+      locationId: auth.context.locationId,
+      ...(archiveStatus === "archived" ? { archivedAt: { $exists: true } } : { archivedAt: { $exists: false } }),
+    })
+      .sort(archiveStatus === "archived" ? { archivedAt: -1, createdAt: -1 } : { createdAt: -1 })
       .limit(100);
 
     return NextResponse.json({ notices: records.map(serializeNotice) });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to load notices";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to load announcements.") }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session?.user.locationId || !["manager", "superadmin"].includes(session.user.role)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireManager();
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const { title, content, type } = await req.json();
     const normalizedTitle = typeof title === "string" ? title.trim() : "";
     const normalizedContent = typeof content === "string" ? content.trim() : "";
-    const normalizedType = String(type ?? "");
+    const normalizedType = String(type ?? "general");
 
     if (!normalizedTitle || !normalizedContent) {
-      return NextResponse.json({ error: "Title and content are required." }, { status: 400 });
+      return NextResponse.json({ error: "Announcement title and content are required." }, { status: 400 });
     }
 
     if (!noticeTypes.has(normalizedType)) {
-      return NextResponse.json({ error: "Invalid notice type." }, { status: 400 });
+      return NextResponse.json({ error: "Announcement category is invalid." }, { status: 400 });
     }
 
-    await connectDB();
-
     const record = await Notice.create({
-      locationId: session.user.locationId,
+      locationId: auth.context.locationId,
       title: normalizedTitle,
       content: normalizedContent,
       type: normalizedType,
-      authorName: session.user.name ?? "Manager",
+      authorName: auth.session.user.name ?? "Manager",
+    });
+
+    await writeAuditLog({
+      organizationId: auth.context.organizationId,
+      locationId: auth.context.locationId,
+      actorMembershipId: auth.context.membershipId,
+      actorUserId: auth.session.user.id,
+      action: "announcement.created",
+      targetType: "Notice",
+      targetId: record._id,
+      after: serializeNotice(record),
     });
 
     return NextResponse.json({ notice: serializeNotice(record) }, { status: 201 });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to create notice";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: safeErrorMessage(error, "Failed to create announcement.") }, { status: 500 });
   }
 }

@@ -7,16 +7,44 @@ import { safeErrorMessage } from "@/lib/format";
 
 function toMinutes(value: string) { const [hour, minute] = value.split(":").map(Number); return hour * 60 + minute; }
 
-type MeetingLike = { _id: unknown; title: string; date: string; startTime: string; endTime: string; description?: string | null; meetingLink?: string | null; organizerId: { toString(): string }; organizerName: string; conflictWithPrayer: boolean; conflictWithMeeting: boolean; status?: string };
+type MeetingLike = { _id: unknown; title: string; date: string; startTime: string; endTime: string; description?: string | null; meetingLink?: string | null; organizerId: { toString(): string }; organizerName: string; conflictWithPrayer: boolean; conflictWithMeeting: boolean; status?: string; cancelledAt?: Date | string | null; cancelledByMembershipId?: { toString(): string } | null };
 function serializeMeeting(record: MeetingLike) {
-  return { id: record._id?.toString(), title: record.title, date: record.date, startTime: record.startTime, endTime: record.endTime, description: record.description ?? "", meetingLink: record.meetingLink ?? undefined, organizerId: record.organizerId.toString(), organizerName: record.organizerName, conflictWithPrayer: record.conflictWithPrayer, conflictWithMeeting: record.conflictWithMeeting, status: record.status ?? "scheduled" };
+  return {
+    id: record._id?.toString(),
+    title: record.title,
+    date: record.date,
+    startTime: record.startTime,
+    endTime: record.endTime,
+    description: record.description ?? "",
+    meetingLink: record.meetingLink ?? undefined,
+    organizerId: record.organizerId.toString(),
+    organizerName: record.organizerName,
+    conflictWithPrayer: record.conflictWithPrayer,
+    conflictWithMeeting: record.conflictWithMeeting,
+    status: record.status ?? "scheduled",
+    cancelledAt: record.cancelledAt ? new Date(record.cancelledAt).toISOString() : null,
+    cancelledByMembershipId: record.cancelledByMembershipId?.toString?.() ?? null,
+  };
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const auth = await requireActiveMembership();
     if (!auth.ok) return NextResponse.json({ meetings: [] }, { status: auth.status });
-    const records = await Meeting.find({ locationId: auth.context.locationId, status: { $ne: "cancelled" } }).sort({ date: 1, startTime: 1 }).limit(500);
+
+    const { searchParams } = new URL(req.url);
+    const meetingStatus = searchParams.get("status") === "cancelled" ? "cancelled" : "active";
+    const isManager = auth.context.role === "manager" || auth.context.isSuperadmin;
+
+    if (meetingStatus === "cancelled" && !isManager) {
+      return NextResponse.json({ error: "Only managers can view cancelled meetings." }, { status: 403 });
+    }
+
+    const records = await Meeting.find({
+      locationId: auth.context.locationId,
+      ...(meetingStatus === "cancelled" ? { status: "cancelled" } : { status: { $ne: "cancelled" } }),
+    }).sort(meetingStatus === "cancelled" ? { cancelledAt: -1, date: -1, startTime: 1 } : { date: 1, startTime: 1 }).limit(500);
+
     return NextResponse.json({ meetings: records.map(serializeMeeting) });
   } catch (error: unknown) {
     return NextResponse.json({ error: safeErrorMessage(error, "Failed to load meetings.") }, { status: 500 });

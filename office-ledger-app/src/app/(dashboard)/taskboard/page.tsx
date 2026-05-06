@@ -8,7 +8,7 @@ import {
   Flag,
   GitBranchPlus,
   Plus,
-  Trash2,
+  Archive,
   UserRound,
   X,
 } from "lucide-react";
@@ -129,6 +129,7 @@ export default function TaskboardPage() {
   const { data: session } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [showComposer, setShowComposer] = useState(false);
+  const [archiveView, setArchiveView] = useState<"active" | "archived">("active");
   const [saving, setSaving] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -138,6 +139,7 @@ export default function TaskboardPage() {
 
   const currentRole = session?.user?.effectiveRole ?? session?.user?.role;
   const canManageTasks = currentRole === "manager" || currentRole === "superadmin";
+  const canEditSelectedTask = canManageTasks && archiveView === "active";
   const tasks = snapshot.tasks;
 
   const orderedTasks = useMemo(
@@ -158,7 +160,7 @@ export default function TaskboardPage() {
 
     const loadTasks = async () => {
       try {
-        const response = await fetch("/api/tasks", { cache: "no-store" });
+        const response = await fetch(`/api/tasks?status=${archiveView}`, { cache: "no-store" });
         if (!response.ok) return;
         const data = await response.json();
         if (cancelled || !Array.isArray(data.tasks)) return;
@@ -176,7 +178,12 @@ export default function TaskboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [setSnapshot]);
+  }, [archiveView, setSnapshot]);
+
+  useEffect(() => {
+    setSelectedTaskId(null);
+    setShowComposer(false);
+  }, [archiveView]);
 
   useEffect(() => {
     if (orderedTasks.length === 0) {
@@ -207,7 +214,7 @@ export default function TaskboardPage() {
   const handleCreateTask = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canManageTasks) {
-      setErrorText("You do not have permission to create issues.");
+      setErrorText("You do not have permission to create tasks.");
       return;
     }
 
@@ -230,7 +237,7 @@ export default function TaskboardPage() {
 
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.error || "Failed to create issue.");
+        setErrorText(data.error || "Failed to create task.");
         return;
       }
 
@@ -243,7 +250,7 @@ export default function TaskboardPage() {
       setSelectedTaskId(createdTask.id);
       setShowComposer(false);
     } catch {
-      setErrorText("Failed to create issue.");
+      setErrorText("Failed to create task.");
     } finally {
       setSaving(false);
     }
@@ -259,11 +266,11 @@ export default function TaskboardPage() {
       const response = await fetch(`/api/tasks/${selectedTask.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(issueDraft),
+        body: JSON.stringify(canManageTasks ? issueDraft : { status: issueDraft.status }),
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.error || "Failed to update issue.");
+        setErrorText(data.error || "Failed to update task.");
         return;
       }
 
@@ -272,15 +279,15 @@ export default function TaskboardPage() {
         tasks: current.tasks.map((task) => (task.id === selectedTask.id ? (data.task as TaskRecord) : task)),
       }));
     } catch {
-      setErrorText("Failed to update issue.");
+      setErrorText("Failed to update task.");
     } finally {
       setBusyTaskId(null);
     }
   };
 
-  const handleDeleteIssue = async (taskId: string) => {
+  const handleArchiveTask = async (taskId: string) => {
     if (!canManageTasks) {
-      setErrorText("You do not have permission to delete issues.");
+      setErrorText("You do not have permission to archive tasks.");
       return;
     }
 
@@ -291,7 +298,7 @@ export default function TaskboardPage() {
       const response = await fetch(`/api/tasks/${taskId}`, { method: "DELETE" });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.error || "Failed to delete issue.");
+        setErrorText(data.error || "Failed to archive task.");
         return;
       }
 
@@ -303,7 +310,7 @@ export default function TaskboardPage() {
         setSelectedTaskId(null);
       }
     } catch {
-      setErrorText("Failed to delete issue.");
+      setErrorText("Failed to archive task.");
     } finally {
       setBusyTaskId(null);
     }
@@ -313,24 +320,35 @@ export default function TaskboardPage() {
     <div className="mx-auto max-w-[1480px] space-y-8">
       <PageHeader
         eyebrow="Taskboard"
-        title={canManageTasks ? "Issue board" : "My Tasks"}
-        description={canManageTasks ? "A Kanban-style board for tracking workspace issues, moving work across lanes, and opening each issue in a focused detail view." : "View tasks assigned to you. Employees can update task status but cannot create or assign workspace issues."}
+        title={canManageTasks ? "Taskboard" : "My Tasks"}
+        description={canManageTasks ? "A Kanban-style board for tracking active workspace tasks. Archived tasks stay preserved in history." : "View tasks assigned to you. Employees can update task status but cannot create or assign workspace issues."}
         actions={
-          canManageTasks ? (
+          canManageTasks && archiveView === "active" ? (
             <button className="cta-primary flex items-center gap-2" type="button" onClick={() => setShowComposer((current) => !current)}>
               {showComposer ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-              {showComposer ? "Close issue form" : "New issue"}
+              {showComposer ? "Close task form" : "New task"}
             </button>
           ) : null
         }
       />
 
+      {canManageTasks ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={archiveView === "active" ? "cta-primary" : "cta-secondary"} onClick={() => setArchiveView("active")}>
+            Active tasks
+          </button>
+          <button type="button" className={archiveView === "archived" ? "cta-primary" : "cta-secondary"} onClick={() => setArchiveView("archived")}>
+            Archived tasks
+          </button>
+        </div>
+      ) : null}
+
       {showComposer ? (
         <section className="surface-card p-5 sm:p-6">
           <div className="mb-5 flex items-center justify-between gap-3">
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-cyan-700">Create issue</p>
-              <h2 className="font-display mt-1 text-xl tracking-[-0.04em] text-slate-900">Open a new task issue</h2>
+              <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-cyan-700">Create task</p>
+              <h2 className="font-display mt-1 text-xl tracking-[-0.04em] text-slate-900">Create a new task</h2>
             </div>
             <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-50 text-cyan-700 ring-1 ring-cyan-100">
               <GitBranchPlus className="h-5 w-5" />
@@ -340,7 +358,7 @@ export default function TaskboardPage() {
           <form onSubmit={handleCreateTask} className="space-y-5">
             <div className="grid gap-4 md:grid-cols-2">
               <div className="input-shell md:col-span-2">
-                <label className="input-label">Issue title</label>
+                <label className="input-label">Task title</label>
                 <input
                   className="input-control"
                   value={composer.title}
@@ -418,7 +436,7 @@ export default function TaskboardPage() {
                 Cancel
               </button>
               <button className="cta-primary" type="submit" disabled={saving || !composer.title.trim()}>
-                {saving ? "Creating..." : "Create issue"}
+                {saving ? "Creating..." : "Create task"}
               </button>
             </div>
           </form>
@@ -435,17 +453,17 @@ export default function TaskboardPage() {
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-slate-500">Board view</p>
-            <h2 className="font-display mt-1 text-xl tracking-[-0.04em] text-slate-900">Workspace issues</h2>
+            <h2 className="font-display mt-1 text-xl tracking-[-0.04em] text-slate-900">{archiveView === "archived" ? "Archived tasks" : "Workspace tasks"}</h2>
           </div>
           <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
-            {tasks.length} total
+            {tasks.length} {archiveView === "archived" ? "archived" : "active"}
           </span>
         </div>
 
           {orderedTasks.length === 0 ? (
             <div className="rounded-[28px] border border-dashed border-slate-200 bg-slate-50/80 px-5 py-16 text-center">
-              <p className="font-semibold text-slate-900">No issues yet</p>
-              <p className="mt-1 text-sm text-slate-500">{canManageTasks ? "Create the first issue and it will appear in the board lanes." : "Tasks assigned to you will appear here."}</p>
+              <p className="font-semibold text-slate-900">No active tasks</p>
+              <p className="mt-1 text-sm text-slate-500">{archiveView === "archived" ? "Archived tasks will appear here for manager history." : canManageTasks ? "Create the first task and it will appear in the board lanes." : "Tasks assigned to you will appear here."}</p>
             </div>
           ) : (
             <div className="overflow-x-auto pb-2">
@@ -468,7 +486,7 @@ export default function TaskboardPage() {
                       <div className="space-y-3">
                         {laneTasks.length === 0 ? (
                           <div className="rounded-[22px] border border-dashed border-slate-200 bg-white/70 px-4 py-8 text-center text-sm text-slate-400">
-                            No issues
+                            No tasks
                           </div>
                         ) : (
                           laneTasks.map((task) => {
@@ -550,19 +568,19 @@ export default function TaskboardPage() {
                     type="button"
                     onClick={() => setSelectedTaskId(null)}
                     className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50"
-                    aria-label="Close issue"
+                    aria-label="Close task"
                   >
                     <X className="h-4 w-4" />
                   </button>
-                  {canManageTasks ? (
+                  {canManageTasks && archiveView === "active" ? (
                     <button
                       type="button"
-                      onClick={() => void handleDeleteIssue(selectedTask.id)}
+                      onClick={() => void handleArchiveTask(selectedTask.id)}
                       className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
                       disabled={busyTaskId === selectedTask.id}
                       aria-label={`Archive ${selectedTask.title}`}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Archive className="h-4 w-4" />
                     </button>
                   ) : null}
                 </div>
@@ -570,10 +588,10 @@ export default function TaskboardPage() {
 
               <div className="mt-5 space-y-4">
                 <div className="input-shell">
-                  <label className="input-label">Issue title</label>
+                  <label className="input-label">Task title</label>
                   <input
                     className="input-control"
-                    disabled={!canManageTasks}
+                    disabled={!canEditSelectedTask}
                     value={issueDraft.title}
                     onChange={(event) => setIssueDraft((current) => ({ ...current, title: event.target.value }))}
                   />
@@ -583,7 +601,7 @@ export default function TaskboardPage() {
                   <label className="input-label">Description</label>
                   <textarea
                     className="input-control min-h-10 resize-y"
-                    disabled={!canManageTasks}
+                    disabled={!canEditSelectedTask}
                     value={issueDraft.description}
                     onChange={(event) => setIssueDraft((current) => ({ ...current, description: event.target.value }))}
                   />
@@ -594,6 +612,7 @@ export default function TaskboardPage() {
                     <label className="input-label">Status</label>
                     <select
                       className="input-control"
+                      disabled={archiveView === "archived"}
                       value={issueDraft.status}
                       onChange={(event) => setIssueDraft((current) => ({ ...current, status: event.target.value as TaskStatus }))}
                     >
@@ -609,7 +628,7 @@ export default function TaskboardPage() {
                     <label className="input-label">Priority</label>
                     <select
                       className="input-control"
-                      disabled={!canManageTasks}
+                      disabled={!canEditSelectedTask}
                       value={issueDraft.priority}
                       onChange={(event) => setIssueDraft((current) => ({ ...current, priority: event.target.value as TaskPriority }))}
                     >
@@ -625,7 +644,7 @@ export default function TaskboardPage() {
                     <label className="input-label">Assignee</label>
                     <input
                       className="input-control"
-                    disabled={!canManageTasks}
+                      disabled={!canEditSelectedTask}
                       value={issueDraft.assignedToName}
                       onChange={(event) => setIssueDraft((current) => ({ ...current, assignedToName: event.target.value }))}
                     />
@@ -635,7 +654,7 @@ export default function TaskboardPage() {
                     <label className="input-label">Deadline</label>
                     <input
                       className="input-control"
-                    disabled={!canManageTasks}
+                      disabled={!canEditSelectedTask}
                       type="date"
                       value={issueDraft.deadline}
                       onChange={(event) => setIssueDraft((current) => ({ ...current, deadline: event.target.value }))}
@@ -646,7 +665,7 @@ export default function TaskboardPage() {
                 <div className="rounded-[24px] border border-slate-200 bg-slate-50/80 px-4 py-4">
                   <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
                     <Flag className="h-3.5 w-3.5" />
-                    Issue metadata
+                    Task metadata
                   </div>
                   <div className="mt-3 space-y-2 text-sm text-slate-600">
                     <p className="flex items-center justify-between gap-3">
@@ -671,14 +690,18 @@ export default function TaskboardPage() {
                 ) : null}
 
                 <div className="flex flex-wrap justify-end gap-3">
-                  <button
-                    type="button"
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
-                    onClick={() => void handleSaveIssue()}
-                    disabled={busyTaskId === selectedTask.id}
-                  >
-                    {busyTaskId === selectedTask.id ? "Saving..." : "Save"}
-                  </button>
+                  {archiveView === "active" ? (
+                    <button
+                      type="button"
+                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                      onClick={() => void handleSaveIssue()}
+                      disabled={busyTaskId === selectedTask.id}
+                    >
+                      {busyTaskId === selectedTask.id ? "Saving..." : "Save"}
+                    </button>
+                  ) : (
+                    <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-slate-500">Archived record</span>
+                  )}
                 </div>
               </div>
             </div>

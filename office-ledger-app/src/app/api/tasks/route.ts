@@ -19,6 +19,8 @@ type TaskLike = {
   assignedByName: string;
   assignedToMembershipId?: { toString(): string } | null;
   assignedByMembershipId?: { toString(): string } | null;
+  archivedAt?: Date | string | null;
+  archivedByMembershipId?: { toString(): string } | null;
 };
 
 function serializeTask(record: TaskLike) {
@@ -33,16 +35,28 @@ function serializeTask(record: TaskLike) {
     assignedByName: record.assignedByName,
     assignedToMembershipId: record.assignedToMembershipId?.toString?.() ?? null,
     assignedByMembershipId: record.assignedByMembershipId?.toString?.() ?? null,
+    archivedAt: record.archivedAt ? new Date(record.archivedAt).toISOString() : null,
+    archivedByMembershipId: record.archivedByMembershipId?.toString?.() ?? null,
   };
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const auth = await requireActiveMembership();
     if (!auth.ok) return NextResponse.json({ tasks: [] }, { status: auth.status });
 
+    const { searchParams } = new URL(req.url);
+    const archiveStatus = searchParams.get("status") === "archived" ? "archived" : "active";
     const isManager = auth.context.role === "manager" || auth.context.isSuperadmin;
-    const query: Record<string, unknown> = { locationId: auth.context.locationId, archivedAt: { $exists: false } };
+
+    if (archiveStatus === "archived" && !isManager) {
+      return NextResponse.json({ error: "Only managers can view archived tasks." }, { status: 403 });
+    }
+
+    const query: Record<string, unknown> = {
+      locationId: auth.context.locationId,
+      ...(archiveStatus === "archived" ? { archivedAt: { $exists: true } } : { archivedAt: { $exists: false } }),
+    };
 
     if (!isManager) {
       query.$or = [
@@ -52,7 +66,7 @@ export async function GET() {
       ];
     }
 
-    const records = await Task.find(query).sort({ deadline: 1, createdAt: -1 }).limit(500);
+    const records = await Task.find(query).sort(archiveStatus === "archived" ? { archivedAt: -1, createdAt: -1 } : { deadline: 1, createdAt: -1 }).limit(500);
     return NextResponse.json({ tasks: records.map(serializeTask) });
   } catch (error: unknown) {
     return NextResponse.json({ error: safeErrorMessage(error, "Failed to load tasks.") }, { status: 500 });
