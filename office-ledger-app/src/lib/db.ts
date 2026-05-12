@@ -1,9 +1,11 @@
 import mongoose from 'mongoose';
 
-const MONGODB_URI = process.env.MONGODB_URI as string;
-
-if (!MONGODB_URI) {
-  throw new Error('Please define MONGODB_URI in .env.local');
+function getMongoUri(): string {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) {
+    throw new Error('Please define MONGODB_URI in .env.local');
+  }
+  return uri;
 }
 
 interface MongooseCache {
@@ -21,7 +23,8 @@ global.mongoose = cached;
 export async function connectDB() {
   if (cached.conn) return cached.conn;
   if (!cached.promise) {
-    cached.promise = mongoose.connect(MONGODB_URI, { bufferCommands: false });
+    const uri = getMongoUri();
+    cached.promise = mongoose.connect(uri, { bufferCommands: false });
   }
   cached.conn = await cached.promise;
   return cached.conn;
