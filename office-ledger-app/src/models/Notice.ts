@@ -7,6 +7,12 @@ export interface INoticeDocument extends Document {
   content: string;
   type: "general" | "event" | "holiday" | "urgent";
   authorName: string;
+  expiresAt?: Date;
+  isPinned: boolean;
+  audienceType: "all" | "employees" | "managers" | "department";
+  department?: string;
+  archivedAt?: Date;
+  archivedByMembershipId?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
