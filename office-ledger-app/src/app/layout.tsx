@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Analytics } from "@vercel/analytics/react";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 import AppShell from "@/components/AppShell";
@@ -17,6 +19,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AppShell>{children}</AppShell>
           <Toaster position="bottom-right" />
         </Providers>
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );
