@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { signIn } from "next-auth/react";
+import { getSession, signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { SESSION_PENDING_LOGIN_KEY, SESSION_READY_KEY, markSessionReady } from "@/lib/session-lifecycle";
@@ -40,8 +40,9 @@ function LoginPageContent() {
       }
 
       window.sessionStorage.removeItem(SESSION_PENDING_LOGIN_KEY);
+      await getSession();
       markSessionReady();
-      router.push("/setup-office");
+      router.replace("/setup-office");
       router.refresh();
     } catch {
       window.sessionStorage.removeItem(SESSION_PENDING_LOGIN_KEY);

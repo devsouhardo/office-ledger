@@ -145,9 +145,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   // ── Session lifecycle ──────────────────────────────────────
+  // Mark session ready before eviction check so post-login effects cannot race signOut.
 
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated") return;
+    markSessionReady();
     const tabReady = hasTabSessionReady();
     const browserReady = hasBrowserSession();
     if (!tabReady && !browserReady) {
@@ -158,16 +160,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       });
       return;
     }
-    markSessionReady();
-  }, [isPublicRoute, router, status]);
-
-  useEffect(() => {
-    if (isPublicRoute || status !== "authenticated") return;
-    markSessionReady();
-    const handlePageHide = () => { unregisterSessionTab(); };
+    const handlePageHide = () => {
+      unregisterSessionTab();
+    };
     window.addEventListener("pagehide", handlePageHide);
-    return () => { window.removeEventListener("pagehide", handlePageHide); };
-  }, [isPublicRoute, status]);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [isPublicRoute, router, status]);
 
   // ── Workspace sync ─────────────────────────────────────────
 
