@@ -88,6 +88,15 @@ export function hasTabSessionReady() {
   return window.sessionStorage.getItem(SESSION_READY_KEY) === "1";
 }
 
+export function isPageReload() {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  const navigationEntry = window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  return navigationEntry?.type === "reload";
+}
+
 export function clearSessionLifecycle() {
   if (typeof window === "undefined") {
     return;

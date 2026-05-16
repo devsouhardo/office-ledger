@@ -120,7 +120,6 @@ export interface WorkspaceSnapshot {
   settings: WorkspaceSettings;
 }
 
-const STORAGE_KEY = "office-ledger.workspace.v5";
 const listeners = new Set<() => void>();
 
 function buildSeedSnapshot(): WorkspaceSnapshot {
@@ -170,33 +169,6 @@ function normalizeSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
 
 const serverSnapshot = normalizeSnapshot(buildSeedSnapshot());
 let cachedSnapshot = serverSnapshot;
-let cachedSerialized = JSON.stringify(serverSnapshot);
-
-function readFromStorage() {
-  if (typeof window === "undefined") {
-    return serverSnapshot;
-  }
-
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      window.localStorage.setItem(STORAGE_KEY, cachedSerialized);
-      return cachedSnapshot;
-    }
-
-    if (raw === cachedSerialized) {
-      return cachedSnapshot;
-    }
-
-    cachedSnapshot = normalizeSnapshot(JSON.parse(raw) as WorkspaceSnapshot);
-    cachedSerialized = raw;
-
-    return cachedSnapshot;
-  } catch {
-    window.localStorage.setItem(STORAGE_KEY, cachedSerialized);
-    return cachedSnapshot;
-  }
-}
 
 function emitChange() {
   listeners.forEach((listener) => listener());
@@ -205,21 +177,8 @@ function emitChange() {
 function subscribe(listener: () => void) {
   listeners.add(listener);
 
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key === STORAGE_KEY) {
-      listener();
-    }
-  };
-
-  if (typeof window !== "undefined") {
-    window.addEventListener("storage", handleStorage);
-  }
-
   return () => {
     listeners.delete(listener);
-    if (typeof window !== "undefined") {
-      window.removeEventListener("storage", handleStorage);
-    }
   };
 }
 
@@ -228,23 +187,22 @@ function getServerSnapshot() {
 }
 
 function getClientSnapshot() {
-  return readFromStorage();
+  return cachedSnapshot;
 }
 
 export function updateWorkspaceSnapshot(
   next: WorkspaceSnapshot | ((current: WorkspaceSnapshot) => WorkspaceSnapshot),
 ) {
-  const current = readFromStorage();
+  const current = cachedSnapshot;
   const snapshot = normalizeSnapshot(typeof next === "function" ? next(current) : next);
-  const serialized = JSON.stringify(snapshot);
 
   cachedSnapshot = snapshot;
-  cachedSerialized = serialized;
 
-  if (typeof window !== "undefined") {
-    window.localStorage.setItem(STORAGE_KEY, serialized);
-  }
+  emitChange();
+}
 
+export function resetWorkspaceSnapshot() {
+  cachedSnapshot = serverSnapshot;
   emitChange();
 }
 

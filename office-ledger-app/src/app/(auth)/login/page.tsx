@@ -1,10 +1,19 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { getSession, signIn } from "next-auth/react";
+import { getSession, signIn, signOut, useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { SESSION_PENDING_LOGIN_KEY, SESSION_READY_KEY, markSessionReady } from "@/lib/session-lifecycle";
+import {
+  SESSION_PENDING_LOGIN_KEY,
+  SESSION_READY_KEY,
+  clearSessionLifecycle,
+  hasTabSessionReady,
+  isPageReload,
+  markSessionReady,
+} from "@/lib/session-lifecycle";
+import { clearSeenNoticeIds } from "@/lib/notice-read-state";
+import { resetWorkspaceSnapshot } from "@/lib/workspace-store";
 
 function LoginPageContent() {
   const [form, setForm] = useState({ email: "", password: "" });
@@ -13,10 +22,31 @@ function LoginPageContent() {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { status } = useSession();
 
   useEffect(() => {
     setSuccess(Boolean(searchParams.get("registered")));
   }, [searchParams]);
+
+  useEffect(() => {
+    if (status !== "authenticated") return;
+
+    if (!hasTabSessionReady()) {
+      if (isPageReload()) {
+        markSessionReady();
+        router.replace("/setup-office");
+        return;
+      }
+
+      clearSessionLifecycle();
+      clearSeenNoticeIds();
+      resetWorkspaceSnapshot();
+      void signOut({ redirect: false });
+      return;
+    }
+
+    router.replace("/setup-office");
+  }, [router, status]);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();

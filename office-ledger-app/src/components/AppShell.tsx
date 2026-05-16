@@ -14,20 +14,25 @@ import {
   X,
 } from "lucide-react";
 import { getDashboardNavForRole, getDashboardPathForRole, getNavigationItem, PUBLIC_ROUTES } from "@/lib/navigation";
-import { getUnseenNoticeIds, markNoticesSeen } from "@/lib/notice-read-state";
+import { clearSeenNoticeIds, getUnseenNoticeIds, markNoticesSeen } from "@/lib/notice-read-state";
 import {
   clearSessionLifecycle,
-  hasBrowserSession,
   hasTabSessionReady,
+  isPageReload,
   markSessionReady,
   unregisterSessionTab,
 } from "@/lib/session-lifecycle";
-import { useWorkspaceStore } from "@/lib/workspace-store";
+import { resetWorkspaceSnapshot, useWorkspaceStore } from "@/lib/workspace-store";
 import { BrandMark } from "@/components/app/brand-mark";
 import toast from "react-hot-toast";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
 const HEADER_NAV_TARGETS = new Set(["/attendance-tracker"]);
+const WORKSPACE_SYNC_INTERVAL_MS = 60000;
+const WORKSPACE_SYNC_MIN_AGE_MS = 12000;
+
+let workspaceSyncInFlight: Promise<void> | null = null;
+let lastWorkspaceSyncAt = 0;
 
 function matchesPath(currentPath: string, href: string) {
   if (href === "/") {
@@ -121,6 +126,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [sessionLifecycleAccepted, setSessionLifecycleAccepted] = useState(false);
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
@@ -131,6 +137,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const requiresWorkspaceSetup = status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
   const requiresWorkspaceJoin = requiresWorkspaceSetup;
+  const hasAcceptedSession =
+    status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -142,18 +150,30 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   // ── Session lifecycle ──────────────────────────────────────
   useEffect(() => {
-    if (isPublicRoute || status !== "authenticated") return;
-    const tabReady = hasTabSessionReady();
-    const browserReady = hasBrowserSession();
-    if (!tabReady && !browserReady) {
-      clearSessionLifecycle();
-      void signOut({ redirect: false }).finally(() => {
-        router.replace("/login");
-        router.refresh();
-      });
+    if (isPublicRoute || status !== "authenticated") {
+      setSessionLifecycleAccepted(false);
       return;
     }
+
+    const tabReady = hasTabSessionReady();
+    if (!tabReady) {
+      if (isPageReload()) {
+        markSessionReady();
+        setSessionLifecycleAccepted(true);
+      } else {
+        clearSessionLifecycle();
+        clearSeenNoticeIds();
+        resetWorkspaceSnapshot();
+        setSessionLifecycleAccepted(false);
+        void signOut({ redirect: false }).finally(() => {
+          router.replace("/login");
+          router.refresh();
+        });
+        return;
+      }
+    }
     markSessionReady();
+    setSessionLifecycleAccepted(true);
     const handlePageHide = () => {
       unregisterSessionTab();
     };
@@ -166,7 +186,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // ── Workspace sync ─────────────────────────────────────────
 
   useEffect(() => {
-    if (isPublicRoute || status !== "authenticated") return;
+    if (isPublicRoute || status !== "authenticated" || !hasAcceptedSession) return;
 
     if (!hasWorkspaceContext) {
       setSnapshot((current) => {
@@ -199,64 +219,82 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
     let cancelled = false;
 
-    const syncWorkspace = async () => {
-      try {
-        const [workspaceResponse, attendanceResponse, noticesResponse, complaintsResponse, tasksResponse, meetingsResponse] = await Promise.all([
-          fetch("/api/workspaces/current", { cache: "no-store" }),
-          fetch("/api/attendance", { cache: "no-store" }),
-          fetch("/api/notices", { cache: "no-store" }),
-          fetch("/api/complaints", { cache: "no-store" }),
-          fetch("/api/tasks", { cache: "no-store" }),
-          fetch("/api/meetings", { cache: "no-store" }),
-        ]);
-        if (!workspaceResponse.ok) return;
-        const data = await workspaceResponse.json();
-        const attendanceData = attendanceResponse.ok ? await attendanceResponse.json() : { attendance: [] };
-        const noticesData = noticesResponse.ok ? await noticesResponse.json() : { notices: [] };
-        const complaintsData = complaintsResponse.ok ? await complaintsResponse.json() : { complaints: [] };
-        const tasksData = tasksResponse.ok ? await tasksResponse.json() : { tasks: [] };
-        const meetingsData = meetingsResponse.ok ? await meetingsResponse.json() : { meetings: [] };
-        if (cancelled || !data.workspace) return;
+    const syncWorkspace = async (force = false) => {
+      if (!force && Date.now() - lastWorkspaceSyncAt < WORKSPACE_SYNC_MIN_AGE_MS) {
+        return;
+      }
 
-        setSnapshot((current) => ({
-          ...current,
-          office: {
-            ...current.office,
-            name: data.workspace.name,
-            address: data.workspace.address,
-            region: data.workspace.address,
-            timezone: data.workspace.timezone,
-            inviteCode: data.workspace.inviteCode,
-            capacity: data.workspace.capacity ?? 0,
-            onboardingComplete: true,
-          },
-          settings: {
-            officeStartTime: data.workspace.officeStartTime ?? current.settings.officeStartTime,
-            officeEndTime: data.workspace.officeEndTime ?? current.settings.officeEndTime,
-            lateThresholdMinutes: data.workspace.lateThresholdMinutes ?? current.settings.lateThresholdMinutes,
-            weekendDays: Array.isArray(data.workspace.weekendDays) ? data.workspace.weekendDays : current.settings.weekendDays,
-            remoteDaysPerWeek: data.workspace.remoteDaysPerWeek ?? current.settings.remoteDaysPerWeek,
-            requireManagerApproval: data.workspace.requireManagerApproval ?? current.settings.requireManagerApproval,
-            scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks)
-              ? data.workspace.scheduledBreaks
-              : current.settings.scheduledBreaks,
-          },
-          joinedUserIds: currentUserId
-            ? Array.from(new Set([...current.joinedUserIds, currentUserId]))
-            : current.joinedUserIds,
-          attendance: Array.isArray(attendanceData.attendance) ? attendanceData.attendance : current.attendance,
-          meetings: Array.isArray(meetingsData.meetings) ? meetingsData.meetings : current.meetings,
-          tasks: Array.isArray(tasksData.tasks) ? tasksData.tasks : current.tasks,
-          complaints: Array.isArray(complaintsData.complaints) ? complaintsData.complaints : current.complaints,
-          notices: Array.isArray(noticesData.notices) ? noticesData.notices : current.notices,
-        }));
-      } catch { return; }
+      if (workspaceSyncInFlight) {
+        await workspaceSyncInFlight;
+        return;
+      }
+
+      workspaceSyncInFlight = (async () => {
+        try {
+          const [workspaceResponse, attendanceResponse, noticesResponse, complaintsResponse, tasksResponse, meetingsResponse] = await Promise.all([
+            fetch("/api/workspaces/current", { cache: "no-store" }),
+            fetch("/api/attendance", { cache: "no-store" }),
+            fetch("/api/notices", { cache: "no-store" }),
+            fetch("/api/complaints", { cache: "no-store" }),
+            fetch("/api/tasks", { cache: "no-store" }),
+            fetch("/api/meetings", { cache: "no-store" }),
+          ]);
+          if (!workspaceResponse.ok) return;
+          const data = await workspaceResponse.json();
+          const attendanceData = attendanceResponse.ok ? await attendanceResponse.json() : { attendance: [] };
+          const noticesData = noticesResponse.ok ? await noticesResponse.json() : { notices: [] };
+          const complaintsData = complaintsResponse.ok ? await complaintsResponse.json() : { complaints: [] };
+          const tasksData = tasksResponse.ok ? await tasksResponse.json() : { tasks: [] };
+          const meetingsData = meetingsResponse.ok ? await meetingsResponse.json() : { meetings: [] };
+          if (cancelled || !data.workspace) return;
+
+          setSnapshot((current) => ({
+            ...current,
+            office: {
+              ...current.office,
+              name: data.workspace.name,
+              address: data.workspace.address,
+              region: data.workspace.address,
+              timezone: data.workspace.timezone,
+              inviteCode: data.workspace.inviteCode,
+              capacity: data.workspace.capacity ?? 0,
+              onboardingComplete: true,
+            },
+            settings: {
+              officeStartTime: data.workspace.officeStartTime ?? current.settings.officeStartTime,
+              officeEndTime: data.workspace.officeEndTime ?? current.settings.officeEndTime,
+              lateThresholdMinutes: data.workspace.lateThresholdMinutes ?? current.settings.lateThresholdMinutes,
+              weekendDays: Array.isArray(data.workspace.weekendDays) ? data.workspace.weekendDays : current.settings.weekendDays,
+              remoteDaysPerWeek: data.workspace.remoteDaysPerWeek ?? current.settings.remoteDaysPerWeek,
+              requireManagerApproval: data.workspace.requireManagerApproval ?? current.settings.requireManagerApproval,
+              scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks)
+                ? data.workspace.scheduledBreaks
+                : current.settings.scheduledBreaks,
+            },
+            joinedUserIds: currentUserId
+              ? Array.from(new Set([...current.joinedUserIds, currentUserId]))
+              : current.joinedUserIds,
+            attendance: Array.isArray(attendanceData.attendance) ? attendanceData.attendance : current.attendance,
+            meetings: Array.isArray(meetingsData.meetings) ? meetingsData.meetings : current.meetings,
+            tasks: Array.isArray(tasksData.tasks) ? tasksData.tasks : current.tasks,
+            complaints: Array.isArray(complaintsData.complaints) ? complaintsData.complaints : current.complaints,
+            notices: Array.isArray(noticesData.notices) ? noticesData.notices : current.notices,
+          }));
+          lastWorkspaceSyncAt = Date.now();
+        } catch { return; }
+      })();
+
+      try {
+        await workspaceSyncInFlight;
+      } finally {
+        workspaceSyncInFlight = null;
+      }
     };
 
-    void syncWorkspace();
-    const interval = window.setInterval(() => { void syncWorkspace(); }, 15000);
+    void syncWorkspace(true);
+    const interval = window.setInterval(() => { void syncWorkspace(); }, WORKSPACE_SYNC_INTERVAL_MS);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [currentLocationId, currentUserId, hasWorkspaceContext, isPublicRoute, setSnapshot, status]);
+  }, [currentLocationId, currentUserId, hasAcceptedSession, hasWorkspaceContext, isPublicRoute, setSnapshot, status]);
 
   useEffect(() => {
     if (!isPublicRoute && (requiresWorkspaceSetup || requiresWorkspaceJoin) && pathname !== "/setup-office") {
@@ -275,7 +313,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (isPublicRoute || status !== "authenticated") return;
+    if (isPublicRoute || status !== "authenticated" || !hasAcceptedSession) return;
     
     const prev = prevMeetingsRef.current;
     const curr = snapshot.meetings;
@@ -302,7 +340,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       });
     }
     prevMeetingsRef.current = curr;
-  }, [snapshot.meetings, currentUserId, isPublicRoute, status]);
+  }, [snapshot.meetings, currentUserId, hasAcceptedSession, isPublicRoute, status]);
 
   useEffect(() => {
     if (typeof window === "undefined" || isPublicRoute || !currentUserId || !pathname.startsWith("/announcements") && !pathname.startsWith("/notices")) return;
@@ -319,7 +357,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
 
   useEffect(() => {
-    if (isPublicRoute || status !== "authenticated" || !hasActiveMembership) return;
+    if (isPublicRoute || status !== "authenticated" || !hasActiveMembership || !hasAcceptedSession) return;
     let cancelled = false;
     const loadNotifications = async () => {
       try {
@@ -334,14 +372,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     void loadNotifications();
     const interval = window.setInterval(() => { void loadNotifications(); }, 30000);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [hasActiveMembership, isPublicRoute, status]);
+  }, [hasAcceptedSession, hasActiveMembership, isPublicRoute, status]);
 
   if (isPublicRoute) return <>{children}</>;
 
-  const hasValidBrowserSession =
-    status !== "authenticated" || hasTabSessionReady() || hasBrowserSession();
-
-  if (status === "loading" || !hasValidBrowserSession) {
+  if (status === "loading" || !hasAcceptedSession) {
     return <div className="min-h-screen bg-transparent" />;
   }
 
@@ -366,6 +401,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const handleLogout = () => {
     clearSessionLifecycle();
+    clearSeenNoticeIds(currentUserId);
+    resetWorkspaceSnapshot();
     void signOut({ callbackUrl: "/login" });
   };
 
