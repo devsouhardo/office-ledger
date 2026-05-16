@@ -133,6 +133,7 @@ export default function TaskboardPage() {
   const [saving, setSaving] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null); // New state for drag-and-drop tracking
   const [issueDraft, setIssueDraft] = useState(EMPTY_ISSUE_FORM);
   const [composer, setComposer] = useState(EMPTY_ISSUE_FORM);
   const [errorText, setErrorText] = useState("");
@@ -155,6 +156,7 @@ export default function TaskboardPage() {
   );
 
   const selectedTask = orderedTasks.find((task) => task.id === selectedTaskId) ?? null;
+
   useEffect(() => {
     let cancelled = false;
 
@@ -316,6 +318,46 @@ export default function TaskboardPage() {
     }
   };
 
+  // Drag and drop handler
+  const handleDropTask = async (event: React.DragEvent, targetStatus: TaskStatus) => {
+    event.preventDefault();
+    const taskId = event.dataTransfer.getData("text/plain");
+    
+    if (!taskId) return;
+
+    const taskToMove = snapshot.tasks.find((t) => t.id === taskId);
+    // If the task doesn't exist or is already in the target column, do nothing
+    if (!taskToMove || taskToMove.status === targetStatus) return;
+
+    // 1. Optimistic Update (update UI instantly)
+    const originalTasks = [...snapshot.tasks];
+    setSnapshot((current) => ({
+      ...current,
+      tasks: current.tasks.map((task) =>
+        task.id === taskId ? { ...task, status: targetStatus } : task
+      ),
+    }));
+
+    // 2. Persist change to database
+    try {
+      const response = await fetch(`/api/tasks/${taskId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: targetStatus }),
+      });
+      const data = await response.json();
+      
+      // 3. Revert if the server call fails
+      if (!response.ok) {
+        setErrorText(data.error || "Failed to move task.");
+        setSnapshot((current) => ({ ...current, tasks: originalTasks }));
+      }
+    } catch {
+      setErrorText("Failed to move task. Please check your connection.");
+      setSnapshot((current) => ({ ...current, tasks: originalTasks }));
+    }
+  };
+
   return (
     <div className="mx-auto max-w-[1480px] space-y-8">
       <PageHeader
@@ -472,7 +514,23 @@ export default function TaskboardPage() {
                   const laneTasks = orderedTasks.filter((task) => task.status === column.key);
 
                   return (
-                    <div key={column.key} className={`rounded-[26px] border ${column.accent} ${column.panel} p-3`}>
+                    <div 
+                      key={column.key} 
+                      className={`rounded-[26px] border ${column.accent} ${column.panel} p-3 transition-colors`}
+                      // Column Drop Events
+                      onDragOver={(e) => {
+                        // Prevent default is required to allow dropping
+                        if (archiveView === "active") {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (archiveView === "active") {
+                          void handleDropTask(e, column.key);
+                        }
+                      }}
+                    >
                       <div className="mb-3 flex items-center justify-between gap-3 px-1">
                         <div className="flex items-center gap-2">
                           <CircleDot className="h-4 w-4 text-slate-500" />
@@ -486,23 +544,32 @@ export default function TaskboardPage() {
                       <div className="space-y-3">
                         {laneTasks.length === 0 ? (
                           <div className="rounded-[22px] border border-dashed border-slate-200 bg-white/70 px-4 py-8 text-center text-sm text-slate-400">
-                            No tasks
+                            Drop tasks here
                           </div>
                         ) : (
                           laneTasks.map((task) => {
                             const deadlineTone = formatDeadlineTone(task.deadline, task.status === "done");
                             const selected = selectedTaskId === task.id;
+                            const isDragging = draggedTaskId === task.id;
 
                             return (
                               <button
                                 key={task.id}
                                 type="button"
+                                // Make card draggable only if viewing active tasks
+                                draggable={archiveView === "active"}
+                                onDragStart={(e) => {
+                                  setDraggedTaskId(task.id);
+                                  e.dataTransfer.setData("text/plain", task.id);
+                                  e.dataTransfer.effectAllowed = "move";
+                                }}
+                                onDragEnd={() => setDraggedTaskId(null)}
                                 onClick={() => setSelectedTaskId(task.id)}
                                 className={`w-full rounded-[22px] border bg-white px-4 py-4 text-left shadow-sm transition ${
                                   selected
                                     ? "border-slate-900 shadow-[0_18px_38px_-26px_rgba(15,23,42,0.6)]"
                                     : "border-slate-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_18px_38px_-26px_rgba(15,23,42,0.25)]"
-                                }`}
+                                } ${isDragging ? "opacity-40 ring-2 ring-slate-400 cursor-grabbing" : archiveView === "active" ? "cursor-grab" : "cursor-pointer"}`}
                               >
                                 <div className="flex items-start justify-between gap-3">
                                   <div className="min-w-0">

@@ -8,8 +8,8 @@ export function BrandMark({ compact = false, href = "/" }: { compact?: boolean; 
       </span>
       {!compact && (
         <span className="flex flex-col leading-none">
-          <span className="font-[700] tracking-[-0.04em] text-white">Office Ledger</span>
-          <span className="text-xs font-semibold uppercase tracking-[0.28em] text-white/68">
+          <span className="font-[700] tracking-[-0.04em] text-[#10c6a8]">Office Ledger</span>
+          <span className="text-xs font-semibold uppercase tracking-[0.28em] text-[#9fb3ae]">
             Multi-office ops
           </span>
         </span>

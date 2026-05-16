@@ -79,8 +79,9 @@ export default function EODSummaryPage() {
           </div>
           <SectionCard title="Manager note and report" description="Add a note before finalizing. After finalization, this snapshot is read-only.">
             <textarea className="input-control min-h-28" value={managerNote} onChange={(event) => setManagerNote(event.target.value)} readOnly={mode === "finalized"} placeholder="Optional manager note" />
-            <div className="mt-4 rounded-3xl border border-slate-200 bg-slate-950 p-5 font-mono text-sm leading-7 text-emerald-300 whitespace-pre-wrap">{reportText}</div>
-            <div className="mt-4 flex flex-wrap gap-2">
+<div className="mt-4 rounded-3xl border border-[#c4bddb] bg-gradient-to-r from-[#a3dfd3] via-[#e8eef5] to-[#a8e6d8] p-5 font-mono text-sm leading-7 text-teal-800 shadow-[0_32px_80px_-38px_rgba(17,17,34,0.72)] whitespace-pre-wrap">
+  {reportText}
+</div>            <div className="mt-4 flex flex-wrap gap-2">
               <button className={copied ? "cta-secondary" : "cta-primary"} onClick={copy}><Clipboard className="h-4 w-4" /> {copied ? "Copied" : "Copy report"}</button>
               {mode !== "finalized" ? <button className="cta-secondary" onClick={() => void finalize()}><Lock className="h-4 w-4" /> Finalize snapshot</button> : null}
             </div>

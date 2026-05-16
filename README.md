@@ -1,6 +1,6 @@
 # Office Ledger
 
-Office Ledger is a Next.js and MongoDB office-management application for attendance, leave, task tracking, meetings, announcements, complaints, holiday planning, and manager review workflows.
+Office Ledger is a Next.js and MongoDB office-management application for attendance, leave, task tracking, meetings, announcements, complaints, holiday planning and manager review workflows.
 
 The system is designed around a **membership-first model**: a user account is only the login identity, while a membership represents that person inside a company or workspace. This keeps personal profile data separate from company employment records.
 

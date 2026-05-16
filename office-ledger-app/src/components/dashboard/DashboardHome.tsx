@@ -44,20 +44,6 @@ const CommandCenterAnalytics = dynamic(
   },
 );
 
-const EmployeePersonalAnalytics = dynamic(
-  () => import("@/components/dashboard/EmployeePersonalAnalytics"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-        <div className="surface-card h-[340px] animate-pulse" />
-        <div className="surface-card h-[340px] animate-pulse" />
-        <div className="surface-card h-[340px] animate-pulse xl:col-span-2" />
-      </div>
-    ),
-  },
-);
-
 /* ── Constants ──────────────────────────────────────────── */
 
 const STATUS_LABEL: Record<string, string> = {
@@ -652,14 +638,14 @@ Issues: ${openIssues} open`;
           </button>
         </div>
 
-        <div className="mt-5 flex flex-1 flex-col rounded-[24px] bg-[linear-gradient(135deg,rgba(17,17,34,0.96)_0%,rgba(50,52,103,0.95)_44%,rgba(10,88,92,0.9)_100%)] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <div className="mt-5 flex flex-1 flex-col overflow-hidden rounded-[34px] border border-[#c4bddb] bg-gradient-to-r from-[#a3dfd3] via-[#e8eef5] to-[#a8e6d8] p-6 text-teal-600 shadow-[0_32px_80px_-38px_rgba(17,17,34,0.72)] sm:p-7">
           <div className="mb-3 flex items-center justify-between gap-3">
-            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-emerald-300/80">Preview</p>
-            <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-200">
+            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-teal-700">Preview</p>
+            <span className="rounded-full border border-teal-300/40 bg-teal-100/60 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-teal-700">
               Brief
             </span>
           </div>
-          <div className="flex-1 rounded-[18px] border border-white/10 bg-white/[0.03] p-3 font-mono text-xs leading-6 whitespace-pre-wrap text-emerald-300">
+          <div className="flex-1 rounded-[18px] border border-teal-200/40 bg-white/40 p-3 font-mono text-xs leading-6 whitespace-pre-wrap text-teal-800">
             {reportText}
           </div>
         </div>
@@ -671,7 +657,7 @@ Issues: ${openIssues} open`;
     <section className="surface-card overflow-hidden p-5 sm:p-6">
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">
-          <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-emerald-700">Daily summary</p>
+          <p className="text-[12px] font-bold uppercase tracking-[0.28em] text-emerald-700">Daily summary</p>
           <h2 className="font-display text-xl tracking-[-0.04em] text-slate-900">Manager briefing block</h2>
         </div>
         <button onClick={handleCopy} className={copied ? "cta-secondary" : "cta-primary"}>
@@ -896,11 +882,11 @@ function ManagerInboxCard() {
 
 function OwnerAttendanceNotice() {
   return (
-    <section className="surface-card p-5 sm:p-6">
+    <section className="surface-card flex min-h-[190px] flex-col gap-2 px-5 py-6 sm:min-h-[220px] sm:px-6 sm:py-5">
       <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-emerald-700">Attendance</p>
-      <h2 className="mt-2 font-display text-xl tracking-[-0.04em] text-slate-900">You are exempt from check-in</h2>
-      <p className="mt-2 text-sm leading-6 text-slate-500">Use Attendance Tracker to monitor employee and regular manager attendance.</p>
-      <Link href="/attendance-tracker" className="cta-primary mt-5 w-fit">Open Attendance Tracker <ArrowRight className="h-4 w-4" /></Link>
+      <h2 className="mt-1 font-display text-xl tracking-[-0.04em] text-slate-900">You are exempt from check-in</h2>
+      <p className="mt-1 text-sm leading-6 text-slate-500">Use Attendance Tracker to monitor employee and regular manager attendance.</p>
+      <Link href="/attendance-tracker" className="cta-primary mt-3 w-fit">Open Attendance Tracker <ArrowRight className="h-4 w-4" /></Link>
     </section>
   );
 }
@@ -908,6 +894,8 @@ function OwnerAttendanceNotice() {
 export default function DashboardHome() {
   const { data: session } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
+  const [empCheckInBusy, setEmpCheckInBusy] = useState(false);
+  const [empCheckInError, setEmpCheckInError] = useState("");
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isEmployee = role === "employee";
   const isOrganizationOwner = Boolean(session?.user?.isSupermanager);
@@ -942,6 +930,7 @@ export default function DashboardHome() {
 
   const myAttendance = snapshot.attendance.filter((e) => e.userId === currentUserId);
   const myAttendanceToday = myAttendance.find((e) => e.date === today);
+  const myAttendanceRows = myAttendance.map((r) => ({ date: r.date, status: r.status }));
   const myComplaints = snapshot.complaints.filter((e) => {
     if (e.isAnonymous) return false;
     const author = e.authorLabel.toLowerCase();
@@ -969,21 +958,6 @@ export default function DashboardHome() {
     { name: "Late", value: attendanceToday.filter((e) => e.status === "late").length, fill: "#f59e0b" },
     { name: "Leave", value: attendanceToday.filter((e) => e.status === "on_leave").length, fill: "#94a3b8" },
   ].filter((e) => e.value > 0);
-
-  // Employee analytics
-  const personalAttendanceTrend = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date();
-    date.setDate(date.getDate() - (6 - i));
-    const key = formatDateKeyInTimeZone(date, officeTz);
-    const record = myAttendance.find((e) => e.date === key);
-    const statusScores: Record<string, number> = { present: 1, remote: 1, late: 0.75, on_leave: 0.5, absent: 0 };
-    return {
-      day: new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: officeTz }).format(date),
-      logged: record ? 1 : 0,
-      score: record ? (statusScores[record.status] ?? 0) : 0,
-      status: record ? record.status.replace("_", " ") : "No record",
-    };
-  });
 
   // Inline check-in handler
   const handleInlineCheckIn = useCallback(async (status: AttendanceStatus, note?: string) => {
@@ -1032,92 +1006,298 @@ export default function DashboardHome() {
   /* ── Employee view ──────────────────────────────────────── */
 
   if (isEmployee) {
-
     const myPendingTasks = snapshot.tasks.filter(
       (t) => t.status !== "done" && t.assignedToName.toLowerCase().includes(currentUserFirstName),
     ).length;
 
+    const presentDays = myAttendanceRows.filter((r) => r.status === "present").length;
+    const lateDays = myAttendanceRows.filter((r) => r.status === "late").length;
+    const checkedIn = Boolean(myAttendanceToday);
+    const nowDate = new Date();
+
+    const doCheckIn = async (status: AttendanceStatus) => {
+      setEmpCheckInBusy(true);
+      setEmpCheckInError("");
+      try {
+        await handleInlineCheckIn(status);
+      } catch (e) {
+        setEmpCheckInError(e instanceof Error ? e.message : "Check-in failed. Try again.");
+      } finally {
+        setEmpCheckInBusy(false);
+      }
+    };
+
     return (
-      <div className="mx-auto max-w-7xl space-y-6 animate-fade-in-up">
+      <div className="mx-auto max-w-7xl space-y-6 animate-fade-in-up" style={{ fontFamily: "'Inter', sans-serif" }}>
 
-        {/* ── Hero banner — matches manager gradient palette ── */}
-        <section className="relative overflow-hidden rounded-[34px] border border-slate-200 bg-[linear-gradient(135deg,rgba(12,74,110,0.98)_0%,rgba(8,145,178,0.94)_52%,rgba(16,185,129,0.9)_100%)] p-5 text-white shadow-[0_34px_90px_-36px_rgba(8,47,73,0.72)] sm:p-6">
-          <div className="absolute inset-y-0 right-0 w-1/2 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.18),transparent_58%)]" />
-          <div className="relative space-y-5">
-
-            {/* Greeting row + stat chips */}
-            <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-              <div className="space-y-2">
-                <p className="inline-flex w-fit items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.24em] text-cyan-50">
-                  <CalendarClock className="h-3.5 w-3.5" />
-                  {new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
-                </p>
-                <h1 className="font-display text-3xl tracking-[-0.05em] sm:text-4xl">
-                  {greeting}, {currentUserName.split(" ")[0] ?? "there"} 👋
-                </h1>
-                <p className="max-w-xl text-sm leading-6 text-cyan-50/80">
-                  {myAttendanceToday
-                    ? `You are checked in as ${myAttendanceToday.status.replace("_", " ")} today.`
-                    : "You haven\'t checked in yet. Mark your attendance below."}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2.5 xl:shrink-0">
-                <div className="rounded-[22px] border border-white/20 bg-white/10 px-3.5 py-3.5 backdrop-blur-md">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Today</p>
-                  <p className="mt-2 font-display text-2xl tracking-[-0.05em]">{myAttendanceToday ? STATUS_LABEL[myAttendanceToday.status] ?? "Checked" : "Pending"}</p>
-                  <p className="mt-0.5 text-[10px] text-cyan-50/60">status</p>
-                </div>
-                <div className="rounded-[22px] border border-white/20 bg-white/10 px-3.5 py-3.5 backdrop-blur-md">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">My tasks</p>
-                  <p className="mt-2 font-display text-3xl tracking-[-0.05em]">{myPendingTasks}</p>
-                  <p className="mt-0.5 text-[10px] text-cyan-50/60">open</p>
-                </div>
-                <div className="rounded-[22px] border border-white/20 bg-white/10 px-3.5 py-3.5 backdrop-blur-md">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Announcements</p>
-                  <p className="mt-2 font-display text-3xl tracking-[-0.05em]">{unseenNoticeIds.length}</p>
-                  <p className="mt-0.5 text-[10px] text-cyan-50/60">unread</p>
-                </div>
-              </div>
-            </div>
-
-          </div>
-        </section>
-
-        {/* ── Main grid ── */}
-        <div className="grid items-stretch gap-5 xl:grid-cols-3">
-          <div className="flex flex-col gap-5 xl:col-span-2">
-            <AttendancePulse
-              myAttendanceToday={myAttendanceToday}
-              requireManagerApproval={snapshot.settings.requireManagerApproval}
-              role={role}
-              onCheckedIn={handleInlineCheckIn}
-            />
-            <div className="flex-1">
-              <EmployeePersonalAnalytics attendanceTrend={personalAttendanceTrend} />
-            </div>
+        {/* ── Page Header ── */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1
+              className="leading-[48px] tracking-[-0.8px] text-[#127b7b]"
+              style={{ fontFamily: "'Doppio One', sans-serif", fontSize: "clamp(28px, 4vw, 40px)" }}
+            >
+              {greeting}, {currentUserName.split(" ")[0] ?? "there"}
+            </h1>
+            <p style={{ fontFamily: "'Doppio One', sans-serif", color: "#07977f", fontSize: "16px", lineHeight: "24px" }}>
+              {todayLabel}
+            </p>
           </div>
 
-          <div className="flex flex-col gap-5">
-            <TodayGlance
-              notices={snapshot.notices}
-              unseenIds={unseenNoticeIds}
-            />
-            <div className="flex-1">
-              <QuickReport
-                myOpenIssues={myOpenIssues.map((c) => ({ id: c.id, title: c.title, status: c.status }))}
-                onSubmit={handleQuickReport}
-              />
-            </div>
+          {/* Status badge */}
+          <div
+            className="flex items-center gap-3 rounded-[24px] border border-[#bbcac4] px-5 py-3 backdrop-blur-sm"
+            style={{ background: "rgba(232,232,232,0.9)" }}
+          >
+            <div className={`h-3 w-3 rounded-full ${checkedIn ? "bg-[#05c4a6]" : "bg-[#ba1a1a]"}`} />
+            <span className="text-sm font-semibold text-[#1a1c1c]">
+              Status: {checkedIn ? (STATUS_LABEL[myAttendanceToday!.status] ?? "Checked In") : "Not Checked In"}
+            </span>
           </div>
         </div>
 
-        <WorkspaceSchedule
-          today={today}
-          meetings={meetingsToday}
-          breaks={snapshot.settings.scheduledBreaks}
-          setSnapshot={setSnapshot}
-        />
+        {/* ── Bento Grid ── */}
+        <div className="grid grid-cols-12 gap-6">
+
+          {/* ── Check-In Hero Card (col-span 8) ── */}
+          <div className="col-span-12 lg:col-span-8 relative overflow-hidden rounded-[24px] border border-[#e5e7eb] shadow-sm"
+            style={{ background: "rgba(220,220,220,0.31)" }}
+          >
+            {/* corner accent */}
+            <div className="absolute right-px top-px h-1 w-24 rounded-tr-[24px] border-r-4 border-t-4 border-[#f3e0c5] opacity-40" />
+            {/* teal glow */}
+            <div className="absolute -bottom-12 -right-12 h-64 w-64 rounded-full bg-[#05c4a6] opacity-[0.05]" />
+
+            <div className="relative z-10 flex flex-col items-start justify-between gap-8 p-8 md:flex-row md:items-center">
+              {/* Left: text + actions */}
+              <div className="flex-1 space-y-4">
+                <h2
+                  className="text-[#127b7b]"
+                  style={{ fontFamily: "'Doppio One', sans-serif", fontSize: "clamp(22px, 3vw, 32px)", lineHeight: "40px" }}
+                >
+                  {checkedIn ? "Your workday is underway" : "Start your workday"}
+                </h2>
+                <p className="max-w-md text-base leading-6 text-[#3c4a45]">
+                  {checkedIn
+                    ? `Checked in as ${(STATUS_LABEL[myAttendanceToday!.status] ?? "").toLowerCase()}${
+                        myAttendanceToday?.checkIn
+                          ? ` at ${new Date(myAttendanceToday.checkIn).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`
+                          : ""
+                      }. Have a productive day!`
+                    : "Track your hours and stay compliant with project management policies. Don't forget to sync your calendar."}
+                </p>
+
+                <div className="flex flex-wrap gap-3 pt-2">
+                  {checkedIn ? (
+                    <>
+                      <Link
+                        href="/attendance"
+                        className="flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-semibold text-[#004438] shadow-sm transition-all hover:opacity-90"
+                        style={{ background: "rgba(16,198,168,0.8)" }}
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        View Attendance
+                      </Link>
+                      <Link
+                        href="/announcements"
+                        className="flex items-center gap-2 rounded-lg border border-[#94d4ba] bg-[#ddf3ea] px-6 py-3 text-sm font-bold text-[#033434] transition-all hover:bg-[#c9ead8]"
+                      >
+                        Announcements
+                      </Link>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={empCheckInBusy}
+                        onClick={() => doCheckIn("present")}
+                        className="flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-semibold text-[#004438] shadow-sm transition-all hover:opacity-90 disabled:opacity-60"
+                        style={{ background: "rgba(16,198,168,0.8)" }}
+                      >
+                        <Zap className="h-4 w-4" />
+                        {empCheckInBusy ? "Checking in…" : "Check In"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={empCheckInBusy}
+                        onClick={() => doCheckIn("remote")}
+                        className="flex items-center gap-2 rounded-lg border border-[#94d4ba] bg-[#ddf3ea] px-6 py-3 text-sm font-bold text-[#033434] transition-all hover:bg-[#c9ead8] disabled:opacity-60"
+                      >
+                        Remote Work
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {empCheckInError && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                    {empCheckInError}
+                  </p>
+                )}
+              </div>
+
+              {/* Right: Circular progress */}
+              <div className="relative hidden h-48 w-[148px] shrink-0 md:flex md:items-center md:justify-center">
+                <svg className="h-full w-full -rotate-90" viewBox="0 0 128 128">
+                  <circle cx="64" cy="64" r="56" fill="none" stroke="#E8E8E8" strokeWidth="11.856" />
+                  <circle
+                    cx="64" cy="64" r="56" fill="none"
+                    stroke="#05C4A6"
+                    strokeDasharray={2 * Math.PI * 56}
+                    strokeDashoffset={checkedIn ? 2 * Math.PI * 56 * 0.25 : 2 * Math.PI * 56}
+                    strokeLinecap="round"
+                    strokeWidth="11.856"
+                    style={{ transition: "stroke-dashoffset 0.7s ease" }}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-[32px] font-bold leading-10 text-[#05c4a6]">
+                    {checkedIn ? "✓" : "0/8"}
+                  </span>
+                  <span className="text-xs font-medium uppercase tracking-[0.6px] text-[#3c4a45]">HOURS</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ── Stat Cards (col-span 4) ── */}
+          <div className="col-span-12 flex flex-col gap-6 lg:col-span-4">
+
+            {/* Present Days */}
+            <div className="relative flex items-center justify-between rounded-[24px] border border-[#e5e7eb] bg-white p-6 shadow-sm drop-shadow-[0px_1px_1px_rgba(0,0,0,0.05)]">
+              <div className="absolute right-px top-px h-1 w-8 rounded-tr-[24px] border-r-2 border-t-2 border-[#f3e0c5] opacity-40" />
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#10c6a8]">
+                  <ClipboardCheck className="h-5 w-5 text-[#005143]" />
+                </div>
+                <div>
+                  <p className="text-xs font-medium tracking-[0.5px] text-[#3c4a45]">Present Days</p>
+                  <p className="text-2xl font-semibold text-[#1a1c1c]">{presentDays} / {myAttendanceRows.length}</p>
+                </div>
+              </div>
+              <span className="text-sm font-bold text-[#05c4a6]">
+                {myAttendanceRows.length > 0 ? `+${Math.round((presentDays / myAttendanceRows.length) * 100)}%` : "+0%"}
+              </span>
+            </div>
+
+            {/* Late Arrivals */}
+            <div className="relative flex items-center justify-between rounded-[24px] border border-[#e5e7eb] bg-white p-6 shadow-sm drop-shadow-[0px_1px_1px_rgba(0,0,0,0.05)]">
+              <div className="absolute right-px top-px h-1 w-8 rounded-tr-[24px] border-r-2 border-t-2 border-[#f3e0c5] opacity-40" />
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#f3e0c5]">
+                  <AlertTriangle className="h-5 w-5 text-[#514531]" />
+                </div>
+                <div>
+                  <p className="text-xs font-medium tracking-[0.5px] text-[#3c4a45]">Late Arrivals</p>
+                  <p className="text-2xl font-semibold text-[#1a1c1c]">{String(lateDays).padStart(2, "0")}</p>
+                </div>
+              </div>
+              <span className={`text-sm font-bold ${lateDays > 0 ? "text-[#ba1a1a]" : "text-slate-400"}`}>
+                {lateDays > 0 ? "-10%" : "None"}
+              </span>
+            </div>
+
+            {/* Open Tasks */}
+            <div className="relative flex items-center justify-between rounded-[24px] border border-[#e5e7eb] bg-white p-6 shadow-sm drop-shadow-[0px_1px_1px_rgba(0,0,0,0.05)]">
+              <div className="absolute right-px top-px h-1 w-8 rounded-tr-[24px] border-r-2 border-t-2 border-[#f3e0c5] opacity-40" />
+              <div className="flex items-center gap-4">
+                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#d5e3ff]">
+                  <MessageSquareShare className="h-5 w-5 text-[#2f476b]" />
+                </div>
+                <div>
+                  <p className="text-xs font-medium tracking-[0.5px] text-[#3c4a45]">Open Tasks</p>
+                  <p className="text-2xl font-semibold text-[#1a1c1c]">{myPendingTasks}</p>
+                </div>
+              </div>
+              <span className="text-sm font-bold text-[#05c4a6]">
+                {myPendingTasks > 0 ? "Active" : "Earned"}
+              </span>
+            </div>
+          </div>
+
+          {/* Upcoming Meetings */}
+
+          <div className="col-span-12 overflow-hidden rounded-[24px] border border-[#e5e7eb] bg-white shadow-sm">
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-[#96a29d] bg-[#d7efeb] px-8 py-6">
+              <h3
+                className="text-[#033434]"
+                style={{ fontFamily: "'Doppio One', sans-serif", fontSize: "24px", lineHeight: "32px" }}
+              >
+                Upcoming Meetings
+              </h3>
+              <Link href="/schedule" className="text-sm font-semibold text-[#004b3e] hover:underline">
+                View Calendar
+              </Link>
+            </div>
+
+            {/* Meeting rows */}
+            <div className="divide-y divide-[#bbcac4]">
+              {meetingsToday.length === 0 ? (
+                <div className="flex items-center justify-center p-10 text-sm text-slate-400">
+                  No meetings scheduled for today
+                </div>
+              ) : (
+                meetingsToday.slice(0, 3).map((meeting, idx) => {
+                  const monthStr = nowDate.toLocaleDateString("en-US", { month: "short" }).toUpperCase();
+                  const dayStr = nowDate.getDate().toString();
+                  const isFirst = idx === 0;
+                  return (
+                    <div key={meeting.id} className="flex items-center gap-8 px-6 py-6 transition-colors hover:bg-slate-50">
+                      {/* Date badge */}
+                      <div
+                        className={`flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-[24px] border p-px ${
+                          isFirst
+                            ? "border-[#40ddbe] bg-[#64fada]"
+                            : "border-[#bbcac4] bg-[#e8e8e8]"
+                        }`}
+                      >
+                        <span
+                          className={`text-[10px] font-bold uppercase tracking-[0.5px] ${
+                            isFirst ? "text-[#005143]" : "text-[#3c4a45]"
+                          }`}
+                        >
+                          {monthStr}
+                        </span>
+                        <span
+                          className={`text-2xl font-semibold leading-none ${
+                            isFirst ? "text-[#00201a]" : "text-[#1a1c1c]"
+                          }`}
+                        >
+                          {dayStr}
+                        </span>
+                      </div>
+
+                      {/* Meeting details */}
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <h4 className="truncate text-base font-semibold text-[#1a1c1c]">{meeting.title}</h4>
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-medium tracking-[0.5px] text-[#3c4a45]">
+                          <span className="flex items-center gap-1">
+                            <CalendarClock className="h-3.5 w-3.5" />
+                            {meeting.startTime} — {meeting.endTime}
+                          </span>
+                          <span className="px-2">•</span>
+                          <span className="flex items-center gap-1">
+                            <User className="h-3.5 w-3.5" />
+                            {meeting.organizerName}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Arrow */}
+                      {!isFirst && (
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#eee]">
+                          <ArrowRight className="h-4 w-4 text-[#3c4a45]" />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+        </div>
       </div>
     );
   }

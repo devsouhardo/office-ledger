@@ -1,5 +1,7 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&family=Doppio+One&display=swap");
 @import "tailwindcss";
+
+
 
 @theme {
   --font-sans: "Inter", "Manrope", "Avenir Next", "Segoe UI", sans-serif;
@@ -47,18 +49,23 @@ body {
   color: #1e293b;
   min-height: 100vh;
   position: relative;
-
-  background-color: var(--color-space-indigo-50);
-  background-image: none;
+  background: transparent;
 }
 
+/* ── Blurred background image ─────────────────────────────── */
 body::before {
   content: "";
   position: fixed;
-  inset: 0;
+  inset: -10px;
+  z-index: -1;
   pointer-events: none;
-  z-index: 0;
-  background: none;
+  background-image: url("/bg9.jpg");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: blur(16px) brightness(0.97);
+  
+  /* transition: filter 1s ease; */
 }
 
 body::after {
@@ -74,7 +81,8 @@ h1,
 h2,
 h3,
 h4 {
-  font-family: var(--font-display);
+  /* font-family: var(--font-display); */
+font-family: system-ui;
 }
 
 ::selection {
@@ -82,23 +90,145 @@ h4 {
 }
 
 .font-display {
-  font-family: var(--font-display);
+  /* font-family: var(--font-display); */
+font-family: system-ui;}
+
+/* Improve contrast for secondary copy across pages */
+.text-slate-500 {
+  color: #334155;
+}
+
+/* ─── Image Animations ───────────────────────────────────── */
+@keyframes fade-left {
+  from {
+    opacity: 0;
+    transform: translateX(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.anim-fade-left {
+  opacity: 1;
+  animation: fade-left 0.8s ease-out;
+}
+
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-float {
+  animation: float 4s ease-in-out infinite;
+}
+
+.animate-fade-in-up {
+  animation: fade-in-up 0.8s ease-out;
+}
+
+/* ─── Icon Hover Animations ──────────────────────────────── */
+@keyframes icon-bounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes icon-rotate {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(10deg) scale(1.1);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes icon-pulse-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(16, 198, 168, 0.7);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(16, 198, 168, 0);
+  }
+}
+
+.icon-hover:hover .feature-icon {
+  animation: icon-bounce 0.6s ease-in-out;
+}
+
+.feature-icon {
+  transition: all 0.3s ease;
+}
+
+/* ─── Card Fade-in on Scroll ──────────────────────────────── */
+.card-fade-in {
+  opacity: 0;
+  transform: translateY(20px);
+}
+
+.card-fade-in.in-view {
+  animation: fade-in-up 0.6s ease-out forwards;
+}
+
+.card-fade-in:nth-child(1).in-view {
+  animation-delay: 0.1s;
+}
+
+.card-fade-in:nth-child(2).in-view {
+  animation-delay: 0.2s;
+}
+
+.card-fade-in:nth-child(3).in-view {
+  animation-delay: 0.3s;
+}
+
+.card-fade-in:nth-child(4).in-view {
+  animation-delay: 0.4s;
+}
+
+/* ─── Card Fade Down Animation ───────────────────────────── */
+@keyframes fade-down {
+  from {
+    opacity: 0;
+    transform: translateY(-30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.card-fade-down {
+  opacity: 0;
+  transform: translateY(-30px);
+  animation: fade-down 0.6s ease-out forwards;
 }
 
 /* ─── Surface Cards ──────────────────────────────────────── */
 
 .surface-card {
   border-radius: 1.75rem;
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(220, 220, 220, 0.8);
+  background: rgba(245, 245, 245, 0.88);
   box-shadow:
-    0 2px 4px rgba(83, 86, 172, 0.08),
-    0 8px 32px -8px rgba(108, 91, 164, 0.12),
-    0 32px 64px -24px rgba(17, 17, 34, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    inset 0 -1px 0 rgba(148, 163, 184, 0.08);
-  backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    0 2px 4px rgba(0, 0, 0, 0.06),
+    0 8px 24px -8px rgba(0, 0, 0, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
   color: #1e293b;
   position: relative;
   overflow: hidden;
@@ -111,34 +241,31 @@ h4 {
   inset: 0;
   border-radius: inherit;
   background: linear-gradient(135deg,
-      rgba(255, 255, 255, 0.3) 0%,
+      rgba(255, 255, 255, 0.5) 0%,
       transparent 40%,
       transparent 60%,
-      rgba(255, 255, 255, 0.05) 100%);
+      rgba(255, 255, 255, 0.08) 100%);
   pointer-events: none;
 }
 
 .surface-muted {
   border-radius: 1.5rem;
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  background: rgba(255, 255, 255, 0.38);
+  border: 1px solid rgba(220, 220, 220, 0.7);
+  background: rgba(245, 245, 245, 0.75);
   backdrop-filter: blur(12px);
   color: #475569;
 }
 
-/* Indigo-cyan accent card — for the check-in hero */
+/* Teal-tinted accent card — for the check-in hero */
 .surface-emerald {
   border-radius: 1.75rem;
-  border: 1px solid rgba(152, 154, 205, 0.42);
-  background: linear-gradient(135deg,
-      rgba(240, 239, 246, 0.92) 0%,
-      rgba(234, 247, 251, 0.92) 52%,
-      rgba(232, 252, 253, 0.88) 100%);
+  border: 1px solid rgba(220, 220, 220, 0.7);
+  background: rgba(245, 245, 245, 0.90);
   box-shadow:
-    0 2px 4px rgba(83, 86, 172, 0.06),
-    0 12px 40px -12px rgba(25, 102, 128, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(20px) saturate(1.4);
+    0 2px 4px rgba(0, 0, 0, 0.05),
+    0 12px 40px -12px rgba(16, 198, 168, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(16px) saturate(1.2);
 }
 
 /* ─── Form inputs ────────────────────────────────────────── */
@@ -206,37 +333,38 @@ h4 {
 }
 
 .cta-primary {
-  background: var(--color-space-indigo-700);
-  color: white;
+  background: #10c6a8;
+  color: #004438;
   box-shadow:
-    0 4px 6px rgba(50, 52, 103, 0.14),
-    0 12px 24px -8px rgba(50, 52, 103, 0.34);
+    0 4px 6px rgba(16, 198, 168, 0.20),
+    0 12px 24px -8px rgba(16, 198, 168, 0.30);
 }
 
 .cta-primary:hover {
-  background: var(--color-space-indigo-900);
+  background: #0daf93;
   transform: translateY(-1px);
   box-shadow:
-    0 6px 12px rgba(30, 41, 59, 0.16),
-    0 18px 32px -8px rgba(30, 41, 59, 0.35);
+    0 6px 12px rgba(16, 198, 168, 0.25),
+    0 18px 32px -8px rgba(16, 198, 168, 0.30);
 }
 
-/* Emerald gradient CTA — primary brand action */
+/* Teal CTA — primary brand action */
 .cta-emerald {
-  background: linear-gradient(135deg, var(--color-vintage-grape-500) 0%, var(--color-blue-slate-500) 52%, var(--color-dark-cyan-700) 100%);
-  color: white;
+  background: #10c6a8;
+  color: #004438;
   border: none;
   box-shadow:
-    0 4px 6px rgba(108, 91, 164, 0.16),
-    0 12px 24px -8px rgba(25, 102, 128, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    0 4px 6px rgba(16, 198, 168, 0.20),
+    0 12px 24px -8px rgba(16, 198, 168, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .cta-emerald:hover:not(:disabled) {
+  background: #0daf93;
   transform: translateY(-1px) scale(1.02);
   box-shadow:
-    0 6px 12px rgba(108, 91, 164, 0.20),
-    0 18px 36px -8px rgba(25, 102, 128, 0.30);
+    0 6px 12px rgba(16, 198, 168, 0.25),
+    0 18px 36px -8px rgba(16, 198, 168, 0.28);
 }
 
 .cta-emerald:disabled {
@@ -244,7 +372,7 @@ h4 {
   cursor: not-allowed;
 }
 
-/* Checked-in state variant */
+/* Checked-in / done-state variant */
 .cta-emerald-done {
   display: inline-flex;
   align-items: center;
@@ -254,30 +382,34 @@ h4 {
   padding: 0.9rem 1.2rem;
   font-size: 0.95rem;
   font-weight: 700;
-  background: rgba(232, 252, 253, 0.88);
-  color: var(--color-dark-cyan-700);
-  border: 1.5px solid rgba(24, 220, 231, 0.26);
+  background: rgba(16, 198, 168, 0.12);
+  color: #007a65;
+  border: 1.5px solid rgba(16, 198, 168, 0.35);
   backdrop-filter: blur(8px);
 }
 
 .cta-secondary {
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  background: rgba(255, 255, 255, 0.65);
-  color: #334155;
+  border: 1.5px solid #10c6a8;
+  background: rgba(16, 198, 168, 0.08);
+  color: #007a65;
   backdrop-filter: blur(8px);
-  box-shadow: 0 2px 8px rgba(108, 91, 164, 0.08);
+  box-shadow: 0 2px 8px rgba(16, 198, 168, 0.10);
 }
 
 .cta-secondary:hover,
 .cta-ghost:hover {
-  border-color: rgba(255, 255, 255, 0.95);
-  background: rgba(255, 255, 255, 0.9);
-  color: #0f172a;
+  background: rgba(16, 198, 168, 0.15);
+  border-color: #10c6a8;
+  color: #004438;
 }
 
 .cta-ghost {
   background: transparent;
-  color: #64748b;
+  color: #10c6a8;
+}
+
+.cta-ghost:hover {
+  background: rgba(16, 198, 168, 0.08);
 }
 
 
@@ -402,7 +534,7 @@ h4 {
 .skeleton {
   position: relative;
   overflow: hidden;
-  background: rgba(226, 232, 240, 0.6);
+  background: rgba(249, 251, 252, 0.6);
   backdrop-filter: blur(4px);
   border-radius: 0.75rem;
 }

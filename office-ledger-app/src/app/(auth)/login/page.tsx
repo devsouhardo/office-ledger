@@ -57,11 +57,11 @@ function LoginPageContent() {
       <div className="w-full max-w-md animate-fadeInUp">
         <div className="mb-10 text-center">
           <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-2xl shadow-sm">🏢</div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Sign in</h1>
+          <h1 className="text-3xl font-extrabold tracking-tight text-[#10c6a9]">Sign in</h1>
           <p className="mt-2 text-slate-500">Use your personal account. Your workspace access is detected automatically.</p>
         </div>
 
-        <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-xl shadow-slate-200/50">
+        <div className="rounded-3xl border border-teal-600 bg-white p-8 shadow-xl shadow-slate-200/50">
           {success ? (
             <div className="mb-6 flex items-center gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4 text-sm font-semibold text-emerald-700">
               <span className="text-lg">✅</span> Account created. Please sign in.
@@ -70,25 +70,25 @@ function LoginPageContent() {
 
           <form onSubmit={handleSubmit} className="space-y-6">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Email address</label>
+              <label className="text-xs font-bold uppercase tracking-widest text-teal-800">Email address</label>
               <input required type="email" placeholder="name@office.com" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Password</label>
+              <label className="text-xs font-bold uppercase tracking-widest text-teal-800">Password</label>
               <input required type="password" placeholder="••••••••" className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} />
             </div>
 
             {error ? <p className="text-xs font-bold text-rose-500">{error}</p> : null}
 
-            <button disabled={loading} type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-4 text-sm font-bold text-white shadow-lg shadow-emerald-100 transition-all hover:bg-emerald-700 disabled:opacity-60">
+            <button disabled={loading} type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#10c6a8] py-4 text-sm font-bold text-white shadow-lg shadow-cyan-100 transition-all hover:bg-[#0a9a81] disabled:opacity-60">
               {loading ? "Signing in..." : "Sign in →"}
             </button>
           </form>
 
           <div className="mt-8 text-center">
             <p className="text-sm text-slate-500">
-              New here? <Link href="/register" className="font-bold text-slate-900 transition-colors hover:text-emerald-600">Create an account</Link>
+              New here? <Link href="/register" className="font-bold text-teal-800 transition-colors hover:text-emerald-600">Create an account</Link>
             </p>
           </div>
         </div>
@@ -99,8 +99,10 @@ function LoginPageContent() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-[80vh]" />}>
-      <LoginPageContent />
-    </Suspense>
+    <div className="min-h-screen bg-gradient-to-br from-[#b9c9c6] via-white to-[#dcf5f5]">
+      <Suspense fallback={<div className="min-h-[80vh]" />}>
+        <LoginPageContent />
+      </Suspense>
+    </div>
   );
 }

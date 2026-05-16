@@ -243,36 +243,36 @@ export default function SettingsPage() {
         </div>
       ) : null}
 
-      <section className="overflow-hidden rounded-[34px] border border-[#c4bddb] bg-[linear-gradient(135deg,rgba(17,17,34,0.96)_0%,rgba(50,52,103,0.95)_42%,rgba(10,88,92,0.9)_100%)] p-6 text-white shadow-[0_32px_80px_-38px_rgba(17,17,34,0.72)] sm:p-7">
+      <section className="overflow-hidden rounded-[34px] border border-[#c4bddb] bg-gradient-to-r from-[#a3dfd3] via-[#e8eef5] to-[#a8e6d8] p-6 text-teal-600 shadow-[0_32px_80px_-38px_rgba(17,17,34,0.72)] sm:p-7">
         <div className="grid gap-6 xl:grid-cols-[1.2fr_1fr]">
           <div className="space-y-3">
-            <p className="inline-flex w-fit items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.24em] text-cyan-100/75">
+            <p className="inline-flex w-fit items-center gap-2 rounded-full border border-yellow-100 bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.24em] text-cyan-500">
               <Sparkles className="h-3.5 w-3.5" />
               Workspace command surface
             </p>
             <div className="space-y-2">
               <h2 className="font-display text-3xl tracking-[-0.05em] sm:text-4xl">Policy, schedule, and team rhythm</h2>
-              <p className="max-w-2xl text-sm leading-6 text-cyan-50/78">
+              <p className="max-w-2xl text-sm leading-6 text-cyan-700/78">
                 Changes here affect attendance windows, late handling, remote policy, weekends, and the schedule warnings used across the workspace.
               </p>
             </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-[24px] border border-white/15 bg-white/10 p-4 backdrop-blur-md">
-              <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Office window</p>
+            <div className="rounded-[24px] border border-blue-300 bg-white/10 p-4 backdrop-blur-md">
+              <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-600/70">Office window</p>
               <p className="mt-2 font-display text-2xl tracking-[-0.05em]">{officeWindowLabel}</p>
             </div>
-            <div className="rounded-[24px] border border-white/15 bg-white/10 p-4 backdrop-blur-md">
-              <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Late threshold</p>
+            <div className="rounded-[24px] border border-blue-300 bg-white/10 p-4 backdrop-blur-md">
+              <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-600/70">Late threshold</p>
               <p className="mt-2 font-display text-2xl tracking-[-0.05em]">{form.lateThresholdMinutes} min</p>
             </div>
-            <div className="rounded-[24px] border border-white/15 bg-white/10 p-4 backdrop-blur-md">
-              <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Weekend days</p>
+            <div className="rounded-[24px] border border-blue-300 bg-white/10 p-4 backdrop-blur-md">
+              <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-600/70">Weekend days</p>
               <p className="mt-2 font-display text-2xl tracking-[-0.05em]">{form.weekendDays.length}</p>
             </div>
-            <div className="rounded-[24px] border border-white/15 bg-white/10 p-4 backdrop-blur-md">
-              <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-100/70">Approval policy</p>
+            <div className="rounded-[24px] border border-blue-300 bg-white/10 p-4 backdrop-blur-md">
+              <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-cyan-600/70">Approval policy</p>
               <p className="mt-2 font-display text-2xl tracking-[-0.05em]">{form.requireManagerApproval ? "Required" : "Open"}</p>
             </div>
           </div>

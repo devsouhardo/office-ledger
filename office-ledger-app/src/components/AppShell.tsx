@@ -27,7 +27,7 @@ import { BrandMark } from "@/components/app/brand-mark";
 import toast from "react-hot-toast";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
-const HEADER_NAV_TARGETS = new Set(["/attendance-tracker", "/calendar", "/taskboard"]);
+const HEADER_NAV_TARGETS = new Set(["/attendance-tracker"]);
 
 function matchesPath(currentPath: string, href: string) {
   if (href === "/") {
@@ -87,20 +87,16 @@ function SidebarNavItem({
       onClick={onClick}
       title={collapsed ? item.label : undefined}
       aria-current={active ? "page" : undefined}
-        className={`sidebar-nav-item ${active ? "sidebar-nav-item-active" : ""} ${collapsed ? "justify-center px-0" : ""}`}
+      className={`flex items-center gap-4 rounded-[8px] transition-all ${
+        collapsed ? "justify-center px-3 py-4" : "px-6 py-4"
+      } ${active ? "bg-[#10c6a8]" : "hover:bg-[#10c6a8]/10"}`}
     >
-      <span
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all ${
-          active
-            ? "bg-[linear-gradient(135deg,#6c5ba4_0%,#2aaad5_55%,#0f848a_100%)] text-white shadow-[0_6px_16px_-4px_rgba(108,91,164,0.45)]"
-            : "bg-slate-100 text-slate-500 group-hover:bg-slate-200"
-        }`}
-      >
-        <Icon className="h-4.5 w-4.5 h-[18px] w-[18px]" />
+      <span className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center transition-all ${active ? "text-[#004b3e]" : "text-[#3c4a45]"}`}>
+        <Icon className="h-[18px] w-[18px]" />
       </span>
       {!collapsed && (
-        <span className="min-w-0 flex-1">
-          <span className="block truncate">{item.label}</span>
+        <span className={`block truncate text-[14px] font-normal leading-[20px] ${active ? "text-[#004b3e]" : "text-[#3c4a45]"}`}>
+          {item.label}
         </span>
       )}
     </Link>
@@ -145,11 +141,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   // ── Session lifecycle ──────────────────────────────────────
-  // Mark session ready before eviction check so post-login effects cannot race signOut.
-
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated") return;
-    markSessionReady();
     const tabReady = hasTabSessionReady();
     const browserReady = hasBrowserSession();
     if (!tabReady && !browserReady) {
@@ -160,6 +153,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       });
       return;
     }
+    markSessionReady();
     const handlePageHide = () => {
       unregisterSessionTab();
     };
@@ -348,7 +342,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     status !== "authenticated" || hasTabSessionReady() || hasBrowserSession();
 
   if (status === "loading" || !hasValidBrowserSession) {
-    return <div className="min-h-screen" style={{ background: "#eeeef7" }} />;
+    return <div className="min-h-screen bg-transparent" />;
   }
 
   const currentItem = getNavigationItem(pathname);
@@ -376,91 +370,52 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen bg-transparent">
       <div className="mx-auto flex min-h-screen max-w-[1680px]">
 
         {/* ── Desktop Sidebar ──────────────────────────────── */}
         <aside
-          className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-white/10 bg-[linear-gradient(180deg,rgba(17,17,34,0.98)_0%,rgba(50,52,103,0.96)_38%,rgba(65,54,99,0.94)_68%,rgba(10,88,92,0.9)_100%)] py-6 backdrop-blur-2xl lg:flex transition-all duration-300 ease-in-out ${
-            collapsed ? "w-[80px] px-3" : "w-[268px] px-5"
+          className={`sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden py-8 lg:flex transition-all duration-300 ease-in-out ${
+            collapsed ? "w-[72px]" : "w-[280px]"
           }`}
-          style={{ boxShadow: "2px 0 30px rgba(30, 41, 59, 0.28)" }}
+          style={{
+            background: "rgba(215,239,235,0.61)",
+            boxShadow: "0px 1px 2px 0px rgba(0,0,0,0.05), inset 0px 4px 4px 0px rgba(0,0,0,0.25)",
+          }}
         >
-          {/* Header section */}
-          <div className={`relative mb-7 flex items-center ${collapsed ? "justify-center" : ""}`}>
-            <BrandMark compact={collapsed} href={dashboardHref} />
-          </div>
-
-          <div className={`shrink-0 space-y-5 ${collapsed ? "flex flex-col items-center" : ""}`}>
-            {!collapsed && role !== "superadmin" && (
-              <div className="rounded-2xl border border-white/10 bg-[linear-gradient(135deg,rgba(255,255,255,0.08)_0%,rgba(170,221,238,0.10)_52%,rgba(255,170,0,0.10)_100%)] px-4 py-4 text-white shadow-[0_20px_44px_-22px_rgba(0,0,0,0.55)] animate-fade-in-up">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#d4eef7]/80">Live workspace</p>
-                    <h2 className="font-display truncate text-xl tracking-[-0.04em]">{workspaceName}</h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={toggleCollapsed}
-                    title="Collapse sidebar"
-                    aria-label="Collapse sidebar"
-                    aria-expanded="true"
-                    className="group relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/10 text-[#aaddee] shadow-[0_10px_28px_-16px_rgba(0,0,0,0.7)] ring-1 ring-white/10 transition hover:-translate-y-0.5 hover:bg-slate-950 hover:text-[#d4eef7] hover:ring-[#aaddee]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#aaddee] focus-visible:ring-offset-2 focus-visible:ring-offset-[#2f315c] active:scale-95"
-                  >
-                    <span className="absolute inset-0 rounded-2xl bg-[#aaddee]/20 opacity-0 blur-sm transition group-hover:opacity-100" />
-                    <span className="absolute inset-0 rounded-2xl ring-1 ring-[#aaddee]/25 animate-pulse" />
-                    <Waypoints className="relative h-4 w-4 text-[#aaddee]" />
-                    <span className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-slate-950 text-[#d4eef7] ring-1 ring-white/15 transition group-hover:bg-[#aaddee] group-hover:text-slate-950">
-                      <ChevronsLeft className="h-3 w-3" />
-                    </span>
-                  </button>
-                </div>
-                <div className="mt-4 space-y-2 text-xs text-slate-300">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="shrink-0">Address</span>
-                    <span className="min-w-0 truncate text-right font-semibold text-white">{workspaceAddress}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>Timezone</span>
-                    <span className="font-semibold text-white">{snapshot.office.timezone}</span>
-                  </div>
-                  {role !== "employee" && (
-                    <div className="flex items-center justify-between">
-                      <span>Invite code</span>
-                      <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-semibold tracking-[0.22em] text-[#d4eef7]">
-                        {snapshot.office.inviteCode}
-                      </span>
-                    </div>
-                  )}
-                </div>
+          {/* Logo with toggle button */}
+          <div className={`mb-8 flex items-start gap-4 px-6 ${collapsed ? "justify-center px-3" : ""}`}>
+            
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="group relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[8px] bg-[#10c6a8] shadow-sm transition-all duration-200 hover:scale-[1.05] hover:bg-[#0da990] hover:shadow-md focus:outline-none"
+            >
+              <Waypoints className="h-[18px] w-[18px] text-[#004b3e] transition-transform duration-300 group-hover:rotate-12" />
+              
+              <div className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-[6px] border border-[#bbcac4] bg-white/90 text-[#3c4a45] shadow-sm transition-transform duration-200 group-hover:scale-110">
+                {collapsed ? <ChevronsRight className="h-3 w-3" /> : <ChevronsLeft className="h-3 w-3" />}
               </div>
-            )}
+            </button>
 
-            {collapsed && role !== "superadmin" && (
-              <button
-                type="button"
-                onClick={toggleCollapsed}
-                title="Expand sidebar"
-                aria-label="Expand sidebar"
-                aria-expanded="false"
-                className="group relative flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-[#aaddee] shadow-[0_6px_16px_-4px_rgba(15,23,42,0.6)] ring-1 ring-[#aaddee]/20 transition hover:-translate-y-0.5 hover:bg-white/10 hover:text-[#d4eef7] hover:ring-[#aaddee]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#aaddee] focus-visible:ring-offset-2 focus-visible:ring-offset-[#252746] active:scale-95"
-              >
-                <span className="absolute inset-0 rounded-2xl bg-[#aaddee]/20 opacity-0 blur-sm transition group-hover:opacity-100" />
-                <span className="absolute inset-0 rounded-2xl ring-1 ring-[#aaddee]/25 animate-pulse" />
-                <Waypoints className="relative h-4 w-4 text-[#aaddee]" />
-                <span className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-[#aaddee] text-slate-950 ring-1 ring-white/15 transition group-hover:bg-white">
-                  <ChevronsRight className="h-3 w-3" />
-                </span>
-              </button>
+            {!collapsed && (
+              <Link href="/" className="group block transition-opacity hover:opacity-80">
+                <p className="text-[24px] font-semibold leading-[30px] text-[#10c6a8] transition-colors group-hover:text-[#0da990]" style={{ fontFamily: "Inter, sans-serif" }}>Office Ledger</p>
+                <p className="text-[12px] font-medium tracking-[0.5px] text-[#3c4a45]">
+                  {workspaceName !== "No workspace yet" ? workspaceName : "Multi-Office Ops"}
+                </p>
+              </Link>
             )}
           </div>
 
           {/* Nav items */}
-          <nav className="mt-6 min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+          <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4">
             {sidebarGroups.map((group) => (
-              <div key={group.label} className="space-y-1.5">
+              <div key={group.label} className="mb-4 space-y-1">
                 {!collapsed && (
-                  <p className="px-3 text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/45">{group.label}</p>
+                  <p className="px-6 pb-1 text-[10px] font-bold uppercase tracking-[0.4em] text-[#3c4a45]/50">{group.label}</p>
                 )}
                 {group.items.map((item) => (
                   <SidebarNavItem
@@ -474,15 +429,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             ))}
           </nav>
 
-          {/* Bottom section (cleans up icons here) */}
-          <div className="shrink-0 space-y-2 border-t border-white/10 pt-4">
+          {/* Bottom: profile + sign out */}
+          <div className="shrink-0 border-t border-[#bbcac4] px-4 pt-6">
             {!collapsed && (
-              <div className="rounded-xl border border-white/10 bg-white/6 px-3 py-3 backdrop-blur-md">
-                <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/55">Signed in as</p>
-                <p className="mt-0.5 truncate text-sm font-semibold text-white/88">{accountName}</p>
+              <div className="mb-3 px-6">
+                <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#3c4a45]/60">Signed in as</p>
+                <p className="mt-0.5 truncate text-[14px] font-semibold text-[#1a1c1c]">{accountName}</p>
               </div>
             )}
-
             {profileItem && (
               <SidebarNavItem
                 item={profileItem}
@@ -490,15 +444,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 collapsed={collapsed}
               />
             )}
-
             <button
               type="button"
               onClick={handleLogout}
               title="Sign out"
-              className={`sidebar-nav-item w-full text-white/72 hover:text-white ${collapsed ? "justify-center" : ""}`}
+              className={`mt-1 flex w-full items-center gap-4 rounded-[8px] px-6 py-4 text-[14px] text-[#3c4a45] transition hover:bg-[#10c6a8]/10 ${collapsed ? "justify-center px-3" : ""}`}
             >
-              <LogOut className="h-4 w-4 shrink-0" />
-              {!collapsed && <span className="truncate text-sm">Sign out</span>}
+              <LogOut className="h-[18px] w-[18px] shrink-0" />
+              {!collapsed && <span>Sign out</span>}
             </button>
           </div>
         </aside>
@@ -507,102 +460,65 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex min-w-0 flex-1 flex-col">
 
           {/* Top header bar */}
-          <header className="sticky top-0 z-40 border-b border-white/10 bg-[linear-gradient(90deg,rgba(50,52,103,0.97)_0%,rgba(65,54,99,0.95)_52%,rgba(10,88,92,0.92)_100%)] backdrop-blur-2xl" style={{ boxShadow: "0 12px 28px -18px rgba(50, 52, 103, 0.65)" }}>
-            <div className="flex items-center gap-3 px-4 py-4 sm:px-6 lg:gap-4 lg:px-8">
+          <header className="sticky top-0 z-40 h-[64px] border-b border-[#e5e7eb]" style={{ background: "rgba(255,255,255,0.8)", backdropFilter: "blur(6px)", boxShadow: "0px 1px 2px 0px rgba(0,0,0,0.05)" }}>
+            <div className="flex h-full items-center justify-between px-8">
 
-              {/* Mobile: Drawer Trigger + logo */}
-              <div className="flex shrink-0 items-center gap-3 lg:hidden">
+              {/* Left: mobile menu + search */}
+              <div className="flex flex-1 items-center gap-4">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
-                  className="grid h-10 w-10 place-items-center rounded-xl border border-white/12 bg-white/8 text-white active:scale-95 transition-transform"
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full p-2 text-[#3c4a45] transition hover:bg-[#eaeaea] lg:hidden"
                   aria-label="Open menu"
                 >
                   <Menu className="h-5 w-5" />
                 </button>
-                <BrandMark compact href={dashboardHref} />
-              </div>
-
-              {/* Desktop: page title */}
-              <div className="hidden min-w-0 shrink-0 lg:block">
-                <p className="text-[10px] font-bold uppercase tracking-[0.32em] text-[#d4eef7]/85">
-                  {requiresWorkspaceSetup || requiresWorkspaceJoin ? "Workspace setup required" : "Live operations"}
-                </p>
-                <div className="mt-1 flex items-center gap-3">
-                  <h1 className="font-display text-2xl tracking-[-0.05em] text-white">
-                    {currentItem?.label ?? "Office Ledger"}
-                  </h1>
+                {/* Search bar */}
+                <div className="relative hidden max-w-[448px] flex-1 lg:block">
+                  <div className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#3c4a45]">
+                    <svg className="h-[18px] w-[18px]" fill="none" viewBox="0 0 18 18"><path d="M15.75 15.75L11.25 11.25M12.75 7.5C12.75 10.3995 10.3995 12.75 7.5 12.75C4.60051 12.75 2.25 10.3995 2.25 7.5C2.25 4.60051 4.60051 2.25 7.5 2.25C10.3995 2.25 12.75 4.60051 12.75 7.5Z" stroke="#3C4A45" strokeLinecap="round" strokeWidth="1.5"/></svg>
+                  </div>
+                  <input
+                    type="search"
+                    placeholder="Search tasks, people or documents..."
+                    className="h-[40px] w-full rounded-[8px] bg-[#eaeaea] pl-10 pr-4 text-[14px] text-[#3c4a45] placeholder-[#6b7280] outline-none focus:ring-2 focus:ring-[#10c6a8]/40"
+                  />
                 </div>
               </div>
 
-              {headerNavItems.length > 0 && (
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <div className="hidden h-10 w-px shrink-0 bg-white/14 lg:block" aria-hidden="true" />
-                  <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
-                  {headerNavItems.map((item) => {
-                    const active = matchesPath(pathname, item.href);
-                    const Icon = item.icon;
-
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        aria-current={active ? "page" : undefined}
-                        className={`sidebar-nav-item shrink-0 whitespace-nowrap ${
-                          active
-                            ? "sidebar-nav-item-active"
-                            : ""
-                        }`}
-                      >
-                        <span
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all ${
-                            active
-                              ? "bg-[linear-gradient(135deg,#6c5ba4_0%,#2aaad5_55%,#0f848a_100%)] text-white shadow-[0_6px_16px_-4px_rgba(108,91,164,0.45)]"
-                              : "bg-white/8 text-[#d4eef7]/80"
-                          }`}
-                        >
-                          <Icon className="h-[18px] w-[18px]" />
-                        </span>
-                        <span>{item.label}</span>
-                      </Link>
-                    );
-                  })}
-                  </nav>
-                </div>
-              )}
-
-              {/* Right actions */}
+              {/* Right: actions + profile */}
               <div className="flex shrink-0 items-center gap-2">
-                {hasUnseenNotices && (
-                  <Link
-                    href="/notifications"
-                    className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/12 transition hover:bg-white/16"
-                    aria-label="New announcements"
-                  >
-                    <span className="h-2 w-2 rounded-full bg-[#ffcf00] animate-pulse" />
-                  </Link>
-                )}
+                {/* Notifications */}
                 <Link
                   href="/notifications"
-                  className="hidden items-center gap-2 rounded-full border border-white/12 bg-white/8 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm shadow-sm transition hover:bg-white/16 hover:text-white lg:inline-flex relative"
-                  aria-label="Notifications"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-full p-2 text-[#3c4a45] transition hover:bg-[#eaeaea]"
+                  aria-label="Updates"
                 >
-                  <span className="relative">
-                    <Flag className="h-4 w-4" />
-                    {unreadNotificationCount > 0 && <span className="absolute -top-2 -right-2 grid h-5 min-w-5 place-items-center rounded-full bg-[#ffcf00] px-1 text-[10px] font-bold text-slate-950">{unreadNotificationCount}</span>}
-                  </span>
-                  <span>Updates</span>
+                  <svg className="h-5 w-4" fill="none" viewBox="0 0 20 16"><path d="M1 4L10 10L19 4M1 2H19V14H1V2Z" stroke="#3C4A45" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5"/></svg>
+                  {unreadNotificationCount > 0 && <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-[#ba1a1a] px-1 text-[10px] font-bold text-white">{unreadNotificationCount}</span>}
                 </Link>
+                {/* Announcements */}
                 <Link
                   href="/announcements"
-                  className="hidden items-center gap-2 rounded-full border border-white/12 bg-white/8 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm shadow-sm transition hover:bg-white/16 hover:text-white lg:inline-flex relative"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-full p-2 text-[#3c4a45] transition hover:bg-[#eaeaea]"
                   aria-label="Announcements"
                 >
-                  <span className="relative">
-                    <Flag className="h-4 w-4" />
-                    {hasUnseenNotices && <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-[#ffcf00] animate-pulse" />}
-                  </span>
-                  <span>Announcements</span>
+                  <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.26 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                  {hasUnseenNotices && <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full bg-[#ba1a1a] animate-pulse" />}
+                </Link>
+
+                {/* Profile Link */}
+                <Link href="/my-profile" className="group ml-4 flex items-center gap-3 border-l border-[#bbcac4] pl-6 transition-all hover:opacity-80">
+                  <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full border-2 border-[#05c4a6] bg-[#d7efeb] transition-transform group-hover:scale-105">
+                    {session?.user?.image
+                      ? <img src={session.user.image} alt="" className="h-full w-full object-cover" />
+                      : <span className="flex h-full w-full items-center justify-center text-[14px] font-bold text-[#004b3e]">{accountName[0]?.toUpperCase()}</span>
+                    }
+                  </div>
+                  <div className="hidden lg:block">
+                    <p className="text-[14px] font-semibold leading-[17.5px] text-[#1a1c1c] transition-colors group-hover:text-[#10c6a8]">{accountName}</p>
+                    <p className="text-[12px] font-medium tracking-[0.5px] text-[#3c4a45]">{role === "manager" ? "Manager" : role === "employee" ? "Employee" : "Admin"}</p>
+                  </div>
                 </Link>
               </div>
             </div>
@@ -618,63 +534,40 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       {/* ── Mobile Sidebar Drawer ────────────────────────── */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
-          {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-
-          {/* Sidebar */}
-          <aside className="absolute bottom-0 left-0 top-0 flex w-[280px] flex-col overflow-hidden border-r border-white/10 bg-[linear-gradient(180deg,rgba(17,17,34,0.98)_0%,rgba(50,52,103,0.96)_38%,rgba(65,54,99,0.94)_68%,rgba(10,88,92,0.9)_100%)] p-6 shadow-2xl animate-slide-right">
-            <div className="mb-8 flex items-center justify-between">
-              <BrandMark href={dashboardHref} />
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/8 text-[#d4eef7]"
-              >
+          <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
+          <aside className="absolute bottom-0 left-0 top-0 flex w-[280px] flex-col overflow-hidden py-8 shadow-2xl" style={{ background: "rgba(215,239,235,0.97)" }}>
+            <div className="mb-8 flex items-center justify-between px-6">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-[#10c6a8]">
+                  <Waypoints className="h-[18px] w-[18px] text-[#004b3e]" />
+                </div>
+                <Link href="/" onClick={() => setMobileMenuOpen(false)}>
+                  <p className="text-[20px] font-semibold text-[#10c6a8]">Office Ledger</p>
+                </Link>
+              </div>
+              <button type="button" onClick={() => setMobileMenuOpen(false)} className="grid h-8 w-8 place-items-center rounded-[8px] border border-[#bbcac4] text-[#3c4a45]">
                 <X className="h-5 w-5" />
               </button>
             </div>
-
-            <nav className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+            <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4">
               {sidebarGroups.map((group) => (
-                <div key={group.label} className="space-y-1.5">
-                  <p className="px-3 text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/45">{group.label}</p>
+                <div key={group.label} className="mb-4 space-y-1">
+                  <p className="px-6 pb-1 text-[10px] font-bold uppercase tracking-[0.4em] text-[#3c4a45]/50">{group.label}</p>
                   {group.items.map((item) => (
-                    <SidebarNavItem
-                      key={item.href}
-                      item={item}
-                      active={matchesPath(pathname, item.href)}
-                      collapsed={false}
-                      onClick={() => setMobileMenuOpen(false)}
-                    />
+                    <SidebarNavItem key={item.href} item={item} active={matchesPath(pathname, item.href)} collapsed={false} onClick={() => setMobileMenuOpen(false)} />
                   ))}
                 </div>
               ))}
             </nav>
-
-            <div className="mt-auto border-t border-white/10 pt-6">
-              {profileItem && (
-                <div className="mb-3">
-                  <SidebarNavItem
-                    item={profileItem}
-                    active={matchesPath(pathname, profileItem.href)}
-                    collapsed={false}
-                    onClick={() => setMobileMenuOpen(false)}
-                  />
-                </div>
-              )}
-              <div className="mb-4 rounded-xl bg-white/6 px-4 py-3">
-                <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-[#d4eef7]/55">Account</p>
-                <p className="mt-0.5 truncate font-semibold text-white/88">{accountName}</p>
+            <div className="mt-auto border-t border-[#bbcac4] px-4 pt-6">
+              <div className="mb-3 px-6">
+                <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#3c4a45]/60">Signed in as</p>
+                <p className="mt-0.5 truncate text-[14px] font-semibold text-[#1a1c1c]">{accountName}</p>
               </div>
-              <button
-                onClick={handleLogout}
-                className="flex w-full items-center gap-3 rounded-xl px-4 py-3 font-semibold text-rose-200 transition active:bg-white/8"
-              >
-                <LogOut className="h-5 w-5" />
-                Sign out
+              {profileItem && <SidebarNavItem item={profileItem} active={matchesPath(pathname, profileItem.href)} collapsed={false} onClick={() => setMobileMenuOpen(false)} />}
+              <button onClick={handleLogout} className="mt-1 flex w-full items-center gap-4 rounded-[8px] px-6 py-4 text-[14px] text-[#3c4a45] transition hover:bg-[#10c6a8]/10">
+                <LogOut className="h-[18px] w-[18px]" />
+                <span>Sign out</span>
               </button>
             </div>
           </aside>

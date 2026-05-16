@@ -106,7 +106,7 @@ export default function ComplaintsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8">
+    <div className="mx-auto max-w-4xl space-y-4">
       <PageHeader
         eyebrow="Issues"
         title={isManager ? "Process employee issues" : "Report an issue"}
@@ -118,99 +118,133 @@ export default function ComplaintsPage() {
       />
 
       {error ? (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
+        <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
           {error}
         </div>
       ) : null}
 
       {feedback ? (
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">
+        <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">
           {feedback}
         </div>
       ) : null}
 
-      <div className="grid gap-8 md:grid-cols-2">
-        {isManager ? (
-          <SectionCard
-            title="Manager actions"
-            description="Managers cannot create new issues. They only review and update employee issues."
-            className="md:sticky md:top-24 h-fit"
-          >
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4">
-                <p className="text-sm font-semibold text-slate-700">Unresolved issues: {openIssues.length}</p>
-                <p className="mt-1 text-xs text-slate-500">Move items from new to reviewing to resolved as work progresses.</p>
+      {/* Grid wrapper with items-start to fix vertical alignment issues */}
+      <div className="mt-6 grid items-start gap-8 md:grid-cols-2">
+        
+        {/* LEFT COLUMN */}
+        <div className="flex flex-col gap-6">
+          {isManager ? (
+            <SectionCard
+              title="Manager actions"
+              description="Managers cannot create new issues. They only review and update employee issues."
+            >
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4">
+                  <p className="text-sm font-semibold text-slate-700">Unresolved issues: {openIssues.length}</p>
+                  <p className="mt-1 text-xs text-slate-500">Move items from new to reviewing to resolved as work progresses.</p>
+                </div>
+                <div className="rounded-2xl border border-emerald-100 bg-emerald-50/40 px-4 py-4">
+                  <p className="text-sm font-semibold text-emerald-700">Resolved issues: {resolvedIssues.length}</p>
+                  <p className="mt-1 text-xs text-emerald-600">Completed items remain visible in the recent history section.</p>
+                </div>
               </div>
-              <div className="rounded-2xl border border-emerald-100 bg-emerald-50/40 px-4 py-4">
-                <p className="text-sm font-semibold text-emerald-700">Resolved issues: {resolvedIssues.length}</p>
-                <p className="mt-1 text-xs text-emerald-600">Completed items remain visible in the recent history section.</p>
-              </div>
-            </div>
-          </SectionCard>
-        ) : (
-          <SectionCard
-            title="New report"
-            description="Choose whether managers see your name with this report."
-            className="md:sticky md:top-24 h-fit"
-          >
-            <form onSubmit={handleAdd} className="space-y-4">
-              <div className="input-shell">
-                <label className="input-label">Subject</label>
-                <input className="input-control" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="AC broken in meeting room" />
-              </div>
-              <div className="input-shell">
-                <label className="input-label">Details</label>
-                <textarea className="input-control min-h-28 resize-y" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Please provide specific details..." />
-              </div>
-              <div className="input-shell">
-                <label className="input-label">Category</label>
-                <select className="input-control" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
-                  <option value="office_issue">Office issue</option>
-                  <option value="hr_issue">HR issue</option>
-                  <option value="technical_issue">Technical issue</option>
-                  <option value="management_issue">Management issue</option>
-                </select>
-              </div>
-              <fieldset className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
-                <legend className="sr-only">Visibility</legend>
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-slate-500">Who can see it is from you?</p>
-                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-transparent bg-white px-3 py-2.5 has-[:checked]:border-emerald-300 has-[:checked]:bg-emerald-50/50">
-                  <input
-                    type="radio"
-                    name="report-visibility"
-                    className="mt-1"
-                    checked={form.isAnonymous}
-                    onChange={() => setForm({ ...form, isAnonymous: true })}
-                  />
-                  <span>
-                    <span className="block text-sm font-semibold text-slate-900">Anonymous</span>
-                    <span className="text-xs text-slate-500">Managers see the issue only, not your name.</span>
-                  </span>
-                </label>
-                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-transparent bg-white px-3 py-2.5 has-[:checked]:border-emerald-300 has-[:checked]:bg-emerald-50/50">
-                  <input
-                    type="radio"
-                    name="report-visibility"
-                    className="mt-1"
-                    checked={!form.isAnonymous}
-                    onChange={() => setForm({ ...form, isAnonymous: false })}
-                  />
-                  <span>
-                    <span className="block text-sm font-semibold text-slate-900">Show my identity</span>
-                    <span className="text-xs text-slate-500">Your name is attached so follow-up is easier.</span>
-                  </span>
-                </label>
-              </fieldset>
-              <div className="flex justify-end pt-2">
-                <button type="submit" disabled={saving} className="cta-primary">
-                  {saving ? "Submitting..." : "Submit"}
-                </button>
-              </div>
-            </form>
-          </SectionCard>
-        )}
+            </SectionCard>
+          ) : (
+            <SectionCard
+              title="New report"
+              description="Choose whether managers see your name with this report."
+            >
+                              <fieldset className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+                  <legend className="sr-only">Visibility</legend>
+                  <p className="text-xs font-bold uppercase tracking-[0.2em] text-slate-500">Who can see it is from you?</p>
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-transparent bg-white px-3 py-2.5 has-[:checked]:border-emerald-300 has-[:checked]:bg-emerald-50/50">
+                    <input
+                      type="radio"
+                      name="report-visibility"
+                      className="mt-1 shrink-0"
+                      checked={form.isAnonymous}
+                      onChange={() => setForm({ ...form, isAnonymous: true })}
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-slate-900">Anonymous</span>
+                      <span className="text-xs text-slate-500">Managers see the issue only, not your name.</span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-transparent bg-white px-3 py-2.5 has-[:checked]:border-emerald-300 has-[:checked]:bg-emerald-50/50">
+                    <input
+                      type="radio"
+                      name="report-visibility"
+                      className="mt-1 shrink-0"
+                      checked={!form.isAnonymous}
+                      onChange={() => setForm({ ...form, isAnonymous: false })}
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-slate-900">Show my identity</span>
+                      <span className="text-xs text-slate-500">Your name is attached so follow-up is easier.</span>
+                    </span>
+                  </label>
+                </fieldset>
+              <form onSubmit={handleAdd} className="space-y-4">
+                <div className="input-shell">
+                  <label className="input-label">Subject</label>
+                  <input className="input-control" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="AC broken in meeting room" />
+                </div>
+                <div className="input-shell">
+                  <label className="input-label">Details</label>
+                  <textarea className="input-control min-h-28 resize-y" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Please provide specific details..." />
+                </div>
+                <div className="input-shell">
+                  <label className="input-label">Category</label>
+                  <select className="input-control" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
+                    <option value="office_issue">Office issue</option>
+                    <option value="hr_issue">HR issue</option>
+                    <option value="technical_issue">Technical issue</option>
+                    <option value="management_issue">Management issue</option>
+                  </select>
+                </div>
+                {/* <fieldset className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+                  <legend className="sr-only">Visibility</legend>
+                  <p className="text-xs font-bold uppercase tracking-[0.2em] text-slate-500">Who can see it is from you?</p>
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-transparent bg-white px-3 py-2.5 has-[:checked]:border-emerald-300 has-[:checked]:bg-emerald-50/50">
+                    <input
+                      type="radio"
+                      name="report-visibility"
+                      className="mt-1 shrink-0"
+                      checked={form.isAnonymous}
+                      onChange={() => setForm({ ...form, isAnonymous: true })}
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-slate-900">Anonymous</span>
+                      <span className="text-xs text-slate-500">Managers see the issue only, not your name.</span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-transparent bg-white px-3 py-2.5 has-[:checked]:border-emerald-300 has-[:checked]:bg-emerald-50/50">
+                    <input
+                      type="radio"
+                      name="report-visibility"
+                      className="mt-1 shrink-0"
+                      checked={!form.isAnonymous}
+                      onChange={() => setForm({ ...form, isAnonymous: false })}
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-slate-900">Show my identity</span>
+                      <span className="text-xs text-slate-500">Your name is attached so follow-up is easier.</span>
+                    </span>
+                  </label>
+                </fieldset> */}
+                <div className="flex justify-end pt-2">
+                  <button type="submit" disabled={saving} className="cta-primary">
+                    {saving ? "Submitting..." : "Submit"}
+                  </button>
+                </div>
+              </form>
+            </SectionCard>
+          )}
+        </div>
 
-        <div className="space-y-6">
+        {/* RIGHT COLUMN */}
+        <div className="flex flex-col gap-6">
           <SectionCard title="Open issues" description={`${openIssues.length} unresolved reports`}>
             {openIssues.length === 0 ? (
               <EmptyState title="No open issues" description="New reports will appear here immediately." />
@@ -219,7 +253,7 @@ export default function ComplaintsPage() {
                 {openIssues.map((complaint) => (
                   <div key={complaint.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <div className="mb-2 flex items-start justify-between gap-4">
-                      <h4 className="font-bold text-slate-900 leading-tight">{complaint.title}</h4>
+                      <h4 className="font-bold leading-tight text-slate-900">{complaint.title}</h4>
                       {isManager ? (
                         <select
                           disabled={updatingComplaintId === complaint.id}

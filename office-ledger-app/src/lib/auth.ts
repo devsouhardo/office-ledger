@@ -6,7 +6,14 @@ import { resolveMembershipContext } from "@/lib/membership-context";
 import { User } from "@/models/User";
 
 export const authOptions: NextAuthOptions = {
-  session: { strategy: "jwt" },
+  session: {
+    strategy: "jwt",
+    maxAge: 8 * 60 * 60,
+    updateAge: 60 * 60,
+  },
+  jwt: {
+    maxAge: 8 * 60 * 60,
+  },
   providers: [
     CredentialsProvider({
       name: "Credentials",
