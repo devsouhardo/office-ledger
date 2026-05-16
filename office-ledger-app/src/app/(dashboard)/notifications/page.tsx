@@ -22,7 +22,9 @@ export default function NotificationsPage() {
     setLoading(false);
   };
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void Promise.resolve().then(load);
+  }, []);
 
   const markAllRead = async () => {
     await fetch("/api/notifications", { method: "PATCH" });

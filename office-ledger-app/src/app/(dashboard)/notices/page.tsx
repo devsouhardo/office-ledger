@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { Archive, Edit3 } from "lucide-react";
-import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
+import { EmptyState, PageHeader, RoleLoadingState, SectionCard, StatusBadge } from "@/components/app/ui";
 import { markNoticesSeen } from "@/lib/notice-read-state";
 import { useWorkspaceStore, type NoticeRecord } from "@/lib/workspace-store";
 
@@ -15,7 +15,7 @@ const NOTICE_TYPES = [
 ] as const;
 
 export default function NoticesPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const { setSnapshot } = useWorkspaceStore();
 
   const [archiveView, setArchiveView] = useState<"active" | "archived">("active");
@@ -343,6 +343,10 @@ export default function NoticesPage() {
       </div>
     );
   };
+
+  if (sessionStatus === "loading" || !role) {
+    return <RoleLoadingState title="Loading announcements" description="Checking your workspace role before showing announcement tools." />;
+  }
 
   return (
     <div className="mx-auto max-w-4xl space-y-8">

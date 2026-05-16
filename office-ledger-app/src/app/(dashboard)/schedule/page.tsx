@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import {
   ArrowUpRight,
   CalendarClock,
@@ -10,7 +10,7 @@ import {
   Plus,
   Sparkles,
 } from "lucide-react";
-import { PageHeader } from "@/components/app/ui";
+import { PageHeader, RoleLoadingState } from "@/components/app/ui";
 import { useWorkspaceStore, type MeetingRecord, type ScheduledBreak } from "@/lib/workspace-store";
 
 function toMinutes(value: string) {
@@ -78,7 +78,7 @@ function hasMeetingConflict(meeting: MeetingRecord, meetings: MeetingRecord[]) {
 }
 
 export default function SchedulePage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -93,7 +93,8 @@ export default function SchedulePage() {
     meetingLink: "",
   });
   const [error, setError] = useState("");
-  const isManager = ["manager", "superadmin"].includes(session?.user?.role ?? "");
+  const scheduleRole = session?.user?.effectiveRole ?? session?.user?.role;
+  const isManager = ["manager", "superadmin"].includes(scheduleRole ?? "");
 
   const prayerBreaks = useMemo(
     () => snapshot.settings.scheduledBreaks.filter((entry) => entry.category === "prayer"),
@@ -269,6 +270,10 @@ export default function SchedulePage() {
       setDeletingMeetingId(null);
     }
   };
+
+  if (sessionStatus === "loading" || !scheduleRole) {
+    return <RoleLoadingState title="Loading calendar" description="Checking your workspace role before showing meeting tools." />;
+  }
 
   return (
     <div className="space-y-8">

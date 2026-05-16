@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { ChevronLeft, ChevronRight, RefreshCw, Trash2 } from "lucide-react";
-import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
+import { EmptyState, PageHeader, RoleLoadingState, SectionCard, StatusBadge } from "@/components/app/ui";
 import { useWorkspaceStore, type MeetingRecord } from "@/lib/workspace-store";
 
 type Tab = "meetings" | "leave" | "holidays";
@@ -55,7 +55,7 @@ function shiftMonth(month: string, delta: number) {
 }
 
 export default function CalendarPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const searchParams = useSearchParams();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [tab, setTab] = useState<Tab>((searchParams.get("tab") as Tab) || "meetings");
@@ -140,6 +140,10 @@ export default function CalendarPage() {
       setSaving(false);
     }
   };
+
+  if (sessionStatus === "loading" || !role) {
+    return <RoleLoadingState title="Loading calendar" description="Checking your workspace role before showing meetings, leave, and holidays." />;
+  }
 
   return (
     <div className="mx-auto max-w-7xl space-y-8">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { useRouter } from "next/navigation";
 import { Building2, CheckCircle2, KeyRound, RefreshCw, ShieldAlert } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
@@ -127,10 +127,10 @@ export default function SetupOfficePage() {
       office: {
         ...current.office,
         name: workspace.name,
-        address: workspace.address,
-        region: workspace.address,
-        timezone: workspace.timezone,
-        inviteCode: workspace.inviteCode,
+        address: workspace.address ?? current.office.address,
+        region: workspace.address ?? current.office.region,
+        timezone: workspace.timezone ?? current.office.timezone,
+        inviteCode: workspace.inviteCode ?? current.office.inviteCode,
         capacity: workspace.capacity ?? 0,
         onboardingComplete: true,
       },

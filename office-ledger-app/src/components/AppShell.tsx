@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { signOut, useSession } from "next-auth/react";
+import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -37,6 +37,21 @@ function matchesPath(currentPath: string, href: string) {
 }
 
 type ShellNavItem = { href: string; label: string; description?: string; icon: React.ElementType };
+
+type SidebarWorkspace = {
+  name: string;
+  address: string;
+  timezone: string;
+  inviteCode: string;
+  capacity?: number;
+  officeStartTime?: string;
+  officeEndTime?: string;
+  lateThresholdMinutes?: number;
+  weekendDays?: number[];
+  remoteDaysPerWeek?: number;
+  requireManagerApproval?: boolean;
+  scheduledBreaks?: unknown[];
+};
 
 function buildSidebarGroups(items: ShellNavItem[]) {
   const order = [
@@ -107,10 +122,26 @@ function SidebarNavItem({
   );
 }
 
+function inferRoleFromPath(pathname: string): "manager" | "employee" | "superadmin" | undefined {
+  if (pathname.startsWith("/superadmin")) return "superadmin";
+  if (
+    pathname.startsWith("/manager") ||
+    pathname.startsWith("/inbox") ||
+    pathname.startsWith("/employees") ||
+    pathname.startsWith("/attendance-tracker") ||
+    pathname.startsWith("/performance-index") ||
+    pathname.startsWith("/eod-summary") ||
+    pathname.startsWith("/settings")
+  ) return "manager";
+  if (pathname.startsWith("/employee") || pathname.startsWith("/attendance") || pathname.startsWith("/leave-requests")) return "employee";
+  return undefined;
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { data: session, status } = useSession();
+  const isPublicRoute = PUBLIC_ROUTES.has(pathname);
+  const { data: session, status } = useSession({ enabled: !isPublicRoute });
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === "undefined") {
@@ -125,13 +156,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
-  const isPublicRoute = PUBLIC_ROUTES.has(pathname);
-  const role = session?.user?.effectiveRole ?? session?.user?.role;
-  const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
+  const sessionRole = session?.user?.effectiveRole ?? session?.user?.role;
+  const role = sessionRole ?? (status === "authenticated" ? inferRoleFromPath(pathname) : undefined);
   const currentUserId = session?.user?.id;
   const currentLocationId = session?.user?.locationId;
   const currentMembershipId = session?.user?.activeMembershipId;
   const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
+  const hasActiveMembership = Boolean(session?.user?.activeMembershipId || session?.user?.locationId || session?.user?.organizationId) || role === "superadmin";
+  const [sidebarWorkspace, setSidebarWorkspace] = useState<SidebarWorkspace | null>(null);
 
   const requiresWorkspaceSetup = status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
   const requiresWorkspaceJoin = requiresWorkspaceSetup;
@@ -145,9 +177,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   // ── Session lifecycle ──────────────────────────────────────
+  // Mark session ready before eviction check so post-login effects cannot race signOut.
 
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated") return;
+    markSessionReady();
     const tabReady = hasTabSessionReady();
     const browserReady = hasBrowserSession();
     if (!tabReady && !browserReady) {
@@ -158,16 +192,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       });
       return;
     }
-    markSessionReady();
-  }, [isPublicRoute, router, status]);
-
-  useEffect(() => {
-    if (isPublicRoute || status !== "authenticated") return;
-    markSessionReady();
-    const handlePageHide = () => { unregisterSessionTab(); };
+    const handlePageHide = () => {
+      unregisterSessionTab();
+    };
     window.addEventListener("pagehide", handlePageHide);
-    return () => { window.removeEventListener("pagehide", handlePageHide); };
-  }, [isPublicRoute, status]);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [isPublicRoute, router, status]);
 
   // ── Workspace sync ─────────────────────────────────────────
 
@@ -175,6 +207,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     if (isPublicRoute || status !== "authenticated") return;
 
     if (!hasWorkspaceContext) {
+      setSidebarWorkspace(null);
       setSnapshot((current) => {
         const nextJoinedUserIds = currentUserId
           ? current.joinedUserIds.filter((id) => id !== currentUserId)
@@ -207,22 +240,33 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
     const syncWorkspace = async () => {
       try {
-        const [workspaceResponse, attendanceResponse, noticesResponse, complaintsResponse, tasksResponse, meetingsResponse] = await Promise.all([
-          fetch("/api/workspaces/current", { cache: "no-store" }),
+        const workspaceResponse = await fetch("/api/workspaces/current", { cache: "no-store" });
+        if (!workspaceResponse.ok) return;
+        const data = await workspaceResponse.json();
+        if (cancelled || !data.workspace) return;
+
+        setSidebarWorkspace(data.workspace);
+
+        const [attendanceResult, noticesResult, complaintsResult, tasksResult, meetingsResult] = await Promise.allSettled([
           fetch("/api/attendance", { cache: "no-store" }),
           fetch("/api/notices", { cache: "no-store" }),
           fetch("/api/complaints", { cache: "no-store" }),
           fetch("/api/tasks", { cache: "no-store" }),
           fetch("/api/meetings", { cache: "no-store" }),
         ]);
-        if (!workspaceResponse.ok) return;
-        const data = await workspaceResponse.json();
-        const attendanceData = attendanceResponse.ok ? await attendanceResponse.json() : { attendance: [] };
-        const noticesData = noticesResponse.ok ? await noticesResponse.json() : { notices: [] };
-        const complaintsData = complaintsResponse.ok ? await complaintsResponse.json() : { complaints: [] };
-        const tasksData = tasksResponse.ok ? await tasksResponse.json() : { tasks: [] };
-        const meetingsData = meetingsResponse.ok ? await meetingsResponse.json() : { meetings: [] };
-        if (cancelled || !data.workspace) return;
+
+        const attendanceResponse = attendanceResult.status === "fulfilled" ? attendanceResult.value : null;
+        const noticesResponse = noticesResult.status === "fulfilled" ? noticesResult.value : null;
+        const complaintsResponse = complaintsResult.status === "fulfilled" ? complaintsResult.value : null;
+        const tasksResponse = tasksResult.status === "fulfilled" ? tasksResult.value : null;
+        const meetingsResponse = meetingsResult.status === "fulfilled" ? meetingsResult.value : null;
+
+        const attendanceData = attendanceResponse?.ok ? await attendanceResponse.json().catch(() => ({ attendance: [] })) : { attendance: [] };
+        const noticesData = noticesResponse?.ok ? await noticesResponse.json().catch(() => ({ notices: [] })) : { notices: [] };
+        const complaintsData = complaintsResponse?.ok ? await complaintsResponse.json().catch(() => ({ complaints: [] })) : { complaints: [] };
+        const tasksData = tasksResponse?.ok ? await tasksResponse.json().catch(() => ({ tasks: [] })) : { tasks: [] };
+        const meetingsData = meetingsResponse?.ok ? await meetingsResponse.json().catch(() => ({ meetings: [] })) : { meetings: [] };
+        if (cancelled) return;
 
         setSnapshot((current) => ({
           ...current,
@@ -360,8 +404,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const profileItem = availableNavItems.find((item) => item.href === "/my-profile");
   const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices" && item.href !== "/announcements" && item.href !== "/my-profile");
   const sidebarGroups = buildSidebarGroups(navItems);
-  const workspaceName = snapshot.office.name || "No workspace yet";
-  const workspaceAddress = snapshot.office.address || "Create a workspace to add address details";
+  const workspaceName = sidebarWorkspace?.name || snapshot.office.name || "No workspace yet";
+  const workspaceAddress = sidebarWorkspace?.address || snapshot.office.address || "Create a workspace to add address details";
+  const workspaceTimezone = sidebarWorkspace?.timezone || snapshot.office.timezone;
+  const workspaceInviteCode = sidebarWorkspace?.inviteCode || snapshot.office.inviteCode;
   const accountName = session?.user?.name ?? "Workspace user";
   const hasUnseenNotices =
     typeof window !== "undefined" &&
@@ -422,13 +468,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
                   <div className="flex items-center justify-between">
                     <span>Timezone</span>
-                    <span className="font-semibold text-white">{snapshot.office.timezone}</span>
+                    <span className="font-semibold text-white">{workspaceTimezone}</span>
                   </div>
                   {role !== "employee" && (
                     <div className="flex items-center justify-between">
                       <span>Invite code</span>
                       <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-semibold tracking-[0.22em] text-[#d4eef7]">
-                        {snapshot.office.inviteCode}
+                        {workspaceInviteCode}
                       </span>
                     </div>
                   )}

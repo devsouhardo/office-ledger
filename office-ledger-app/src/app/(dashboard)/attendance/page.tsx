@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { ArrowRight, Building2, Home, RefreshCw } from "lucide-react";
-import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
+import { EmptyState, PageHeader, RoleLoadingState, SectionCard, StatusBadge } from "@/components/app/ui";
+import { PaginationControls } from "@/components/dashboard/manager/manager-report-ui";
 import { useWorkspaceStore, type AttendanceRecord } from "@/lib/workspace-store";
 
 type CheckInType = "office" | "remote";
@@ -34,14 +35,24 @@ function todayKey(timeZone: string) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
+function paginateRows<T>(rows: T[], page: number, pageSize: number) {
+  const totalItems = rows.length;
+  const totalPages = totalItems > 0 ? Math.ceil(totalItems / pageSize) : 1;
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const start = (safePage - 1) * pageSize;
+  return { rows: rows.slice(start, start + pageSize), totalItems, totalPages, page: safePage };
+}
+
 export default function AttendancePage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [todayLogPage, setTodayLogPage] = useState(1);
+  const [todayLogPageSize, setTodayLogPageSize] = useState(10);
 
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isManager = role === "manager" || role === "superadmin";
@@ -49,6 +60,10 @@ export default function AttendancePage() {
   const currentUserId = session?.user?.id ?? "";
   const today = todayKey(snapshot.office.timezone || "Asia/Dhaka");
   const todayRecords = snapshot.attendance.filter((record) => record.date === today);
+  const paginatedTodayRecords = useMemo(
+    () => paginateRows(todayRecords, todayLogPage, todayLogPageSize),
+    [todayRecords, todayLogPage, todayLogPageSize],
+  );
   const myTodayRecord = todayRecords.find((record) => record.userId === currentUserId);
   const pendingApprovals = snapshot.attendance.filter(
     (record) =>
@@ -127,6 +142,10 @@ export default function AttendancePage() {
   const remoteCount = todayRecords.filter((record) => record.status === "remote").length;
   const checkedOutCount = todayRecords.filter((record) => Boolean(record.checkOut)).length;
 
+  if (sessionStatus === "loading" || !role) {
+    return <RoleLoadingState title="Loading attendance" description="Checking your owner, manager, or employee role before showing attendance tools." />;
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-8">
       <PageHeader
@@ -189,11 +208,25 @@ export default function AttendancePage() {
                 <tr><th className="py-3 pr-4">Employee</th><th className="py-3 pr-4">Status</th><th className="py-3 pr-4">Check in</th><th className="py-3 pr-4">Approval</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {todayRecords.map((record) => (
+                {paginatedTodayRecords.rows.map((record) => (
                   <tr key={record.id}><td className="py-4 pr-4 font-semibold text-slate-900">{record.userName}</td><td className="py-4 pr-4"><StatusBadge label={STATUS_LABEL[record.status] ?? record.status} tone={STATUS_TONE[record.status] ?? "slate"} /></td><td className="py-4 pr-4">{formatTime(record.checkIn)}</td><td className="py-4 pr-4 text-xs font-semibold">{record.remoteApprovalStatus === "pending" ? "Pending" : record.managerApproved ? "Approved" : "Not approved"}</td></tr>
                 ))}
               </tbody>
             </table>
+            <div className="mt-5">
+              <PaginationControls
+                page={paginatedTodayRecords.page}
+                pageSize={todayLogPageSize}
+                totalItems={paginatedTodayRecords.totalItems}
+                totalPages={paginatedTodayRecords.totalPages}
+                busy={loading}
+                onPageChange={setTodayLogPage}
+                onPageSizeChange={(nextSize) => {
+                  setTodayLogPageSize(nextSize);
+                  setTodayLogPage(1);
+                }}
+              />
+            </div>
           </div>
         ) : <EmptyState title="No check-ins yet" description="Attendance records for today will appear here." />}
       </SectionCard>

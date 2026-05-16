@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { CalendarDays, Clock3, CloudSun, ShieldCheck, Sparkles } from "lucide-react";
-import { PageHeader, SectionCard } from "@/components/app/ui";
+import { PageHeader, RoleLoadingState, SectionCard } from "@/components/app/ui";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 
 type AuditItem = { id: string; action: string; targetType: string; note?: string; createdAt: string };
@@ -27,7 +27,7 @@ function createScheduleId(prefix: string) {
 }
 
 export default function SettingsPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [form, setForm] = useState(snapshot.settings);
   const [saving, setSaving] = useState(false);
@@ -207,6 +207,12 @@ export default function SettingsPage() {
   const otherSchedules = indexedSchedules.filter(({ schedule }) => schedule.category !== "prayer");
   const officeWindowLabel = `${form.officeStartTime} - ${form.officeEndTime}`;
   const weekendLabels = WEEKDAY_OPTIONS.filter((day) => form.weekendDays.includes(day.value)).map((day) => day.label);
+
+  const settingsRole = session?.user?.effectiveRole ?? session?.user?.role;
+
+  if (sessionStatus === "loading" || !settingsRole) {
+    return <RoleLoadingState title="Loading settings" description="Checking your workspace role before showing settings controls." />;
+  }
 
   return (
     <div className="mx-auto max-w-6xl space-y-8">

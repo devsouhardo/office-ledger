@@ -112,7 +112,7 @@ function PerformanceIndexTable({
             <th className="pb-3 pr-4 font-semibold">Joining</th>
             <th className="pb-3 pr-4 font-semibold">Effective start</th>
             <th className="pb-3 pr-4 font-semibold">Expected days</th>
-            <th className="pb-3 pr-4 font-semibold">Present</th>
+            <th className="pb-3 pr-4 font-semibold">Worked</th>
             <th className="pb-3 pr-4 font-semibold">Late</th>
             <th className="pb-3 pr-4 font-semibold">Half day</th>
             <th className="pb-3 pr-4 font-semibold">Absent</th>
@@ -437,7 +437,7 @@ export default function PerformanceIndexClient() {
             </div>
 
             <div className="mt-3 rounded-2xl border border-white/60 bg-white/70 px-3 py-2.5 text-xs text-slate-600">
-              Ranking is sorted by <span className="font-semibold text-slate-900">{getRankingMetricLabel(response.filters.rankingMetric)}</span>. Attendance score uses <span className="font-semibold text-slate-900">present + late + half day - (every 3 lates as 1 point + half-day penalty + absent + unpaid leave)</span>.
+              Ranking is sorted by <span className="font-semibold text-slate-900">{getRankingMetricLabel(response.filters.rankingMetric)}</span>. Attendance score uses the SQL resolver: worked credit, punctuality, and tracked time. Pending or rejected remote days stay visible as uncredited exceptions.
             </div>
           </section>
 

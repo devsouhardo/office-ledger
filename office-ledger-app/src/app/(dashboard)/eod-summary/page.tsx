@@ -40,7 +40,9 @@ export default function EODSummaryPage() {
     setLoading(false);
   }, [date]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void Promise.resolve().then(load);
+  }, [load]);
 
   const reportText = summary ? `EOD Summary - ${date}\nExpected: ${summary.expectedCount ?? 0}\nPresent: ${summary.presentCount ?? 0}, Late: ${summary.lateCount ?? 0}, Remote: ${summary.remoteCount ?? 0}, Approved Leave: ${summary.approvedLeave ?? 0}, Absent: ${summary.absentCount ?? 0}\nOpen tasks: ${summary.openTaskCount ?? 0}\nOpen complaints: ${summary.openComplaintCount ?? 0}\nMeetings: ${summary.meetingCount ?? 0}\nOffice holidays: ${summary.holidayCount ?? 0}\n${managerNote ? `Note: ${managerNote}` : ""}` : "";
 

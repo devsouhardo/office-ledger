@@ -29,7 +29,7 @@ export interface NavigationItem {
   roles?: DashboardRole[];
 }
 
-export const AUTH_ROUTES = new Set(["/login", "/register"]);
+export const AUTH_ROUTES = new Set(["/login", "/register", "/complete-profile"]);
 export const PUBLIC_ROUTES = new Set(["/", ...AUTH_ROUTES]);
 
 export function getDashboardPathForRole(role?: string | null, hasActiveMembership = true) {

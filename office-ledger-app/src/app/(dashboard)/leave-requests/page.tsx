@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { CalendarDays, RefreshCw } from "lucide-react";
-import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
+import { EmptyState, PageHeader, RoleLoadingState, SectionCard, StatusBadge } from "@/components/app/ui";
 
 type Tab = "full" | "half";
 type StatusFilter = "pending" | "approved" | "rejected" | "all";
@@ -31,7 +31,7 @@ function describeRequest(item: LeaveRequest) {
 }
 
 export default function LeaveRequestsPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isEmployee = role === "employee";
   const isManager = role === "manager" || role === "superadmin";
@@ -44,12 +44,13 @@ export default function LeaveRequestsPage() {
   const [form, setForm] = useState({ leaveType: "sick", startDate: "", endDate: "", date: "", halfDayPeriod: "first_half", reason: "" });
 
   const load = useCallback(async () => {
+    if (!role) return;
     const response = await fetch(`/api/leave-requests${isManager ? "?scope=workspace" : ""}`, { cache: "no-store" });
     if (response.ok) {
       const data = await response.json();
       setItems(data.leaveRequests ?? []);
     }
-  }, [isManager]);
+  }, [isManager, role]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -102,6 +103,10 @@ export default function LeaveRequestsPage() {
     const statusOk = statusFilter === "all" || item.status === statusFilter;
     return kindOk && statusOk;
   }), [items, tab, statusFilter]);
+
+  if (sessionStatus === "loading" || !role) {
+    return <RoleLoadingState title="Loading leave requests" description="Checking your workspace role before showing leave request tools." />;
+  }
 
   return (
     <div className="mx-auto max-w-6xl space-y-8">

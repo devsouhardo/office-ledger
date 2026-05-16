@@ -12,8 +12,8 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { useSession } from "next-auth/react";
-import { PageHeader } from "@/components/app/ui";
+import { useAppSession as useSession } from "@/lib/use-app-session";
+import { PageHeader, RoleLoadingState } from "@/components/app/ui";
 import { useWorkspaceStore, type TaskPriority, type TaskRecord, type TaskStatus } from "@/lib/workspace-store";
 
 const COLUMNS = [
@@ -126,7 +126,7 @@ function getIssueNumber(taskId: string) {
 }
 
 export default function TaskboardPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [showComposer, setShowComposer] = useState(false);
   const [archiveView, setArchiveView] = useState<"active" | "archived">("active");
@@ -315,6 +315,10 @@ export default function TaskboardPage() {
       setBusyTaskId(null);
     }
   };
+
+  if (sessionStatus === "loading" || !currentRole) {
+    return <RoleLoadingState title="Loading taskboard" description="Checking your workspace role before showing task controls." />;
+  }
 
   return (
     <div className="mx-auto max-w-[1480px] space-y-8">

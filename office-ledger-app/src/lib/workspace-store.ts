@@ -153,18 +153,44 @@ function buildSeedSnapshot(): WorkspaceSnapshot {
   };
 }
 
-function normalizeSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
+function stringValue(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function normalizeSnapshot(snapshot: Partial<WorkspaceSnapshot> | null | undefined): WorkspaceSnapshot {
+  const seed = buildSeedSnapshot();
+  const source = snapshot ?? {};
+  const office = { ...seed.office, ...(source.office ?? {}) };
+  const settings = { ...seed.settings, ...(source.settings ?? {}) };
+
   return {
-    ...snapshot,
-    joinedUserIds: Array.isArray(snapshot.joinedUserIds) ? [...new Set(snapshot.joinedUserIds)] : [],
-    attendance: [...snapshot.attendance].sort((left, right) => right.date.localeCompare(left.date)),
-    meetings: [...snapshot.meetings].sort((left, right) =>
-      `${left.date}T${left.startTime}`.localeCompare(`${right.date}T${right.startTime}`),
-    ),
-    tasks: [...snapshot.tasks].sort((left, right) => left.deadline.localeCompare(right.deadline)),
-    complaints: [...snapshot.complaints].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
-    notices: [...snapshot.notices].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
-    settings: snapshot.settings,
+    office,
+    settings: {
+      ...settings,
+      weekendDays: Array.isArray(settings.weekendDays) ? settings.weekendDays : seed.settings.weekendDays,
+      scheduledBreaks: Array.isArray(settings.scheduledBreaks) ? settings.scheduledBreaks : [],
+    },
+    joinedUserIds: Array.isArray(source.joinedUserIds) ? [...new Set(source.joinedUserIds)] : [],
+    attendance: (Array.isArray(source.attendance) ? source.attendance : [])
+      .map((record) => ({ ...record, date: stringValue(record.date) }))
+      .sort((left, right) => stringValue(right.date).localeCompare(stringValue(left.date))),
+    meetings: (Array.isArray(source.meetings) ? source.meetings : [])
+      .map((meeting) => ({ ...meeting, date: stringValue(meeting.date), startTime: stringValue(meeting.startTime) }))
+      .sort((left, right) =>
+        `${stringValue(left.date)}T${stringValue(left.startTime)}`.localeCompare(`${stringValue(right.date)}T${stringValue(right.startTime)}`),
+      ),
+    tasks: (Array.isArray(source.tasks) ? source.tasks : [])
+      .map((task) => ({ ...task, deadline: stringValue(task.deadline), assignedToName: stringValue(task.assignedToName, "Unassigned"), assignedByName: stringValue(task.assignedByName, "Workspace user") }))
+      .sort((left, right) => stringValue(left.deadline).localeCompare(stringValue(right.deadline))),
+    complaints: (Array.isArray(source.complaints) ? source.complaints : [])
+      .map((complaint) => {
+        const fallbackAuthor = stringValue((complaint as ComplaintRecord & { reporterName?: string }).reporterName, "Workspace user");
+        return { ...complaint, authorLabel: stringValue(complaint.authorLabel, fallbackAuthor), createdAt: stringValue(complaint.createdAt) };
+      })
+      .sort((left, right) => stringValue(right.createdAt).localeCompare(stringValue(left.createdAt))),
+    notices: (Array.isArray(source.notices) ? source.notices : [])
+      .map((notice) => ({ ...notice, createdAt: stringValue(notice.createdAt) }))
+      .sort((left, right) => stringValue(right.createdAt).localeCompare(stringValue(left.createdAt))),
   };
 }
 

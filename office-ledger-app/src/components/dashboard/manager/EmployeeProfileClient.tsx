@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useEffect, useMemo, useState } from "react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -19,7 +19,7 @@ import {
   type EmployeeProfileResponse,
   type EmployeeWorkingHoursEntry,
 } from "@/lib/manager-reporting";
-import { formatDateLabel, formatDateTimeLabel, formatTimeLabel, TrackerStatusBadge } from "@/components/dashboard/manager/manager-report-ui";
+import { PaginationControls, formatDateLabel, formatDateTimeLabel, formatTimeLabel, TrackerStatusBadge } from "@/components/dashboard/manager/manager-report-ui";
 
 const EMPTY_RESPONSE: EmployeeProfileResponse = {
   employee: {
@@ -94,6 +94,19 @@ function formatTenure(months?: number, days?: number) {
   const monthLabel = `${resolvedMonths} month${resolvedMonths === 1 ? "" : "s"}`;
   const dayLabel = `${resolvedDays} day${resolvedDays === 1 ? "" : "s"}`;
   return `${monthLabel} ${dayLabel}`;
+}
+
+function paginateRows<T>(rows: T[], page: number, pageSize: number) {
+  const totalItems = rows.length;
+  const totalPages = totalItems > 0 ? Math.ceil(totalItems / pageSize) : 1;
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const start = (safePage - 1) * pageSize;
+  return {
+    rows: rows.slice(start, start + pageSize),
+    totalItems,
+    totalPages,
+    page: safePage,
+  };
 }
 
 function SummaryMetric({
@@ -278,6 +291,12 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
   const [editMode, setEditMode] = useState(false);
   const [savingAction, setSavingAction] = useState("");
   const [editDraft, setEditDraft] = useState({ employeeId: "", department: "", designation: "", joiningDate: "" });
+  const [attendancePage, setAttendancePage] = useState(1);
+  const [attendancePageSize, setAttendancePageSize] = useState(10);
+  const [workingHoursPage, setWorkingHoursPage] = useState(1);
+  const [workingHoursPageSize, setWorkingHoursPageSize] = useState(10);
+  const [complaintsPage, setComplaintsPage] = useState(1);
+  const [complaintsPageSize, setComplaintsPageSize] = useState(10);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -291,18 +310,33 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
           cache: "no-store",
           signal: controller.signal,
         });
-        const data = (await apiResponse.json()) as EmployeeProfileResponse & { error?: string };
+        const data = (await apiResponse.json()) as Partial<EmployeeProfileResponse> & { error?: string };
 
         if (!apiResponse.ok) {
           throw new Error(data.error || "Failed to load employee profile.");
         }
 
-        setResponse(data);
+        const normalized: EmployeeProfileResponse = {
+          ...EMPTY_RESPONSE,
+          ...data,
+          employee: { ...EMPTY_RESPONSE.employee, ...(data.employee ?? {}) },
+          employment: { ...EMPTY_RESPONSE.employment, ...(data.employment ?? {}) },
+          attendance: {
+            counts: { ...EMPTY_RESPONSE.attendance.counts, ...(data.attendance?.counts ?? {}) },
+            records: data.attendance?.records ?? [],
+          },
+          workingHours: { ...EMPTY_RESPONSE.workingHours, ...(data.workingHours ?? {}) },
+          tasks: { ...EMPTY_RESPONSE.tasks, ...(data.tasks ?? {}) },
+          complaints: { ...EMPTY_RESPONSE.complaints, ...(data.complaints ?? {}) },
+          meetings: { ...EMPTY_RESPONSE.meetings, ...(data.meetings ?? {}) },
+        };
+
+        setResponse(normalized);
         setEditDraft({
-          employeeId: data.employee.employeeId === "—" ? "" : data.employee.employeeId || "",
-          department: data.employee.department || "",
-          designation: data.employee.designation || "",
-          joiningDate: data.employee.joiningDate ? data.employee.joiningDate.slice(0, 10) : "",
+          employeeId: normalized.employee.employeeId === "—" ? "" : normalized.employee.employeeId || "",
+          department: normalized.employee.department || "",
+          designation: normalized.employee.designation || "",
+          joiningDate: normalized.employee.joiningDate ? normalized.employee.joiningDate.slice(0, 10) : "",
         });
       } catch (error: unknown) {
         if (controller.signal.aborted) {
@@ -327,6 +361,19 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
   const targetRole = response.employee.role ?? "employee";
   const targetStatus = response.employee.status ?? "active";
   const targetIsOwner = Boolean(response.employee.isSupermanager);
+
+  const paginatedAttendance = useMemo(
+    () => paginateRows(response.attendance.records, attendancePage, attendancePageSize),
+    [response.attendance.records, attendancePage, attendancePageSize],
+  );
+  const paginatedWorkingHours = useMemo(
+    () => paginateRows(response.workingHours.history, workingHoursPage, workingHoursPageSize),
+    [response.workingHours.history, workingHoursPage, workingHoursPageSize],
+  );
+  const paginatedComplaints = useMemo(
+    () => paginateRows(response.complaints.records, complaintsPage, complaintsPageSize),
+    [response.complaints.records, complaintsPage, complaintsPageSize],
+  );
 
   const handleMembershipAction = async (action: string, extra: Record<string, unknown> = {}) => {
     if (!membershipId) return;
@@ -487,7 +534,21 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
           <SectionMetric label="Most recent check in" value={formatDateTimeLabel(response.workingHours.mostRecentCheckIn)} />
           <SectionMetric label="Most recent check out" value={formatDateTimeLabel(response.workingHours.mostRecentCheckOut)} />
         </div>
-        <WorkingHoursTable rows={response.workingHours.history} />
+        <div className="space-y-5">
+          <WorkingHoursTable rows={paginatedWorkingHours.rows} />
+          <PaginationControls
+            page={paginatedWorkingHours.page}
+            pageSize={workingHoursPageSize}
+            totalItems={paginatedWorkingHours.totalItems}
+            totalPages={paginatedWorkingHours.totalPages}
+            busy={loading}
+            onPageChange={setWorkingHoursPage}
+            onPageSizeChange={(nextSize) => {
+              setWorkingHoursPageSize(nextSize);
+              setWorkingHoursPage(1);
+            }}
+          />
+        </div>
       </SectionCard>
 
       <SectionCard
@@ -505,7 +566,21 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
             </div>
           ))}
         </div>
-        <AttendanceHistoryTable rows={response.attendance.records} />
+        <div className="space-y-5">
+          <AttendanceHistoryTable rows={paginatedAttendance.rows} />
+          <PaginationControls
+            page={paginatedAttendance.page}
+            pageSize={attendancePageSize}
+            totalItems={paginatedAttendance.totalItems}
+            totalPages={paginatedAttendance.totalPages}
+            busy={loading}
+            onPageChange={setAttendancePage}
+            onPageSizeChange={(nextSize) => {
+              setAttendancePageSize(nextSize);
+              setAttendancePage(1);
+            }}
+          />
+        </div>
       </SectionCard>
 
       <SectionCard
@@ -519,7 +594,21 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
           <SectionMetric label="Reviewing" value={String(response.complaints.reviewing)} />
           <SectionMetric label="Resolved" value={String(response.complaints.resolved)} />
         </div>
-        <ComplaintsTable rows={response.complaints.records} />
+        <div className="space-y-5">
+          <ComplaintsTable rows={paginatedComplaints.rows} />
+          <PaginationControls
+            page={paginatedComplaints.page}
+            pageSize={complaintsPageSize}
+            totalItems={paginatedComplaints.totalItems}
+            totalPages={paginatedComplaints.totalPages}
+            busy={loading}
+            onPageChange={setComplaintsPage}
+            onPageSizeChange={(nextSize) => {
+              setComplaintsPageSize(nextSize);
+              setComplaintsPage(1);
+            }}
+          />
+        </div>
       </SectionCard>
 
       {!loading && !errorText && !response.employee.userId ? (

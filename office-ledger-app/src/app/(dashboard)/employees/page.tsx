@@ -1,2 +1,1 @@
-import EmployeeMasterchartPage from "../employee-masterchart/page";
-export default EmployeeMasterchartPage;
+export { default } from "../employee-masterchart/page"

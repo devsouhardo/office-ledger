@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
+import { RoleLoadingState } from "@/components/app/ui";
 import {
   AlertTriangle,
   ArrowRight,
@@ -86,7 +87,6 @@ const REPORT_CHIPS: {
   { id: "other", label: "Others", emoji: "🧩", icon: MoreHorizontal, category: "management_issue" },
 ];
 
-const MS_PER_DAY = 86400000;
 function formatDateKeyInTimeZone(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -96,29 +96,17 @@ function formatDateKeyInTimeZone(date: Date, timeZone: string): string {
   }).format(date);
 }
 
-function getWeekdayInTimeZone(date: Date, timeZone: string): number {
-  const label = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone }).format(date);
-  const map: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-  return map[label] ?? 0;
-}
-
 /* ── AttendancePulse widget ─────────────────────────────── */
 
 function AttendancePulse({
   myAttendanceToday,
-  myAttendanceRows,
-  weekendDays,
   requireManagerApproval,
   role,
-  timezone,
   onCheckedIn,
 }: {
   myAttendanceToday: { status: string; checkIn?: string } | undefined;
-  myAttendanceRows: Array<{ date: string; status: string }>;
-  weekendDays: number[];
   requireManagerApproval: boolean;
   role?: string | null;
-  timezone: string;
   onCheckedIn: (status: AttendanceStatus, note?: string) => Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -919,7 +907,7 @@ function OwnerAttendanceNotice() {
 }
 
 export default function DashboardHome() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isEmployee = role === "employee";
@@ -957,7 +945,7 @@ export default function DashboardHome() {
   const myAttendanceToday = myAttendance.find((e) => e.date === today);
   const myComplaints = snapshot.complaints.filter((e) => {
     if (e.isAnonymous) return false;
-    const author = e.authorLabel.toLowerCase();
+    const author = String((e as { authorLabel?: string; reporterName?: string }).authorLabel ?? (e as { reporterName?: string }).reporterName ?? "").toLowerCase();
     return author.includes(currentUserFullName) || (currentUserFirstName ? author.includes(currentUserFirstName) : false);
   });
   const myOpenIssues = myComplaints.filter((e) => e.status !== "resolved");
@@ -998,7 +986,6 @@ export default function DashboardHome() {
     };
   });
 
-  const myAttendanceRows = myAttendance.map((r) => ({ date: r.date, status: r.status }));
   // Inline check-in handler
   const handleInlineCheckIn = useCallback(async (status: AttendanceStatus, note?: string) => {
     const existing = snapshot.attendance.find((r) => r.date === today && r.userId === currentUserId);
@@ -1043,12 +1030,16 @@ export default function DashboardHome() {
     }));
   }, [setSnapshot]);
 
+  if (sessionStatus === "loading" || !role) {
+    return <RoleLoadingState title="Loading dashboard" description="Checking your workspace role before showing the correct dashboard." />;
+  }
+
   /* ── Employee view ──────────────────────────────────────── */
 
   if (isEmployee) {
 
     const myPendingTasks = snapshot.tasks.filter(
-      (t) => t.status !== "done" && t.assignedToName.toLowerCase().includes(currentUserFirstName),
+      (t) => t.status !== "done" && String(t.assignedToName ?? "").toLowerCase().includes(currentUserFirstName),
     ).length;
 
     return (
@@ -1103,11 +1094,8 @@ export default function DashboardHome() {
           <div className="flex flex-col gap-5 xl:col-span-2">
             <AttendancePulse
               myAttendanceToday={myAttendanceToday}
-              myAttendanceRows={myAttendanceRows}
-              weekendDays={snapshot.settings.weekendDays}
               requireManagerApproval={snapshot.settings.requireManagerApproval}
               role={role}
-              timezone={officeTz}
               onCheckedIn={handleInlineCheckIn}
             />
             <div className="flex-1">
@@ -1173,11 +1161,8 @@ export default function DashboardHome() {
           ) : (
             <AttendancePulse
               myAttendanceToday={myAttendanceToday}
-              myAttendanceRows={myAttendanceRows}
-              weekendDays={snapshot.settings.weekendDays}
               requireManagerApproval={snapshot.settings.requireManagerApproval}
               role={role}
-              timezone={officeTz}
               onCheckedIn={handleInlineCheckIn}
             />
           )}

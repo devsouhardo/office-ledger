@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard } from "@/components/app/ui";
 import type { EmployeeMasterchartResponse, EmployeeMasterchartRow } from "@/lib/manager-reporting";

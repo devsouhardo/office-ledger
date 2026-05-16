@@ -47,6 +47,15 @@ const STATUS_OPTIONS = Object.entries(MANAGER_TRACKER_STATUS_LABELS) as Array<
   [ManagerTrackerStatus, string]
 >;
 
+function normalizeDailyTrackerResponse(payload: Partial<DailyTrackerResponse> & { rows?: DailyTrackerRow[]; employees?: DailyTrackerRow[] }): DailyTrackerResponse {
+  const data = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.rows) ? payload.rows : Array.isArray(payload.employees) ? payload.employees : [];
+  const filters = { ...EMPTY_RESPONSE.filters, ...(payload.filters ?? {}) };
+  const pagination = { ...EMPTY_RESPONSE.pagination, ...(payload.pagination ?? {}) };
+  const summary = { ...EMPTY_RESPONSE.summary, ...(payload.summary ?? {}) };
+
+  return { data, filters, pagination, summary };
+}
+
 function DailyTrackerTable({
   rows,
   loading,
@@ -183,7 +192,7 @@ export default function DailyTrackerClient() {
           throw new Error(data.error || "Failed to load daily tracker.");
         }
 
-        setResponse(data);
+        setResponse(normalizeDailyTrackerResponse(data));
       } catch (error: unknown) {
         if (controller.signal.aborted) {
           return;

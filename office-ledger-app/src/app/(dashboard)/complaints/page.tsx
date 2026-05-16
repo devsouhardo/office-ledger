@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { EmptyState, PageHeader, SectionCard } from "@/components/app/ui";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 
@@ -12,7 +12,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 export default function ComplaintsPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -24,11 +24,35 @@ export default function ComplaintsPage() {
     category: "office_issue",
     isAnonymous: true,
   });
-  const isManager = session?.user?.role === "manager" || session?.user?.role === "superadmin";
+  const role = session?.user?.effectiveRole ?? session?.user?.role;
+  const isManager = role === "manager" || role === "superadmin";
 
   const complaints = snapshot.complaints;
   const openIssues = complaints.filter((complaint) => complaint.status !== "resolved");
   const resolvedIssues = complaints.filter((complaint) => complaint.status === "resolved");
+
+  if (status === "loading") {
+    return (
+      <div className="mx-auto max-w-4xl space-y-8">
+        <PageHeader
+          eyebrow="Issues"
+          title="Loading issues"
+          description="Checking your workspace role before showing the correct complaint tools."
+        />
+        <div className="grid gap-8 md:grid-cols-2">
+          <SectionCard title="Loading" description="Please wait while Office Ledger loads your permissions.">
+            <div className="space-y-3">
+              <div className="h-5 w-2/3 animate-pulse rounded-full bg-slate-200" />
+              <div className="h-20 animate-pulse rounded-2xl bg-slate-100" />
+            </div>
+          </SectionCard>
+          <SectionCard title="Open issues" description="Loading issue list.">
+            <div className="h-28 animate-pulse rounded-2xl bg-slate-100" />
+          </SectionCard>
+        </div>
+      </div>
+    );
+  }
 
   const handleAdd = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
