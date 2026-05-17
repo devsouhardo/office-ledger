@@ -67,6 +67,7 @@ export type PerformanceRankingMetric = "performanceIndex" | "attendancePercentag
 
 export interface PerformanceIndexRow {
   userId: string;
+  membershipId?: string;
   employeeId: string;
   name: string;
   designation: string | null;
@@ -104,6 +105,9 @@ export interface PerformanceIndexResponse {
     generatedAt: string;
   };
   pagination: ManagerReportPagination;
+  permissions?: {
+    canCorrectRecords?: boolean;
+  };
   summary: {
     totalEmployees: number;
     filteredEmployees: number;
@@ -251,6 +255,9 @@ export interface DailyTrackerResponse {
     isToday: boolean;
   };
   pagination: ManagerReportPagination;
+  permissions?: {
+    canCorrectRecords?: boolean;
+  };
   summary: {
     totalEmployees: number;
     filteredEmployees: number;

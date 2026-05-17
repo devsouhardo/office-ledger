@@ -2141,6 +2141,212 @@ export async function handleDailyTracker(req: NextRequest) {
   }
 }
 
+
+type DayCorrectionPayload = {
+  membershipId: string
+  correctionDate: string
+  dayStatus: string
+  expectedWorkFraction: number
+  workedFraction: number
+  absenceFraction: number
+  approvedLeaveFraction?: number
+  halfDayFraction?: number
+  trackedMinutes?: number
+  expectedMinutes?: number
+  reason: string
+}
+
+function performanceDayPayload(row: AnyRecord) {
+  const detail = row.detail ?? {}
+  return {
+    membershipId: row.membership_id,
+    organizationId: row.organization_id,
+    locationId: row.location_id,
+    workDate: row.work_date,
+    fullName: row.full_name,
+    employeeId: row.employee_id ?? "—",
+    department: row.department ?? null,
+    designation: row.designation ?? null,
+    role: row.role,
+    rawDayStatus: row.raw_day_status,
+    dayStatus: row.day_status,
+    expectedWorkFraction: numberValue(row.expected_work_fraction),
+    workedFraction: numberValue(row.worked_fraction),
+    absenceFraction: numberValue(row.absence_fraction),
+    approvedLeaveFraction: numberValue(row.approved_leave_fraction),
+    halfDayFraction: numberValue(row.half_day_fraction),
+    isWeekend: Boolean(row.is_weekend),
+    isHoliday: Boolean(row.is_holiday),
+    hasAttendance: Boolean(row.has_attendance),
+    checkInMode: row.check_in_mode ?? null,
+    checkInAt: row.check_in_at ?? null,
+    checkOutAt: row.check_out_at ?? null,
+    lateByMinutes: row.late_by_minutes ?? 0,
+    lateReviewStatus: row.late_review_status ?? null,
+    remoteApprovalStatus: row.remote_approval_status ?? null,
+    missingCheckoutStatus: row.missing_checkout_status ?? null,
+    expectedMinutes: Number(row.expected_minutes ?? 0),
+    trackedMinutes: Number(row.tracked_minutes ?? 0),
+    correctionId: row.correction_id ?? null,
+    correctionReason: row.correction_reason ?? null,
+    isCorrected: Boolean(row.is_corrected),
+    detail,
+    firstDayGrace: Boolean(detail?.first_day_grace || detail?.is_first_active_workday),
+  }
+}
+
+export async function handlePerformanceDaily(req: NextRequest) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const url = getUrl(req)
+    const membershipId = normalizedText(url.searchParams.get("membershipId"))
+    const startDate = normalizedText(url.searchParams.get("startDate"))
+    const endDate = normalizedText(url.searchParams.get("endDate"))
+    if (!isUuid(membershipId)) return jsonError("A valid membership ID is required.", 400)
+    if (!startDate || !endDate) return jsonError("Start date and end date are required.", 400)
+
+    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees"
+    const { data, error } = await db().rpc("get_member_day_status", {
+      p_location_id: auth.context.membership?.location_id,
+      p_start_date: startDate,
+      p_end_date: endDate,
+      p_segment: segment,
+    })
+    if (error) throw new Error(error.message)
+
+    const rows = ((data ?? []) as AnyRecord[])
+      .filter((row) => row.membership_id === membershipId)
+      .map(performanceDayPayload)
+
+    if (rows.length === 0) return jsonError("No daily performance rows were found for this member in the selected range.", 404)
+
+    return NextResponse.json({
+      rows,
+      permissions: { canCorrectRecords: Boolean(auth.context.isOwner || auth.context.isSuperadmin) },
+    })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load daily performance rows."), 500)
+  }
+}
+
+export async function handlePerformanceCorrection(req: NextRequest) {
+  const auth = await requireOwnerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const body = await req.json().catch(() => ({})) as Partial<DayCorrectionPayload>
+    const membershipId = normalizedText(body.membershipId)
+    const correctionDate = normalizedText(body.correctionDate)
+    const reason = normalizedText(body.reason)
+    const dayStatus = normalizedText(body.dayStatus)
+
+    if (!isUuid(membershipId)) return jsonError("A valid membership ID is required.", 400)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(correctionDate)) return jsonError("A valid correction date is required.", 400)
+    if (!reason) return jsonError("Correction reason is required.", 400)
+    if (!dayStatus) return jsonError("Corrected status is required.", 400)
+    if (correctionDate >= todayKey()) return jsonError("Official corrections are allowed only for past days.", 400)
+
+    const { data: dailyRows, error: dailyError } = await db().rpc("get_member_day_status", {
+      p_location_id: auth.context.membership?.location_id,
+      p_start_date: correctionDate,
+      p_end_date: correctionDate,
+      p_segment: "all",
+    })
+    if (dailyError) throw new Error(dailyError.message)
+
+    const sourceRow = ((dailyRows ?? []) as AnyRecord[]).find((row) => row.membership_id === membershipId)
+    if (!sourceRow) return jsonError("The selected member day could not be found.", 404)
+    if (sourceRow.correction_id) return jsonError("This daily record already has an official correction.", 409)
+
+    const expectedWorkFraction = numberValue(body.expectedWorkFraction, numberValue(sourceRow.expected_work_fraction))
+    const workedFraction = numberValue(body.workedFraction, numberValue(sourceRow.worked_fraction))
+    const absenceFraction = numberValue(body.absenceFraction, Math.max(0, expectedWorkFraction - workedFraction))
+    const approvedLeaveFraction = numberValue(body.approvedLeaveFraction, numberValue(sourceRow.approved_leave_fraction))
+    const halfDayFraction = numberValue(body.halfDayFraction, numberValue(sourceRow.half_day_fraction))
+    const expectedMinutes = Number.isFinite(Number(body.expectedMinutes)) ? Number(body.expectedMinutes) : Number(sourceRow.expected_minutes ?? 0)
+    const trackedMinutes = Number.isFinite(Number(body.trackedMinutes)) ? Number(body.trackedMinutes) : Number(sourceRow.tracked_minutes ?? 0)
+
+    if ([expectedWorkFraction, workedFraction, absenceFraction, approvedLeaveFraction, halfDayFraction].some((value) => value < 0 || value > 1)) {
+      return jsonError("Work, absence, leave, and half-day fractions must be between 0 and 1.", 400)
+    }
+    if (trackedMinutes < 0 || expectedMinutes < 0) return jsonError("Tracked and expected minutes cannot be negative.", 400)
+
+    const beforePayload = {
+      day_status: sourceRow.day_status,
+      raw_day_status: sourceRow.raw_day_status,
+      expected_work_fraction: numberValue(sourceRow.expected_work_fraction),
+      worked_fraction: numberValue(sourceRow.worked_fraction),
+      absence_fraction: numberValue(sourceRow.absence_fraction),
+      approved_leave_fraction: numberValue(sourceRow.approved_leave_fraction),
+      half_day_fraction: numberValue(sourceRow.half_day_fraction),
+      tracked_minutes: Number(sourceRow.tracked_minutes ?? 0),
+      expected_minutes: Number(sourceRow.expected_minutes ?? 0),
+    }
+    const afterPayload = {
+      day_status: dayStatus,
+      expected_work_fraction: expectedWorkFraction,
+      worked_fraction: workedFraction,
+      absence_fraction: absenceFraction,
+      approved_leave_fraction: approvedLeaveFraction,
+      half_day_fraction: halfDayFraction,
+      tracked_minutes: trackedMinutes,
+      expected_minutes: expectedMinutes,
+    }
+
+    const { data: correction, error: insertError } = await db()
+      .from("record_corrections")
+      .insert({
+        organization_id: sourceRow.organization_id,
+        location_id: sourceRow.location_id,
+        membership_id: membershipId,
+        correction_date: correctionDate,
+        correction_scope: "performance_day",
+        source_type: "manual",
+        source_id: null,
+        before_payload: beforePayload,
+        after_payload: afterPayload,
+        reason,
+        created_by_membership_id: auth.context.membership?.id,
+      })
+      .select("*")
+      .single()
+
+    if (insertError) {
+      if (isUniqueConstraintError(insertError, "record_corrections_one_per_member_date_scope")) {
+        return jsonError("This daily record already has an official correction.", 409)
+      }
+      throw new Error(insertError.message)
+    }
+
+    await db().from("audit_logs").insert({
+      organization_id: sourceRow.organization_id,
+      location_id: sourceRow.location_id,
+      actor_membership_id: auth.context.membership?.id ?? null,
+      actor_user_id: auth.context.appUser?.id ?? null,
+      action: "performance_record.corrected",
+      target_type: "record_correction",
+      target_id: correction.id,
+      before_payload: beforePayload,
+      after_payload: afterPayload,
+      reason,
+    })
+
+    const { data: updatedRows } = await db().rpc("get_member_day_status", {
+      p_location_id: sourceRow.location_id,
+      p_start_date: correctionDate,
+      p_end_date: correctionDate,
+      p_segment: "all",
+    })
+    const updatedDay = ((updatedRows ?? []) as AnyRecord[]).find((row) => row.membership_id === membershipId)
+
+    return NextResponse.json({ correction, day: updatedDay ? performanceDayPayload(updatedDay) : null })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to create official correction."), 500)
+  }
+}
+
 export async function handlePerformanceIndex(req: NextRequest) {
   const auth = await requireManagerContext()
   if (!auth.ok) return auth.response
@@ -2271,6 +2477,9 @@ export async function handlePerformanceIndex(req: NextRequest) {
         generatedAt: new Date().toISOString(),
       },
       pagination: { page: paginated.page, pageSize: paginated.pageSize, totalItems: paginated.totalItems, totalPages: paginated.totalPages },
+      permissions: {
+        canCorrectRecords: Boolean(auth.context.isOwner || auth.context.isSuperadmin),
+      },
       summary: {
         totalEmployees: rawRows.length,
         filteredEmployees: rows.length,
@@ -2282,6 +2491,34 @@ export async function handlePerformanceIndex(req: NextRequest) {
     })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to load performance index."), 500)
+  }
+}
+
+function normalizeEodMode(row: AnyRecord | null) {
+  return row?.is_locked || row?.locked_at ? "locked" : "live"
+}
+
+function eodPayload(row: AnyRecord | null) {
+  const currentSnapshot = row?.current_snapshot ?? row?.snapshot ?? {}
+  const lockedSnapshot = row?.snapshot ?? currentSnapshot
+  const isLocked = Boolean(row?.is_locked || row?.locked_at)
+
+  return {
+    mode: normalizeEodMode(row),
+    summary: {
+      ...currentSnapshot,
+      managerNote: row?.manager_note ?? "",
+      lockedAt: row?.locked_at ?? null,
+      postLockCorrections: row?.post_lock_corrections ?? [],
+    },
+    eod: {
+      ...row,
+      is_locked: isLocked,
+      snapshot: lockedSnapshot,
+      current_snapshot: currentSnapshot,
+      post_lock_corrections: row?.post_lock_corrections ?? [],
+      manager_note: row?.manager_note ?? "",
+    },
   }
 }
 
@@ -2299,14 +2536,14 @@ export async function handleEodSummary(req: NextRequest) {
       const { data, error } = await admin.rpc("upsert_eod_manager_note", { p_location_id: auth.context.membership?.location_id, p_summary_date: date, p_manager_note: normalizedText(body.managerNote) })
       if (error) throw new Error(error.message)
       const row = Array.isArray(data) ? data[0] : data
-      return NextResponse.json({ mode: row?.is_locked ? "finalized" : "live", summary: { ...(row?.snapshot ?? {}), managerNote: row?.manager_note ?? "" }, eod: row })
+      return NextResponse.json(eodPayload(row ?? null))
     }
 
     const date = url.searchParams.get("date") ?? todayKey()
     const { data, error } = await admin.rpc("get_eod_summary", { p_location_id: auth.context.membership?.location_id, p_summary_date: date })
     if (error) throw new Error(error.message)
     const row = Array.isArray(data) ? data[0] : data
-    return NextResponse.json({ mode: row?.is_locked ? "finalized" : "live", summary: { ...(row?.snapshot ?? row?.current_snapshot ?? {}), managerNote: row?.manager_note ?? "", finalizedAt: row?.locked_at ?? null, postLockCorrections: row?.post_lock_corrections ?? [] }, eod: row })
+    return NextResponse.json(eodPayload(row ?? null))
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to process EOD summary."), 500)
   }

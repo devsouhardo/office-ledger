@@ -232,21 +232,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
       workspaceSyncInFlight = (async () => {
         try {
-          const [workspaceResponse, attendanceResponse, noticesResponse, complaintsResponse, tasksResponse, meetingsResponse] = await Promise.all([
-            fetch("/api/workspaces/current", { cache: "no-store" }),
-            fetch("/api/attendance", { cache: "no-store" }),
-            fetch("/api/notices", { cache: "no-store" }),
-            fetch("/api/complaints", { cache: "no-store" }),
-            fetch("/api/tasks", { cache: "no-store" }),
-            fetch("/api/meetings", { cache: "no-store" }),
-          ]);
+          const workspaceResponse = await fetch("/api/workspaces/current", { cache: "no-store" });
           if (!workspaceResponse.ok) return;
           const data = await workspaceResponse.json();
-          const attendanceData = attendanceResponse.ok ? await attendanceResponse.json() : { attendance: [] };
-          const noticesData = noticesResponse.ok ? await noticesResponse.json() : { notices: [] };
-          const complaintsData = complaintsResponse.ok ? await complaintsResponse.json() : { complaints: [] };
-          const tasksData = tasksResponse.ok ? await tasksResponse.json() : { tasks: [] };
-          const meetingsData = meetingsResponse.ok ? await meetingsResponse.json() : { meetings: [] };
           if (cancelled || !data.workspace) return;
 
           setSnapshot((current) => ({
@@ -268,13 +256,29 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               weekendDays: Array.isArray(data.workspace.weekendDays) ? data.workspace.weekendDays : current.settings.weekendDays,
               remoteDaysPerWeek: data.workspace.remoteDaysPerWeek ?? current.settings.remoteDaysPerWeek,
               requireManagerApproval: data.workspace.requireManagerApproval ?? current.settings.requireManagerApproval,
-              scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks)
-                ? data.workspace.scheduledBreaks
-                : current.settings.scheduledBreaks,
+              scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks) ? data.workspace.scheduledBreaks : current.settings.scheduledBreaks,
             },
-            joinedUserIds: currentUserId
-              ? Array.from(new Set([...current.joinedUserIds, currentUserId]))
-              : current.joinedUserIds,
+            joinedUserIds: currentUserId ? Array.from(new Set([...current.joinedUserIds, currentUserId])) : current.joinedUserIds,
+          }));
+
+          const [attendanceResult, noticesResult, complaintsResult, tasksResult, meetingsResult] = await Promise.allSettled([
+            fetch("/api/attendance", { cache: "no-store" }).then((response) => response.ok ? response.json() : { attendance: [] }),
+            fetch("/api/notices", { cache: "no-store" }).then((response) => response.ok ? response.json() : { notices: [] }),
+            fetch("/api/complaints", { cache: "no-store" }).then((response) => response.ok ? response.json() : { complaints: [] }),
+            fetch("/api/tasks", { cache: "no-store" }).then((response) => response.ok ? response.json() : { tasks: [] }),
+            fetch("/api/meetings", { cache: "no-store" }).then((response) => response.ok ? response.json() : { meetings: [] }),
+          ]);
+
+          if (cancelled) return;
+
+          const attendanceData = attendanceResult.status === "fulfilled" ? attendanceResult.value : { attendance: [] };
+          const noticesData = noticesResult.status === "fulfilled" ? noticesResult.value : { notices: [] };
+          const complaintsData = complaintsResult.status === "fulfilled" ? complaintsResult.value : { complaints: [] };
+          const tasksData = tasksResult.status === "fulfilled" ? tasksResult.value : { tasks: [] };
+          const meetingsData = meetingsResult.status === "fulfilled" ? meetingsResult.value : { meetings: [] };
+
+          setSnapshot((current) => ({
+            ...current,
             attendance: Array.isArray(attendanceData.attendance) ? attendanceData.attendance : current.attendance,
             meetings: Array.isArray(meetingsData.meetings) ? meetingsData.meetings : current.meetings,
             tasks: Array.isArray(tasksData.tasks) ? tasksData.tasks : current.tasks,

@@ -1001,7 +1001,7 @@ export default function DashboardHome() {
   const myAttendanceRows = myAttendance.map((r) => ({ date: r.date, status: r.status }));
   const myComplaints = snapshot.complaints.filter((e) => {
     if (e.isAnonymous) return false;
-    const author = e.authorLabel.toLowerCase();
+    const author = (e.authorLabel ?? e.reporterName ?? "").toLowerCase();
     return author.includes(currentUserFullName) || (currentUserFirstName ? author.includes(currentUserFirstName) : false);
   });
   const myOpenIssues = myComplaints.filter((e) => e.status !== "resolved");
@@ -1097,7 +1097,7 @@ export default function DashboardHome() {
 
   if (isEmployee) {
     const myPendingTasks = snapshot.tasks.filter(
-      (t) => t.status !== "done" && t.assignedToName.toLowerCase().includes(currentUserFirstName),
+      (t) => t.status !== "done" && (t.assignedToName ?? "").toLowerCase().includes(currentUserFirstName),
     ).length;
 
     const presentDays = myAttendanceRows.filter((r) => r.status === "present").length;

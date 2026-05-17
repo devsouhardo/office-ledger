@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useAppSession as useSession } from "@/lib/use-app-session";
-import { EmptyState, PageHeader, SectionCard } from "@/components/app/ui";
+import { EmptyState, PageHeader, RoleLoadingState, SectionCard } from "@/components/app/ui";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 
 const STATUS_STYLE: Record<string, string> = {
@@ -12,7 +12,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 export default function ComplaintsPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -24,7 +24,8 @@ export default function ComplaintsPage() {
     category: "office_issue",
     isAnonymous: true,
   });
-  const isManager = session?.user?.role === "manager" || session?.user?.role === "superadmin";
+  const role = session?.user?.effectiveRole ?? session?.user?.role;
+  const isManager = role === "manager" || role === "superadmin";
 
   const complaints = snapshot.complaints;
   const openIssues = complaints.filter((complaint) => complaint.status !== "resolved");
@@ -104,6 +105,10 @@ export default function ComplaintsPage() {
       setUpdatingComplaintId(null);
     }
   };
+
+  if (sessionStatus === "loading" || !role) {
+    return <RoleLoadingState title="Loading issues" description="Checking your workspace role before showing complaint tools." />;
+  }
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
