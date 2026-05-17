@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { EmptyState, PageHeader, SectionCard } from "@/components/app/ui";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 

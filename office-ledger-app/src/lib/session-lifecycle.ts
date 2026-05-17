@@ -57,6 +57,7 @@ export function markSessionReady() {
   }
 
   window.sessionStorage.setItem(SESSION_READY_KEY, "1");
+  window.sessionStorage.removeItem(SESSION_PENDING_LOGIN_KEY);
 
   const tabId = getSessionTabId();
   if (!tabId) {
@@ -86,6 +87,14 @@ export function hasTabSessionReady() {
   }
 
   return window.sessionStorage.getItem(SESSION_READY_KEY) === "1";
+}
+
+export function isLoginPending() {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  return window.sessionStorage.getItem(SESSION_PENDING_LOGIN_KEY) === "1";
 }
 
 export function isPageReload() {

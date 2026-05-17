@@ -7,17 +7,66 @@ import { EmptyState, PageHeader, SectionCard, StatCard, StatusBadge } from "@/co
 
 type InboxItem = {
   id: string;
-  sourceType?: "membership" | "leave_request" | "attendance_remote" | "attendance_late" | "holiday_request" | "complaint";
+  sourceType?: string;
   title: string;
   priority: "High" | "Medium" | "Low";
   sourceHref: string;
   meta?: string;
   member?: { name?: string; employeeId?: string; department?: string; designation?: string; email?: string };
 };
-type InboxData = { needsDecision: InboxItem[]; needsReview: InboxItem[]; dailyExceptions: InboxItem[] };
+type InboxData = { needsDecision: InboxItem[]; needsReview: InboxItem[]; dailyExceptions: InboxItem[] }
+type RawInboxItem = Partial<InboxItem> & { description?: string; status?: string; createdAt?: string; actions?: string[] }
+type RawInboxPayload = Partial<InboxData> & { items?: RawInboxItem[] }
 
 function priorityTone(priority: InboxItem["priority"]) {
-  return priority === "High" ? "rose" : priority === "Medium" ? "amber" : "slate";
+  return priority === "High" ? "rose" : priority === "Medium" ? "amber" : "slate"
+}
+
+function sourceHref(item: RawInboxItem) {
+  if (item.sourceHref) return item.sourceHref
+  if (item.sourceType === "membership") return "/employees"
+  if (item.sourceType === "leave_request" || item.sourceType === "half_day_request") return "/leave-requests"
+  if (item.sourceType?.startsWith("attendance_")) return "/attendance-tracker"
+  if (item.sourceType === "holiday_change_request" || item.sourceType === "holiday_request") return "/calendar"
+  if (item.sourceType === "complaint") return "/complaints"
+  return "/inbox"
+}
+
+function priorityFor(item: RawInboxItem): InboxItem["priority"] {
+  if (item.priority) return item.priority
+  if (item.sourceType === "membership" || item.sourceType === "holiday_change_request") return "High"
+  if (item.sourceType?.startsWith("attendance_")) return "Medium"
+  return "Low"
+}
+
+function normalizeItem(item: RawInboxItem): InboxItem {
+  return {
+    id: String(item.id ?? crypto.randomUUID()),
+    sourceType: item.sourceType,
+    title: item.title ?? "Inbox item",
+    priority: priorityFor(item),
+    sourceHref: sourceHref(item),
+    meta: item.meta ?? item.description ?? item.status ?? "Needs review",
+    member: item.member,
+  }
+}
+
+function normalizeInboxData(payload: RawInboxPayload): InboxData {
+  if (Array.isArray(payload.needsDecision) || Array.isArray(payload.needsReview) || Array.isArray(payload.dailyExceptions)) {
+    return {
+      needsDecision: (payload.needsDecision ?? []).map(normalizeItem),
+      needsReview: (payload.needsReview ?? []).map(normalizeItem),
+      dailyExceptions: (payload.dailyExceptions ?? []).map(normalizeItem),
+    }
+  }
+
+  const items = (payload.items ?? []).map(normalizeItem)
+
+  return {
+    needsDecision: items.filter((item) => ["membership", "leave_request", "half_day_request", "holiday_change_request", "holiday_request"].includes(item.sourceType ?? "")),
+    needsReview: items.filter((item) => item.sourceType === "complaint"),
+    dailyExceptions: items.filter((item) => item.sourceType?.startsWith("attendance_")),
+  }
 }
 
 function ItemCard({ item, busyId, onAction }: { item: InboxItem; busyId: string | null; onAction: (item: InboxItem, action: string) => void }) {
@@ -36,7 +85,10 @@ function ItemCard({ item, busyId, onAction }: { item: InboxItem; busyId: string 
         {item.sourceType === "leave_request" ? <><button className="cta-primary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "approve")}>Approve</button><button className="cta-secondary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "reject")}>Reject</button></> : null}
         {item.sourceType === "attendance_remote" ? <><button className="cta-primary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "approve_remote")}>Approve remote</button><button className="cta-secondary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "reject_remote")}>Reject</button></> : null}
         {item.sourceType === "attendance_late" ? <><button className="cta-primary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "excuse_late")}>Mark excused</button><button className="cta-secondary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "keep_late")}>Keep as late</button></> : null}
-        {item.sourceType === "holiday_request" ? <><button className="cta-primary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "approve")}>Approve</button><button className="cta-secondary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "reject")}>Reject</button></> : null}
+        {item.sourceType === "half_day_request" ? <><button className="cta-primary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "approve")}>Approve</button><button className="cta-secondary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "reject")}>Reject</button></> : null}
+        {item.sourceType === "attendance_missing_checkout" ? <button className="cta-primary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "review_missing_checkout")}>Mark reviewed</button> : null}
+        {item.sourceType === "holiday_request" || item.sourceType === "holiday_change_request" ? <><button className="cta-primary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "approve")}>Approve</button><button className="cta-secondary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "reject")}>Reject</button></> : null}
+        {item.sourceType === "complaint" ? <><button className="cta-primary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "resolve")}>Resolve</button><button className="cta-secondary px-4 py-2 text-sm" disabled={busyId === item.id} onClick={() => onAction(item, "review")}>Mark reviewing</button></> : null}
         <Link className="cta-ghost px-4 py-2 text-sm" href={item.sourceHref}>Open source record</Link>
       </div>
     </div>
@@ -52,8 +104,11 @@ export default function ManagerInboxPage() {
   const load = async () => {
     setLoading(true);
     const response = await fetch("/api/manager/inbox", { cache: "no-store" });
-    if (response.ok) setData(await response.json());
-    setLoading(false);
+    if (response.ok) {
+      const payload = await response.json()
+      setData(normalizeInboxData(payload))
+    }
+    setLoading(false)
   };
   useEffect(() => { void load(); }, []);
 
@@ -64,9 +119,11 @@ export default function ManagerInboxPage() {
       let url = item.sourceHref;
       let body: Record<string, unknown> = { action };
       if (item.sourceType === "membership") url = `/api/memberships/${item.id}`;
-      if (item.sourceType === "leave_request") { url = `/api/leave-requests/${item.id}`; body = { action, reviewNote: action === "reject" ? "Rejected from Inbox." : undefined }; }
-      if (item.sourceType === "attendance_remote" || item.sourceType === "attendance_late") { url = "/api/attendance"; body = { attendanceId: item.id, action, note: action === "reject_remote" ? "Rejected from Inbox." : undefined }; }
-      if (item.sourceType === "holiday_request") { url = `/api/office-holidays/requests/${item.id}`; body = { decision: action === "reject" ? "reject" : "approve" }; }
+      if (item.sourceType === "leave_request") { url = `/api/leave-requests/${item.id}`; body = { action, reviewNote: action === "reject" ? "Rejected from Inbox." : undefined, rejectionNote: action === "reject" ? "Rejected from Inbox." : undefined } }
+      if (item.sourceType === "half_day_request") { url = `/api/leave-requests/${item.id}`; body = { action, requestKind: "half_day_request", reviewNote: action === "reject" ? "Rejected from Inbox." : undefined, rejectionNote: action === "reject" ? "Rejected from Inbox." : undefined } }
+      if (item.sourceType === "attendance_remote" || item.sourceType === "attendance_late" || item.sourceType === "attendance_missing_checkout") { url = "/api/attendance"; body = { attendanceId: item.id, action, note: action === "reject_remote" ? "Rejected from Inbox." : undefined } }
+      if (item.sourceType === "holiday_request" || item.sourceType === "holiday_change_request") { url = `/api/office-holidays/requests/${item.id}`; body = { action: action === "reject" ? "reject" : "approve", rejectionNote: action === "reject" ? "Rejected from Inbox." : undefined } }
+      if (item.sourceType === "complaint") { url = "/api/complaints"; body = { complaintId: item.id, status: action === "resolve" ? "resolved" : "reviewing", resolutionNote: action === "resolve" ? "Resolved from Inbox." : undefined } }
       const response = await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const result = await response.json();
       if (!response.ok) { setError(result.error || "Failed to update item."); return; }

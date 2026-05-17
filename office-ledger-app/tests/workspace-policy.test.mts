@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
+import * as workspacePolicyModule from "../src/lib/workspace-policy.ts";
+
+type WorkspacePolicyModule = typeof import("../src/lib/workspace-policy.ts");
+type WorkspacePolicyRuntime = WorkspacePolicyModule & { default?: WorkspacePolicyModule };
+const workspacePolicy = workspacePolicyModule as WorkspacePolicyRuntime;
+const policy = workspacePolicy.default ?? workspacePolicy;
+const {
   isPastLateThreshold,
   normalizeWorkspacePolicyInput,
   shouldRequireAttendanceReason,
   shouldRequireManagerApproval,
-} from "../src/lib/workspace-policy.ts";
+} = policy;
 
 test("late threshold blocks present check-in only after grace period", () => {
   assert.equal(isPastLateThreshold(9 * 60 + 10, "09:00", "17:30", 15), false);

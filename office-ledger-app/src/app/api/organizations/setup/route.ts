@@ -1,1 +1,2 @@
-export { POST } from "@/app/api/workspaces/route";
+import { handleSetupOrganization } from "@/server/services/supabase-domain"
+export const POST = handleSetupOrganization

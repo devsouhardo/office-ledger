@@ -12,7 +12,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { PageHeader } from "@/components/app/ui";
 import { useWorkspaceStore, type TaskPriority, type TaskRecord, type TaskStatus } from "@/lib/workspace-store";
 

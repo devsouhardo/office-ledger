@@ -103,6 +103,27 @@ export function EmptyState({
   );
 }
 
+export function RoleLoadingState({
+  title = "Loading workspace",
+  description = "Checking your workspace role before showing the correct tools.",
+}: {
+  title?: string;
+  description?: string;
+}) {
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <PageHeader eyebrow="Workspace" title={title} description={description} />
+      <SectionCard title="Preparing view" description="This prevents owner or manager pages from briefly showing employee-only tools.">
+        <div className="space-y-3">
+          {Array.from({ length: 3 }, (_, index) => (
+            <div key={index} className="skeleton h-16 w-full rounded-3xl" />
+          ))}
+        </div>
+      </SectionCard>
+    </div>
+  );
+}
+
 const statusTone = {
   emerald: "border-emerald-200 bg-emerald-50 text-emerald-700",
   amber: "border-amber-200 bg-amber-50 text-amber-700",

@@ -169,8 +169,8 @@ export default function LandingPage() {
               src="/office1.svg"
               alt="Bright office workspace with shared desks"
             />
-            <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(10,40,45,0.85)_0%,rgba(8,35,40,0.80)_45%,rgba(3,20,25,0.60)_100%)]" />
-            <div className="relative mx-auto flex min-h-[72vh] max-w-7xl items-center px-4 py-16 sm:px-6 lg:px-8">
+            <div className="absolute inset-0 z-10 bg-[linear-gradient(90deg,rgba(10,40,45,0.58)_0%,rgba(8,35,40,0.48)_45%,rgba(3,20,25,0.30)_100%)]" />
+            <div className="relative z-20 mx-auto flex min-h-[72vh] max-w-7xl items-center px-4 py-16 sm:px-6 lg:px-8">
               <div className="max-w-3xl space-y-8 text-white">
                 <motion.div 
                   initial={{ opacity: 0, y: 20 }}

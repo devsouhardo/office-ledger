@@ -1,2 +1,1 @@
-import DailyTrackerPage from "../daily-tracker/page";
-export default DailyTrackerPage;
+export { default } from "../daily-tracker/page"

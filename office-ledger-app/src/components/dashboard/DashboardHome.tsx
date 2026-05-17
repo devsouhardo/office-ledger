@@ -3,19 +3,22 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Inbox,
+  KeyRound,
   Megaphone,
   MessageSquareShare,
   MessageSquareWarning,
   Monitor,
   MoreHorizontal,
+  RefreshCw,
   ShieldAlert,
   User,
   Users,
@@ -891,8 +894,73 @@ function OwnerAttendanceNotice() {
   );
 }
 
+function ManagerInviteCodeCard({
+  inviteCode,
+  canRefresh,
+  onRefresh,
+}: {
+  inviteCode: string;
+  canRefresh: boolean;
+  onRefresh: () => Promise<string | null>;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const code = inviteCode && inviteCode !== "______" ? inviteCode : "______";
+
+  const copyCode = async () => {
+    if (code === "______") return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const refreshCode = async () => {
+    if (!canRefresh || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  return (
+    <section className="surface-card flex min-h-[190px] flex-col gap-3 px-4 py-4 sm:min-h-[220px] sm:p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[8px] font-bold uppercase leading-3 tracking-[0.22em] text-teal-700">Joining code</p>
+          <h2 className="mt-1 font-display text-[16px] leading-5 tracking-[-0.02em] text-slate-900">Invite employees</h2>
+          <p className="mt-1 max-w-[260px] text-[11px] leading-[15px] text-slate-500">Share this code with employees so they can request access to this workspace.</p>
+        </div>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#d7efeb] text-[#004b3e]">
+          <KeyRound className="h-4 w-4" />
+        </span>
+      </div>
+
+      <div className="rounded-2xl border border-dashed border-teal-300 bg-teal-50/60 px-3 py-2 text-center">
+        <p className="font-mono text-[18px] font-black leading-6 tracking-[0.2em] text-[#004b3e]">{code}</p>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="cta-primary !h-9 flex-1 justify-center !px-3 !py-0 !text-xs" disabled={code === "______"} onClick={copyCode}>
+          <Copy className="h-3 w-3" /> {copied ? "Copied" : "Copy code"}
+        </button>
+        {canRefresh ? (
+          <button type="button" className="cta-secondary !h-9 !w-9 justify-center !px-0 !py-0" disabled={refreshing} onClick={refreshCode}>
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 export default function DashboardHome() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [empCheckInBusy, setEmpCheckInBusy] = useState(false);
   const [empCheckInError, setEmpCheckInError] = useState("");
@@ -901,7 +969,7 @@ export default function DashboardHome() {
   const isOrganizationOwner = Boolean(session?.user?.isSupermanager);
 
   const currentUserName = session?.user?.name ?? "Workspace user";
-  const currentUserId = session?.user?.id ?? "guest";
+  const currentUserId = session?.user?.appUserId ?? session?.user?.id ?? "guest";
   const currentUserFullName = currentUserName.toLowerCase();
   const currentUserFirstName = currentUserName.split(" ")[0]?.toLowerCase() ?? "";
 
@@ -974,7 +1042,14 @@ export default function DashboardHome() {
 
     setSnapshot((current) => ({
       ...current,
-      attendance: [data.attendance, ...current.attendance],
+      attendance: [
+        data.attendance,
+        ...current.attendance.filter(
+          (record) =>
+            record.id !== data.attendance.id &&
+            !(record.userId === data.attendance.userId && record.date === data.attendance.date),
+        ),
+      ],
     }));
   }, [currentUserId, snapshot.attendance, today, setSnapshot]);
 
@@ -1002,6 +1077,21 @@ export default function DashboardHome() {
       complaints: [data.complaint, ...current.complaints],
     }));
   }, [setSnapshot]);
+
+  const handleRefreshInviteCode = useCallback(async () => {
+    const response = await fetch("/api/workspaces/current/refresh-invite-code", { method: "POST" });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.inviteCode) return null;
+    setSnapshot((current) => ({
+      ...current,
+      office: { ...current.office, inviteCode: data.inviteCode },
+    }));
+    return data.inviteCode as string;
+  }, [setSnapshot]);
+
+  if (sessionStatus === "loading" || !role) {
+    return <div className="min-h-[50vh]" />;
+  }
 
   /* ── Employee view ──────────────────────────────────────── */
 
@@ -1331,6 +1421,12 @@ export default function DashboardHome() {
         </div>
 
         <div className="flex flex-col gap-5">
+          <ManagerInviteCodeCard
+            inviteCode={snapshot.office.inviteCode}
+            canRefresh={isOrganizationOwner}
+            onRefresh={handleRefreshInviteCode}
+          />
+
           {isOrganizationOwner ? (
             <OwnerAttendanceNotice />
           ) : (

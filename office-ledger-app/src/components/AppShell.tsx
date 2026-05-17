@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { signOut, useSession } from "next-auth/react";
+import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -18,6 +18,7 @@ import { clearSeenNoticeIds, getUnseenNoticeIds, markNoticesSeen } from "@/lib/n
 import {
   clearSessionLifecycle,
   hasTabSessionReady,
+  isLoginPending,
   isPageReload,
   markSessionReady,
   unregisterSessionTab,
@@ -130,7 +131,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
-  const currentUserId = session?.user?.id;
+  const currentUserId = session?.user?.appUserId ?? session?.user?.id;
   const currentLocationId = session?.user?.locationId;
   const currentMembershipId = session?.user?.activeMembershipId;
   const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
@@ -157,7 +158,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
     const tabReady = hasTabSessionReady();
     if (!tabReady) {
-      if (isPageReload()) {
+      if (isPageReload() || isLoginPending()) {
         markSessionReady();
         setSessionLifecycleAccepted(true);
       } else {
@@ -376,7 +377,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (isPublicRoute) return <>{children}</>;
 
-  if (status === "loading" || !hasAcceptedSession) {
+  if (status === "loading" || !hasAcceptedSession || (status === "authenticated" && hasActiveMembership && !role)) {
     return <div className="min-h-screen bg-transparent" />;
   }
 
@@ -547,10 +548,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 {/* Profile Link */}
                 <Link href="/my-profile" className="group ml-4 flex items-center gap-3 border-l border-[#bbcac4] pl-6 transition-all hover:opacity-80">
                   <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full border-2 border-[#05c4a6] bg-[#d7efeb] transition-transform group-hover:scale-105">
-                    {session?.user?.image
-                      ? <img src={session.user.image} alt="" className="h-full w-full object-cover" />
-                      : <span className="flex h-full w-full items-center justify-center text-[14px] font-bold text-[#004b3e]">{accountName[0]?.toUpperCase()}</span>
-                    }
+                    <span className="flex h-full w-full items-center justify-center text-[14px] font-bold text-[#004b3e]">{accountName[0]?.toUpperCase()}</span>
                   </div>
                   <div className="hidden lg:block">
                     <p className="text-[14px] font-semibold leading-[17.5px] text-[#1a1c1c] transition-colors group-hover:text-[#10c6a8]">{accountName}</p>

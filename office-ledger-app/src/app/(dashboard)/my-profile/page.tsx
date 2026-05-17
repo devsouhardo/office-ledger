@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
 
 type MembershipInfo = {

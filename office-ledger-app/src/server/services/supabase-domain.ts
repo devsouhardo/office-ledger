@@ -1,0 +1,2320 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { NextResponse, type NextRequest } from "next/server"
+import { createSupabaseAdminClient } from "@/lib/supabase/admin"
+import { createSupabaseServerClient } from "@/lib/supabase/server"
+import type { AppSession } from "@/lib/use-app-session"
+
+export type AnyRecord = Record<string, any>
+
+type DomainContext = {
+  authUser: { id: string; email?: string | null; user_metadata?: AnyRecord | null }
+  appUser: AnyRecord | null
+  membership: AnyRecord | null
+  organization: AnyRecord | null
+  location: AnyRecord | null
+  isManager: boolean
+  isOwner: boolean
+  isSuperadmin: boolean
+  role: "employee" | "manager" | "superadmin" | "onboarding"
+}
+
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+type RequestLike = Request | NextRequest
+
+export function db() {
+  return createSupabaseAdminClient() as any
+}
+
+export function safeMessage(error: unknown, fallback = "Something went wrong.") {
+  return error instanceof Error ? error.message : fallback
+}
+
+export function jsonError(message: string, status = 400) {
+  return NextResponse.json({ error: message }, { status })
+}
+
+export function normalizedText(value: unknown) {
+  return typeof value === "string" ? value.trim() : ""
+}
+
+export function normalizeEmail(value: unknown) {
+  return normalizedText(value).toLowerCase()
+}
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && uuidRe.test(value)
+}
+
+export function todayKey(date = new Date()) {
+  return date.toISOString().slice(0, 10)
+}
+
+function dateKeyInTimeZone(date: Date, timeZone?: string | null) {
+  if (!timeZone) return todayKey(date)
+  try {
+    const parts = new Intl.DateTimeFormat("en", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date)
+    const get = (type: string) => parts.find((part) => part.type === type)?.value
+    const year = get("year")
+    const month = get("month")
+    const day = get("day")
+    return year && month && day ? `${year}-${month}-${day}` : todayKey(date)
+  } catch {
+    return todayKey(date)
+  }
+}
+
+function timePartsInTimeZone(date: Date, timeZone?: string | null) {
+  if (!timeZone) return { hour: date.getHours(), minute: date.getMinutes() }
+  try {
+    const parts = new Intl.DateTimeFormat("en", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(date)
+    const get = (type: string) => Number(parts.find((part) => part.type === type)?.value)
+    const hour = get("hour")
+    const minute = get("minute")
+    return {
+      hour: Number.isFinite(hour) ? hour : date.getHours(),
+      minute: Number.isFinite(minute) ? minute : date.getMinutes(),
+    }
+  } catch {
+    return { hour: date.getHours(), minute: date.getMinutes() }
+  }
+}
+
+function isUniqueConstraintError(error: unknown, constraint?: string) {
+  const record = error as AnyRecord | null
+  const message = typeof record?.message === "string" ? record.message : ""
+  const details = typeof record?.details === "string" ? record.details : ""
+  return (
+    record?.code === "23505" ||
+    message.includes("duplicate key value violates unique constraint") ||
+    (constraint ? message.includes(constraint) || details.includes(constraint) : false)
+  )
+}
+
+export function generateInviteCode() {
+  return Array.from({ length: 6 }, () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)]).join("")
+}
+
+function numberValue(value: unknown, fallback = 0) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+function positivePage(value: string | null, fallback: number) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
+}
+
+function dateDiffDays(startDate: string, endDate: string) {
+  const start = new Date(`${startDate}T00:00:00Z`).getTime()
+  const end = new Date(`${endDate}T00:00:00Z`).getTime()
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 1
+  return Math.floor((end - start) / 86400000) + 1
+}
+
+function hasText(value: unknown) {
+  return normalizedText(value).length > 0
+}
+
+function arrayUnique(values: Array<string | null | undefined>) {
+  return Array.from(new Set(values.map((value) => normalizedText(value)).filter(Boolean))).sort((a, b) => a.localeCompare(b))
+}
+
+function getUrl(req: RequestLike) {
+  return new URL(req.url)
+}
+
+function isOwner(context: DomainContext) {
+  return Boolean(context.isOwner || context.isSuperadmin)
+}
+
+function canManageTarget(context: DomainContext, target: AnyRecord) {
+  if (context.isSuperadmin) return true
+  if (!context.membership) return false
+  if (target.organization_id !== context.membership.organization_id) return false
+  if (context.isOwner) return true
+  return context.isManager && target.location_id === context.membership.location_id && target.role === "employee" && !target.is_owner
+}
+
+export async function requireContext(options: { allowPending?: boolean } = {}): Promise<any> {
+  try {
+    const supabase = await createSupabaseServerClient()
+    const { data: { user }, error } = await supabase.auth.getUser()
+
+    if (error || !user) return { ok: false, response: jsonError("Please sign in to continue.", 401) }
+
+    const admin = db()
+    const { data: appUser, error: appError } = await admin
+      .from("app_users")
+      .select("*")
+      .eq("auth_user_id", user.id)
+      .maybeSingle()
+
+    if (appError) return { ok: false, response: jsonError(appError.message, 500) }
+
+    let membership: AnyRecord | null = null
+
+    if (appUser?.active_membership_id) {
+      const { data, error: membershipError } = await admin
+        .from("memberships")
+        .select("*")
+        .eq("id", appUser.active_membership_id)
+        .maybeSingle()
+
+      if (membershipError) return { ok: false, response: jsonError(membershipError.message, 500) }
+      membership = data
+    }
+
+    if (!membership && appUser?.id) {
+      const statuses = options.allowPending ? ["active", "pending", "rejected", "deactivated"] : ["active"]
+      const { data, error: membershipError } = await admin
+        .from("memberships")
+        .select("*")
+        .eq("user_id", appUser.id)
+        .in("status", statuses)
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (membershipError) return { ok: false, response: jsonError(membershipError.message, 500) }
+      membership = data
+    }
+
+    let organization: AnyRecord | null = null
+    let location: AnyRecord | null = null
+
+    if (membership?.organization_id) {
+      const { data, error: orgError } = await admin
+        .from("organizations")
+        .select("*")
+        .eq("id", membership.organization_id)
+        .maybeSingle()
+
+      if (orgError) return { ok: false, response: jsonError(orgError.message, 500) }
+      organization = data
+    }
+
+    if (membership?.location_id) {
+      const { data, error: locationError } = await admin
+        .from("locations")
+        .select("*")
+        .eq("id", membership.location_id)
+        .maybeSingle()
+
+      if (locationError) return { ok: false, response: jsonError(locationError.message, 500) }
+      location = data
+    }
+
+    const isSuperadmin = appUser?.system_role === "superadmin"
+    const owner = Boolean(membership?.is_owner)
+    const manager = isSuperadmin || membership?.role === "manager"
+    const role: DomainContext["role"] = isSuperadmin ? "superadmin" : membership?.status === "active" ? membership.role : "onboarding"
+
+    return {
+      ok: true,
+      context: { authUser: user, appUser, membership, organization, location, isManager: manager, isOwner: owner, isSuperadmin, role },
+    }
+  } catch (error) {
+    return { ok: false, response: jsonError(safeMessage(error, "Authentication failed."), 500) }
+  }
+}
+
+export async function requireActiveContext() {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth
+  if (!auth.context.appUser?.full_name || !auth.context.appUser?.phone) return { ok: false as const, response: jsonError("Complete your profile before continuing.", 403) }
+  if (auth.context.isSuperadmin) return auth
+  if (!auth.context.membership || auth.context.membership.status !== "active") return { ok: false as const, response: jsonError("You need an active organization membership to access this feature.", 403) }
+  return auth
+}
+
+export async function requireManagerContext() {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth
+  if (!auth.context.isManager) return { ok: false as const, response: jsonError("Only managers can perform this action.", 403) }
+  return auth
+}
+
+export async function requireOwnerContext() {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth
+  if (!auth.context.isOwner && !auth.context.isSuperadmin) return { ok: false as const, response: jsonError("Only the organization owner can perform this action.", 403) }
+  return auth
+}
+
+export async function getSessionPayload(): Promise<AppSession | null> {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return null
+
+  const { authUser, appUser, membership, isOwner, role } = auth.context
+  const name = appUser?.full_name ?? authUser.user_metadata?.full_name ?? authUser.email?.split("@")[0] ?? "Workspace user"
+
+  return {
+    user: {
+      id: authUser.id,
+      appUserId: appUser?.id ?? null,
+      name,
+      email: appUser?.email ?? authUser.email ?? null,
+      phone: appUser?.phone ?? null,
+      role,
+      effectiveRole: role,
+      systemRole: appUser?.system_role ?? null,
+      activeMembershipId: membership?.status === "active" ? membership.id : null,
+      organizationId: membership?.organization_id ?? null,
+      locationId: membership?.location_id ?? null,
+      membershipStatus: membership?.status ?? null,
+      isSupermanager: isOwner,
+    },
+  }
+}
+
+export function serializeMembership(row: AnyRecord | null, user?: AnyRecord | null) {
+  if (!row) return null
+  return {
+    id: row.id,
+    _id: row.id,
+    userId: row.user_id,
+    appUserId: row.user_id,
+    authUserId: user?.auth_user_id ?? null,
+    organizationId: row.organization_id,
+    locationId: row.location_id,
+    employeeId: row.employee_id ?? "",
+    department: row.department ?? "",
+    designation: row.designation ?? "",
+    joiningDate: row.joining_date ?? "",
+    employmentType: row.is_owner ? "owner" : "full_time",
+    role: row.role,
+    status: row.status,
+    isOwner: Boolean(row.is_owner),
+    isSupermanager: Boolean(row.is_owner),
+    name: user?.full_name ?? "Workspace user",
+    fullName: user?.full_name ?? "Workspace user",
+    email: user?.email ?? "",
+    phone: user?.phone ?? "",
+    createdAt: row.created_at,
+    approvedAt: row.approved_at,
+    rejectedAt: row.rejected_at,
+    deactivatedAt: row.deactivated_at,
+  }
+}
+
+export function serializeLocation(location: AnyRecord | null, organization?: AnyRecord | null) {
+  if (!location) return null
+  return {
+    id: location.id,
+    _id: location.id,
+    organizationId: location.organization_id,
+    name: organization?.name ?? location.name,
+    workspaceName: location.name,
+    companyName: organization?.name ?? location.name,
+    billingEmail: organization?.billing_email ?? "",
+    address: location.address ?? "",
+    timezone: location.timezone ?? "Asia/Dhaka",
+    inviteCode: location.invite_code ?? "",
+    capacity: 0,
+    officeStartTime: location.office_start_time ?? "09:00",
+    officeEndTime: location.office_end_time ?? "17:00",
+    lateThresholdMinutes: location.late_threshold_minutes ?? 15,
+    weekendDays: location.weekend_days ?? [5, 6],
+    remoteDaysPerWeek: location.remote_days_per_week ?? 0,
+    remoteWorkAllowed: Boolean(location.remote_work_allowed),
+    requireManagerApproval: Boolean(location.require_remote_approval),
+    requireRemoteApproval: Boolean(location.require_remote_approval),
+    requireRemoteReason: Boolean(location.require_remote_reason),
+    requireLateReason: Boolean(location.require_late_reason),
+    paidSickLeavesPerYear: location.paid_sick_leaves_per_year ?? 0,
+    paidCasualLeavesPerYear: location.paid_casual_leaves_per_year ?? 0,
+  }
+}
+
+export async function getAppUsersById(ids: string[]): Promise<Map<string, AnyRecord>> {
+  const unique = Array.from(new Set(ids.filter(Boolean)))
+  if (unique.length === 0) return new Map<string, AnyRecord>()
+
+  const { data, error } = await db()
+    .from("app_users")
+    .select("*")
+    .in("id", unique)
+
+  if (error) throw new Error(error.message)
+  return new Map((data ?? []).map((user: AnyRecord) => [user.id, user]))
+}
+
+export async function getMembershipsForLocation(locationId: string | null | undefined, statuses = ["active"]): Promise<AnyRecord[]> {
+  if (!locationId) return []
+
+  const { data, error } = await db()
+    .from("memberships")
+    .select("*")
+    .eq("location_id", locationId)
+    .in("status", statuses)
+    .order("created_at", { ascending: true })
+
+  if (error) throw new Error(error.message)
+  const users = await getAppUsersById((data ?? []).map((m: AnyRecord) => m.user_id))
+  return ((data ?? []) as AnyRecord[]).map((m: AnyRecord) => serializeMembership(m, users.get(m.user_id)) as AnyRecord)
+}
+
+async function getRawMembershipsForLocation(locationId: string | null | undefined, statuses = ["active"]) {
+  if (!locationId) return []
+  const { data, error } = await db().from("memberships").select("*").eq("location_id", locationId).in("status", statuses).order("created_at", { ascending: true })
+  if (error) throw new Error(error.message)
+  return data ?? []
+}
+
+export async function audit(context: DomainContext, input: { action: string; targetType: string; targetId?: string | null; note?: string | null; before?: any; after?: any }) {
+  const organizationId = context.membership?.organization_id ?? context.organization?.id ?? null
+  const locationId = context.membership?.location_id ?? context.location?.id ?? null
+  if (!organizationId && !context.appUser?.id) return
+
+  await db().from("audit_logs").insert({
+    organization_id: organizationId,
+    location_id: locationId,
+    actor_membership_id: context.membership?.id ?? null,
+    actor_user_id: context.appUser?.id ?? null,
+    action: input.action,
+    target_type: input.targetType,
+    target_id: isUuid(input.targetId) ? input.targetId : null,
+    before_payload: input.before ?? null,
+    after_payload: input.after ?? null,
+    reason: normalizedText(input.note) || null,
+  })
+}
+
+export async function notifyMembers(context: DomainContext, membershipIds: string[], input: { title: string; message: string; sourceType: string; sourceId?: string | null; href?: string }) {
+  const unique = Array.from(new Set(membershipIds.filter(Boolean)))
+  if (unique.length === 0) return
+
+  const rows = unique.map((recipient) => ({
+    organization_id: context.membership?.organization_id ?? context.organization?.id,
+    location_id: context.membership?.location_id ?? context.location?.id,
+    recipient_membership_id: recipient,
+    source_type: input.sourceType,
+    source_id: isUuid(input.sourceId) ? input.sourceId : null,
+    title: input.title,
+    message: input.message,
+    href: input.href ?? null,
+  }))
+
+  await db().from("notifications").insert(rows)
+}
+
+export async function managerMembershipIds(locationId: string | null | undefined, includeOwners = true) {
+  if (!locationId) return []
+  const { data, error } = await db().from("memberships").select("id,is_owner").eq("location_id", locationId).eq("status", "active").eq("role", "manager")
+  if (error) return []
+  return (data ?? []).filter((m: AnyRecord) => includeOwners || !m.is_owner).map((m: AnyRecord) => m.id)
+}
+
+async function uniqueInviteCode() {
+  const admin = db()
+  for (let i = 0; i < 12; i += 1) {
+    const code = generateInviteCode()
+    const { data, error } = await admin.from("locations").select("id").ilike("invite_code", code).maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data) return code
+  }
+  return generateInviteCode()
+}
+
+export async function handleRegister(req: Request) {
+  try {
+    const body = await req.json()
+    const email = normalizeEmail(body.email)
+    const password = normalizedText(body.password)
+    const fullName = normalizedText(body.name ?? body.fullName)
+    const phone = normalizedText(body.phone)
+
+    if (!fullName || !email || !phone || password.length < 6) return jsonError("Full name, email, phone, and a 6 character password are required.")
+
+    const admin = db()
+    const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } })
+    if (error) throw new Error(error.message)
+
+    const userId = data.user?.id
+    if (!userId) throw new Error("Supabase did not return a user id.")
+
+    const { error: profileError } = await admin.from("app_users").upsert({ auth_user_id: userId, full_name: fullName, email, phone }, { onConflict: "auth_user_id" })
+    if (profileError) throw new Error(profileError.message)
+
+    return NextResponse.json({ ok: true })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Registration failed."), 500)
+  }
+}
+
+export async function handleCompleteProfile(req: Request) {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth.response
+
+  try {
+    const body = await req.json()
+    const fullName = normalizedText(body.fullName ?? body.name)
+    const phone = normalizedText(body.phone)
+    const email = normalizeEmail(body.email ?? auth.context.authUser.email)
+
+    if (!fullName || !phone || !email) return jsonError("Full name, email, and phone are required.")
+
+    const payload: AnyRecord = {
+      auth_user_id: auth.context.authUser.id,
+      full_name: fullName,
+      email,
+      phone,
+    }
+
+    if (auth.context.appUser?.system_role === "superadmin") payload.system_role = "superadmin"
+
+    const { error } = await db().from("app_users").upsert(payload, { onConflict: "auth_user_id" })
+    if (error) throw new Error(error.message)
+
+    return NextResponse.json({ ok: true })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to complete profile."), 500)
+  }
+}
+
+export async function handleSetupOrganization(req: Request) {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth.response
+  if (!auth.context.appUser?.id || !auth.context.appUser?.full_name || !auth.context.appUser?.phone) return jsonError("Complete your profile before creating an organization.", 403)
+
+  try {
+    const body = await req.json()
+    const companyName = normalizedText(body.companyName ?? body.name)
+    const billingEmail = normalizeEmail(body.billingEmail ?? auth.context.appUser.email ?? auth.context.authUser.email)
+    const address = normalizedText(body.address)
+    if (!companyName || !billingEmail || !address) return jsonError("Company name, billing email, and office address are required.")
+
+    const admin = db()
+    const { data: existingOpen, error: existingError } = await admin.from("memberships").select("id,status").eq("user_id", auth.context.appUser.id).in("status", ["pending", "active"]).limit(1).maybeSingle()
+    if (existingError) throw new Error(existingError.message)
+    if (existingOpen) return jsonError("You already have an open membership.", 409)
+
+    const code = await uniqueInviteCode()
+    const { data: organization, error: orgError } = await admin.from("organizations").insert({
+      name: companyName,
+      billing_email: billingEmail,
+      created_by_user_id: auth.context.appUser.id,
+    }).select("*").single()
+    if (orgError) throw new Error(orgError.message)
+
+    const { data: location, error: locationError } = await admin.from("locations").insert({
+      organization_id: organization.id,
+      name: normalizedText(body.workspaceName) || companyName,
+      address,
+      timezone: normalizedText(body.timezone) || "Asia/Dhaka",
+      office_start_time: normalizedText(body.officeStartTime) || "09:00",
+      office_end_time: normalizedText(body.officeEndTime) || "17:00",
+      weekend_days: Array.isArray(body.weekendDays) ? body.weekendDays : [5, 6],
+      late_threshold_minutes: numberValue(body.lateThresholdMinutes, 15),
+      require_late_reason: Boolean(body.requireLateReason ?? true),
+      remote_work_allowed: Boolean(body.remoteWorkAllowed ?? body.remoteWorkEnabled ?? false),
+      remote_days_per_week: numberValue(body.remoteDaysPerWeek, 0),
+      require_remote_approval: Boolean(body.requireManagerApproval ?? true),
+      require_remote_reason: Boolean(body.requireRemoteReason ?? false),
+      paid_sick_leaves_per_year: numberValue(body.paidSickLeavesPerYear, 0),
+      paid_casual_leaves_per_year: numberValue(body.paidCasualLeavesPerYear, 0),
+      invite_code: code,
+      is_active: true,
+    }).select("*").single()
+    if (locationError) throw new Error(locationError.message)
+
+    const { data: membership, error: membershipError } = await admin.from("memberships").insert({
+      user_id: auth.context.appUser.id,
+      organization_id: organization.id,
+      location_id: location.id,
+      role: "manager",
+      status: "active",
+      is_owner: true,
+      approved_at: new Date().toISOString(),
+      employee_id: null,
+      department: null,
+      designation: "Organization Owner",
+      joining_date: null,
+    }).select("*").single()
+    if (membershipError) throw new Error(membershipError.message)
+
+    const { error: updateError } = await admin.from("app_users").update({ active_membership_id: membership.id }).eq("id", auth.context.appUser.id)
+    if (updateError) throw new Error(updateError.message)
+
+    const nextContext: DomainContext = { ...auth.context, appUser: auth.context.appUser, membership, organization, location, isManager: true, isOwner: true, role: "manager" }
+    await audit(nextContext, { action: "organization.created", targetType: "organization", targetId: organization.id, after: organization })
+
+    const workspace = serializeLocation(location, organization)
+    return NextResponse.json({ workspace: { ...workspace, organizationId: organization.id, membershipId: membership.id, role: "manager", status: "active" } }, { status: 201 })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to create organization."), 500)
+  }
+}
+
+export async function handleCurrentMembership() {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth.response
+  const user = auth.context.appUser
+  return NextResponse.json({
+    membership: serializeMembership(auth.context.membership, user),
+    organization: auth.context.organization ? { id: auth.context.organization.id, name: auth.context.organization.name, billingEmail: auth.context.organization.billing_email } : null,
+    location: auth.context.location ? serializeLocation(auth.context.location, auth.context.organization) : null,
+  })
+}
+
+export async function handleWorkspaceCurrent(req: NextRequest) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    if (req.method === "PATCH") {
+      if (!isOwner(auth.context)) return jsonError("Only organization owners can edit office settings.", 403)
+      const body = await req.json()
+      const orgPatch: AnyRecord = {}
+      const locPatch: AnyRecord = {}
+
+      if (body.companyName ?? body.name) orgPatch.name = normalizedText(body.companyName ?? body.name)
+      if (body.billingEmail) orgPatch.billing_email = normalizeEmail(body.billingEmail)
+      if (body.address) locPatch.address = normalizedText(body.address)
+      if (body.timezone) locPatch.timezone = normalizedText(body.timezone)
+      if (body.officeStartTime) locPatch.office_start_time = normalizedText(body.officeStartTime)
+      if (body.officeEndTime) locPatch.office_end_time = normalizedText(body.officeEndTime)
+      if (Array.isArray(body.weekendDays)) locPatch.weekend_days = body.weekendDays
+      if (body.lateThresholdMinutes !== undefined) locPatch.late_threshold_minutes = numberValue(body.lateThresholdMinutes, 15)
+      if (body.remoteDaysPerWeek !== undefined) locPatch.remote_days_per_week = numberValue(body.remoteDaysPerWeek, 0)
+      if (body.remoteWorkAllowed !== undefined) locPatch.remote_work_allowed = Boolean(body.remoteWorkAllowed)
+      if (body.requireManagerApproval !== undefined) locPatch.require_remote_approval = Boolean(body.requireManagerApproval)
+      if (body.requireRemoteReason !== undefined) locPatch.require_remote_reason = Boolean(body.requireRemoteReason)
+      if (body.requireLateReason !== undefined) locPatch.require_late_reason = Boolean(body.requireLateReason)
+      if (body.paidSickLeavesPerYear !== undefined) locPatch.paid_sick_leaves_per_year = numberValue(body.paidSickLeavesPerYear, 0)
+      if (body.paidCasualLeavesPerYear !== undefined) locPatch.paid_casual_leaves_per_year = numberValue(body.paidCasualLeavesPerYear, 0)
+
+      const admin = db()
+      if (Object.keys(orgPatch).length > 0) {
+        const { error } = await admin.from("organizations").update(orgPatch).eq("id", auth.context.organization?.id)
+        if (error) throw new Error(error.message)
+      }
+      if (Object.keys(locPatch).length > 0) {
+        const { error } = await admin.from("locations").update(locPatch).eq("id", auth.context.location?.id)
+        if (error) throw new Error(error.message)
+      }
+      await audit(auth.context, { action: "settings.updated", targetType: "location", targetId: auth.context.location?.id, after: { ...orgPatch, ...locPatch } })
+    }
+
+    const { data: organization } = await db().from("organizations").select("*").eq("id", auth.context.organization?.id).maybeSingle()
+    const { data: location } = await db().from("locations").select("*").eq("id", auth.context.location?.id).maybeSingle()
+    return NextResponse.json({ workspace: serializeLocation(location, organization) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load workspace."), 500)
+  }
+}
+
+export async function handleRefreshInviteCode() {
+  const auth = await requireOwnerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const code = await uniqueInviteCode()
+    const { data, error } = await db().from("locations").update({ invite_code: code }).eq("id", auth.context.location?.id).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: "invite.regenerated", targetType: "location", targetId: data.id, note: "Invite code regenerated." })
+    return NextResponse.json({ inviteCode: data.invite_code })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to refresh invite code."), 500)
+  }
+}
+
+export async function handleJoinPreview(req: Request) {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth.response
+
+  try {
+    const body = await req.json()
+    const inviteCode = normalizedText(body.inviteCode).toUpperCase()
+    const { data: location, error } = await db().from("locations").select("*").ilike("invite_code", inviteCode).eq("is_active", true).maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!location) return jsonError("No organization found for that invite code.", 404)
+
+    const { data: organization, error: orgError } = await db().from("organizations").select("*").eq("id", location.organization_id).maybeSingle()
+    if (orgError) throw new Error(orgError.message)
+    if (!organization) return jsonError("Organization not found.", 404)
+
+    return NextResponse.json({ preview: { organizationName: organization.name, workspaceName: location.name, address: location.address ?? "" } })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to preview invite."), 500)
+  }
+}
+
+export async function handleJoinWorkspace(req: Request) {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth.response
+  if (!auth.context.appUser?.id || !auth.context.appUser?.full_name || !auth.context.appUser?.phone) return jsonError("Complete your profile before requesting workspace access.", 403)
+
+  try {
+    const body = await req.json()
+    const inviteCode = normalizedText(body.inviteCode).toUpperCase()
+    const employeeId = normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "")
+    const department = normalizedText(body.department)
+    const designation = normalizedText(body.designation)
+    if (!inviteCode || !employeeId || !department || !designation) return jsonError("Invite code, employee ID, department, and designation are required.")
+
+    const admin = db()
+    const { data: existingOpen, error: existingError } = await admin.from("memberships").select("id,status").eq("user_id", auth.context.appUser.id).in("status", ["pending", "active"]).limit(1).maybeSingle()
+    if (existingError) throw new Error(existingError.message)
+    if (existingOpen) return jsonError("You already have an open membership request.", 409)
+
+    const { data: location, error: locError } = await admin.from("locations").select("*").ilike("invite_code", inviteCode).eq("is_active", true).maybeSingle()
+    if (locError) throw new Error(locError.message)
+    if (!location) return jsonError("No organization found for that invite code.", 404)
+
+    const { data: organization, error: orgError } = await admin.from("organizations").select("*").eq("id", location.organization_id).maybeSingle()
+    if (orgError) throw new Error(orgError.message)
+    if (!organization) return jsonError("Organization not found.", 404)
+
+    const { data: membership, error: membershipError } = await admin.from("memberships").insert({
+      user_id: auth.context.appUser.id,
+      organization_id: organization.id,
+      location_id: location.id,
+      employee_id: employeeId,
+      department,
+      designation,
+      joining_date: normalizedText(body.joiningDate) || null,
+      invite_code_used: inviteCode,
+      role: "employee",
+      status: "pending",
+      is_owner: false,
+    }).select("*").single()
+    if (membershipError) {
+      if (isUniqueConstraintError(membershipError)) {
+        return jsonError("That employee ID or membership request already exists. Check your details and try again.", 409)
+      }
+      throw new Error(membershipError.message)
+    }
+
+    const managerIds = await managerMembershipIds(location.id)
+    await notifyMembers({ ...auth.context, membership, organization, location, role: "onboarding" }, managerIds, { title: "New join request", message: `${auth.context.appUser.full_name} requested access.`, sourceType: "membership", sourceId: membership.id, href: "/inbox" })
+
+    return NextResponse.json({ message: "Your join request is waiting for manager approval.", workspace: { ...serializeLocation(location, organization), organizationId: organization.id, membershipId: membership.id, role: "employee", status: "pending" } }, { status: 201 })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to request workspace access."), 500)
+  }
+}
+
+export async function handleMembershipAction(req: Request, membershipId: string) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const body = await req.json().catch(() => ({}))
+    const action = normalizedText(body.action || (req.method === "PATCH" ? "update" : ""))
+    const admin = db()
+    const { data: target, error: targetError } = await admin.from("memberships").select("*").eq("id", membershipId).maybeSingle()
+    if (targetError) throw new Error(targetError.message)
+    if (!target) return jsonError("Membership not found.", 404)
+    if (!canManageTarget(auth.context, target)) return jsonError("You do not have permission to update this member.", 403)
+
+    const patch: AnyRecord = {}
+    const now = new Date().toISOString()
+
+    if (action === "approve") {
+      patch.status = "active"
+      patch.approved_at = now
+      patch.approved_by_membership_id = auth.context.membership?.id ?? null
+    } else if (action === "reject") {
+      patch.status = "rejected"
+      patch.rejected_at = now
+      patch.rejected_by_membership_id = auth.context.membership?.id ?? null
+      patch.rejection_note = normalizedText(body.rejectionNote ?? body.note ?? body.reviewNote) || "Rejected by manager."
+    } else if (action === "deactivate") {
+      if (!isOwner(auth.context)) return jsonError("Only owners can deactivate members.", 403)
+      if (target.is_owner) {
+        const { count } = await admin.from("memberships").select("id", { count: "exact", head: true }).eq("organization_id", target.organization_id).eq("status", "active").eq("is_owner", true)
+        if ((count ?? 0) <= 1) return jsonError("The last active owner cannot be deactivated.", 409)
+      }
+      patch.status = "deactivated"
+      patch.deactivated_at = now
+      patch.deactivated_by_membership_id = auth.context.membership?.id ?? null
+      patch.deactivation_note = normalizedText(body.note) || null
+    } else if (action === "promote") {
+      if (!isOwner(auth.context)) return jsonError("Only owners can promote members.", 403)
+      patch.role = "manager"
+    } else if (action === "demote") {
+      if (!isOwner(auth.context)) return jsonError("Only owners can demote managers.", 403)
+      if (target.is_owner) return jsonError("Revoke owner access before demoting this manager.", 409)
+      patch.role = "employee"
+    } else if (action === "grant_owner") {
+      if (!isOwner(auth.context)) return jsonError("Only owners can grant owner access.", 403)
+      patch.role = "manager"
+      patch.is_owner = true
+    } else if (action === "revoke_owner") {
+      if (!isOwner(auth.context)) return jsonError("Only owners can revoke owner access.", 403)
+      const { count } = await admin.from("memberships").select("id", { count: "exact", head: true }).eq("organization_id", target.organization_id).eq("status", "active").eq("is_owner", true)
+      if ((count ?? 0) <= 1 && target.is_owner) return jsonError("The last active owner cannot lose owner access.", 409)
+      patch.is_owner = false
+    } else {
+      if (body.employeeId !== undefined) patch.employee_id = normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "") || null
+      if (body.department !== undefined) patch.department = normalizedText(body.department) || null
+      if (body.designation !== undefined) patch.designation = normalizedText(body.designation) || null
+      if (body.joiningDate !== undefined) patch.joining_date = normalizedText(body.joiningDate) || null
+    }
+
+    const { data: updated, error: updateError } = await admin.from("memberships").update(patch).eq("id", membershipId).select("*").single()
+    if (updateError) {
+      if (isUniqueConstraintError(updateError)) {
+        return jsonError("That employee ID is already assigned in this organization.", 409)
+      }
+      throw new Error(updateError.message)
+    }
+
+    if (updated.status === "active") await admin.from("app_users").update({ active_membership_id: updated.id }).eq("id", updated.user_id)
+    if (["rejected", "deactivated"].includes(updated.status)) await admin.from("app_users").update({ active_membership_id: null }).eq("id", updated.user_id).eq("active_membership_id", updated.id)
+
+    await audit(auth.context, { action: `membership.${action || "updated"}`, targetType: "membership", targetId: updated.id, before: target, after: updated, note: normalizedText(body.reviewNote ?? body.note) })
+    const users = await getAppUsersById([updated.user_id])
+    return NextResponse.json({ membership: serializeMembership(updated, users.get(updated.user_id)) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to update member."), 500)
+  }
+}
+
+
+function normalizeTaskStatus(value: unknown) {
+  const status = normalizedText(value)
+  if (["backlog", "todo", "in_progress", "done"].includes(status)) return status
+  if (status === "blocked") return "in_progress"
+  return "todo"
+}
+
+function normalizeComplaintCategory(value: unknown) {
+  const category = normalizedText(value)
+  const map: Record<string, string> = {
+    office_issue: "office",
+    hr_issue: "hr",
+    technical_issue: "technical",
+    management_issue: "general",
+  }
+  if (["general", "hr", "technical", "office", "other"].includes(category)) return category
+  return map[category] ?? "general"
+}
+
+function attendanceUiStatus(row: AnyRecord) {
+  if (!row) return "absent"
+  if (row.remote_approval_status === "pending") return "remote"
+  if (row.remote_approval_status === "rejected") return "absent"
+  if (row.check_in_mode === "remote") return "remote"
+  if (row.late_by_minutes > 0 || ["pending", "kept_late"].includes(row.late_review_status)) return "late"
+  return "present"
+}
+
+export function serializeAttendance(row: AnyRecord, user?: AnyRecord | null, membership?: AnyRecord | null) {
+  const status = attendanceUiStatus(row)
+  return {
+    id: row.id,
+    _id: row.id,
+    date: row.attendance_date,
+    userId: membership?.user_id ?? row.user_id ?? "",
+    membershipId: row.membership_id,
+    userName: user?.full_name ?? membership?.name ?? "Workspace user",
+    status,
+    remoteApprovalStatus: row.remote_approval_status ?? "not_required",
+    lateExcuseStatus: row.late_review_status ?? "not_required",
+    lateReason: row.late_reason ?? undefined,
+    checkIn: row.check_in_at,
+    checkOut: row.check_out_at,
+    note: row.remote_reason ?? row.late_reason ?? undefined,
+    managerApproved: !["pending", "rejected"].includes(row.remote_approval_status ?? "not_required"),
+    isEarlyLeave: false,
+    missingCheckoutStatus: row.missing_checkout_status ?? "not_required",
+  }
+}
+
+function calculateLateMinutes(location: AnyRecord | null, now = new Date()) {
+  if (!location?.office_start_time) return 0
+  const [hh, mm] = String(location.office_start_time).split(":").map((value) => Number(value))
+  const current = timePartsInTimeZone(now, location.timezone)
+  const startMinutes = (Number.isFinite(hh) ? hh : 9) * 60 + (Number.isFinite(mm) ? mm : 0)
+  const currentMinutes = current.hour * 60 + current.minute
+  const threshold = numberValue(location.late_threshold_minutes, 0)
+  const minutes = currentMinutes - startMinutes
+  return minutes > threshold ? minutes : 0
+}
+
+export async function handleAttendance(req: NextRequest) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  const admin = db()
+  try {
+    if (req.method === "GET") {
+      let query = admin.from("attendance_records").select("*").eq("location_id", auth.context.membership?.location_id).order("attendance_date", { ascending: false }).limit(250)
+      if (auth.context.role === "employee") query = query.eq("membership_id", auth.context.membership?.id)
+      const { data, error } = await query
+      if (error) throw new Error(error.message)
+
+      const memberships = await getRawMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
+      const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
+      const users = await getAppUsersById(memberships.map((m: AnyRecord) => m.user_id))
+      return NextResponse.json({ attendance: (data ?? []).map((row: AnyRecord) => serializeAttendance(row, users.get(mMap.get(row.membership_id)?.user_id), mMap.get(row.membership_id))) })
+    }
+
+    if (req.method === "POST") {
+      if (auth.context.isOwner) return jsonError("Organization owners are exempt from attendance tracking.", 400)
+      const body = await req.json()
+      const checkInMode = normalizedText(body.checkInType ?? body.check_in_mode).toLowerCase()
+      if (!["office", "remote"].includes(checkInMode)) return jsonError("Choose Office check-in or Remote check-in.")
+      if (checkInMode === "remote" && auth.context.location?.remote_work_allowed === false) return jsonError("Remote check-in is not enabled for this office.")
+
+      const now = new Date()
+      const attendanceDate = dateKeyInTimeZone(now, auth.context.location?.timezone)
+      const lateByMinutes = checkInMode === "office" ? calculateLateMinutes(auth.context.location, now) : 0
+      const remoteNeedsApproval = checkInMode === "remote" && auth.context.location?.require_remote_approval !== false
+      const lateNeedsReview = lateByMinutes > 0
+
+      const existingQuery = admin
+        .from("attendance_records")
+        .select("*")
+        .eq("membership_id", auth.context.membership?.id)
+        .eq("attendance_date", attendanceDate)
+
+      const { data: existing, error: existingError } = await existingQuery.maybeSingle()
+      if (existingError) throw new Error(existingError.message)
+      if (existing) {
+        return NextResponse.json({
+          attendance: serializeAttendance(existing, auth.context.appUser, auth.context.membership),
+          alreadyCheckedIn: true,
+        })
+      }
+
+      const row = {
+        organization_id: auth.context.membership?.organization_id,
+        location_id: auth.context.membership?.location_id,
+        membership_id: auth.context.membership?.id,
+        attendance_date: attendanceDate,
+        check_in_mode: checkInMode,
+        check_in_at: now.toISOString(),
+        late_by_minutes: lateByMinutes,
+        late_reason: lateNeedsReview ? normalizedText(body.lateReason ?? body.note) || null : null,
+        late_review_status: lateNeedsReview ? "pending" : "not_required",
+        remote_reason: checkInMode === "remote" ? normalizedText(body.remoteReason ?? body.note) || null : null,
+        remote_approval_status: remoteNeedsApproval ? "pending" : "not_required",
+        missing_checkout_status: "not_required",
+      }
+
+      const { data, error } = await admin.from("attendance_records").insert(row).select("*").single()
+      if (error) {
+        if (isUniqueConstraintError(error, "attendance_one_record_per_member_date")) {
+          const { data: duplicate, error: duplicateError } = await admin
+            .from("attendance_records")
+            .select("*")
+            .eq("membership_id", auth.context.membership?.id)
+            .eq("attendance_date", attendanceDate)
+            .maybeSingle()
+          if (duplicateError) throw new Error(duplicateError.message)
+          if (duplicate) {
+            return NextResponse.json({
+              attendance: serializeAttendance(duplicate, auth.context.appUser, auth.context.membership),
+              alreadyCheckedIn: true,
+            })
+          }
+        }
+        throw new Error(error.message)
+      }
+
+      if (remoteNeedsApproval || lateNeedsReview) {
+        const ids = await managerMembershipIds(auth.context.membership?.location_id)
+        await notifyMembers(auth.context, ids, { title: remoteNeedsApproval ? "Remote check-in needs review" : "Late check-in needs review", message: `${auth.context.appUser?.full_name ?? "A team member"} submitted an attendance exception.`, sourceType: remoteNeedsApproval ? "attendance_remote" : "attendance_late", sourceId: data.id, href: "/inbox" })
+      }
+
+      return NextResponse.json({ attendance: serializeAttendance(data, auth.context.appUser, auth.context.membership) }, { status: 201 })
+    }
+
+    if (req.method === "PATCH") {
+      const body = await req.json()
+      const attendanceId = normalizedText(body.attendanceId)
+      if (!attendanceId) return jsonError("Attendance id is required.")
+
+      const { data: original, error: readError } = await admin.from("attendance_records").select("*").eq("id", attendanceId).maybeSingle()
+      if (readError) throw new Error(readError.message)
+      if (!original) return jsonError("Attendance record not found.", 404)
+
+      if (body.action === "checkout" || !body.action) {
+        if (original.membership_id !== auth.context.membership?.id) return jsonError("You can only check out your own attendance.", 403)
+        const { data, error } = await admin.from("attendance_records").update({ check_out_at: new Date().toISOString(), missing_checkout_status: "not_required" }).eq("id", attendanceId).select("*").single()
+        if (error) throw new Error(error.message)
+        return NextResponse.json({ attendance: serializeAttendance(data, auth.context.appUser, auth.context.membership) })
+      }
+
+      if (!auth.context.isManager) return jsonError("Only managers can review attendance.", 403)
+      const patch: AnyRecord = {}
+      const now = new Date().toISOString()
+
+      if (body.action === "approve_remote") {
+        patch.remote_approval_status = "approved"
+        patch.remote_reviewed_by_membership_id = auth.context.membership?.id ?? null
+        patch.remote_reviewed_at = now
+      }
+      if (body.action === "reject_remote") {
+        patch.remote_approval_status = "rejected"
+        patch.remote_reviewed_by_membership_id = auth.context.membership?.id ?? null
+        patch.remote_reviewed_at = now
+        patch.remote_rejection_note = normalizedText(body.note) || "Remote work rejected."
+      }
+      if (body.action === "excuse_late") {
+        patch.late_review_status = "excused"
+        patch.late_reviewed_by_membership_id = auth.context.membership?.id ?? null
+        patch.late_reviewed_at = now
+      }
+      if (body.action === "keep_late") {
+        patch.late_review_status = "kept_late"
+        patch.late_reviewed_by_membership_id = auth.context.membership?.id ?? null
+        patch.late_reviewed_at = now
+      }
+      if (body.action === "review_missing_checkout") {
+        patch.missing_checkout_status = "reviewed"
+        patch.missing_checkout_reviewed_by_membership_id = auth.context.membership?.id ?? null
+        patch.missing_checkout_reviewed_at = now
+      }
+
+      if (Object.keys(patch).length === 0) return jsonError("Unsupported attendance action.", 400)
+      const { data, error } = await admin.from("attendance_records").update(patch).eq("id", attendanceId).select("*").single()
+      if (error) throw new Error(error.message)
+      await audit(auth.context, { action: `attendance.${body.action}`, targetType: "attendance_record", targetId: data.id, before: original, after: data, note: normalizedText(body.note) })
+      return NextResponse.json({ attendance: serializeAttendance(data) })
+    }
+
+    return jsonError("Unsupported method.", 405)
+  } catch (error) {
+    return jsonError(safeMessage(error, "Attendance action failed."), 500)
+  }
+}
+
+export async function serializeLeaveRows(context: DomainContext, scope: string | null) {
+  const admin = db()
+  let leaveQuery = admin.from("leave_requests").select("*").eq("location_id", context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
+  let halfQuery = admin.from("half_day_requests").select("*").eq("location_id", context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
+
+  if (scope !== "workspace" || !context.isManager) {
+    leaveQuery = leaveQuery.eq("requester_membership_id", context.membership?.id)
+    halfQuery = halfQuery.eq("requester_membership_id", context.membership?.id)
+  }
+
+  const [{ data: leaves, error: leaveError }, { data: halves, error: halfError }] = await Promise.all([leaveQuery, halfQuery])
+  if (leaveError) throw new Error(leaveError.message)
+  if (halfError) throw new Error(halfError.message)
+
+  const memberships = await getMembershipsForLocation(context.membership?.location_id, ["active", "pending", "deactivated"])
+  const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
+
+  const full = (leaves ?? []).map((row: AnyRecord) => ({
+    id: row.id,
+    _id: row.id,
+    membershipId: row.requester_membership_id,
+    userId: mMap.get(row.requester_membership_id)?.appUserId ?? "",
+    userName: mMap.get(row.requester_membership_id)?.name ?? "Workspace user",
+    requestKind: "full_day_leave",
+    leaveType: row.leave_type,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    requestedDays: Number(row.requested_day_count ?? dateDiffDays(row.start_date, row.end_date)),
+    reason: row.reason,
+    status: row.status,
+    isRetroactive: row.start_date < todayKey(),
+    reviewNote: row.review_note ?? row.rejection_note ?? row.cancellation_note ?? null,
+    createdAt: row.created_at,
+  }))
+
+  const half = (halves ?? []).map((row: AnyRecord) => ({
+    id: row.id,
+    _id: row.id,
+    membershipId: row.requester_membership_id,
+    userId: mMap.get(row.requester_membership_id)?.appUserId ?? "",
+    userName: mMap.get(row.requester_membership_id)?.name ?? "Workspace user",
+    requestKind: "half_day_request",
+    date: row.request_date,
+    halfDayPeriod: row.half,
+    requestedDays: 0.5,
+    affectsLeaveBalance: false,
+    reason: row.reason,
+    status: row.status,
+    reviewNote: row.review_note ?? row.rejection_note ?? row.cancellation_note ?? null,
+    createdAt: row.created_at,
+  }))
+
+  return [...full, ...half].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+}
+
+export async function handleLeaveRequests(req: NextRequest) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    if (req.method === "GET") {
+      const rows = await serializeLeaveRows(auth.context, getUrl(req).searchParams.get("scope"))
+      return NextResponse.json({ leaveRequests: rows })
+    }
+
+    const body = await req.json()
+    if (auth.context.isOwner) return jsonError("Organization owners do not need to request leave.", 400)
+
+    const kind = normalizedText(body.requestKind || (body.halfDayPeriod ? "half_day_request" : "full_day_leave"))
+    if (kind === "half_day_request") {
+      const requestDate = normalizedText(body.date)
+      const half = normalizedText(body.halfDayPeriod)
+      if (!requestDate || !["first_half", "second_half"].includes(half)) return jsonError("Date and half-day period are required.")
+
+      const { data, error } = await db().from("half_day_requests").insert({
+        organization_id: auth.context.membership?.organization_id,
+        location_id: auth.context.membership?.location_id,
+        requester_membership_id: auth.context.membership?.id,
+        request_date: requestDate,
+        half,
+        reason: normalizedText(body.reason) || "Half-day request",
+        status: "pending",
+      }).select("*").single()
+      if (error) throw new Error(error.message)
+      await notifyMembers(auth.context, await managerMembershipIds(auth.context.membership?.location_id), { title: "Half-day request", message: `${auth.context.appUser?.full_name ?? "A team member"} requested a half-day.`, sourceType: "half_day_request", sourceId: data.id, href: "/inbox" })
+      return NextResponse.json({ leaveRequest: (await serializeLeaveRows(auth.context, null)).find((row) => row.id === data.id) }, { status: 201 })
+    }
+
+    const startDate = normalizedText(body.startDate)
+    const endDate = normalizedText(body.endDate || body.startDate)
+    const leaveType = normalizedText(body.leaveType || "casual")
+    if (!startDate || !endDate || !["sick", "casual"].includes(leaveType)) return jsonError("Valid leave type, start date, and end date are required.")
+
+    const days = dateDiffDays(startDate, endDate)
+    const { data, error } = await db().from("leave_requests").insert({
+      organization_id: auth.context.membership?.organization_id,
+      location_id: auth.context.membership?.location_id,
+      requester_membership_id: auth.context.membership?.id,
+      leave_type: leaveType,
+      start_date: startDate,
+      end_date: endDate,
+      requested_day_count: days,
+      reason: normalizedText(body.reason) || "Leave request",
+      status: "pending",
+    }).select("*").single()
+    if (error) throw new Error(error.message)
+    await notifyMembers(auth.context, await managerMembershipIds(auth.context.membership?.location_id), { title: "Leave request", message: `${auth.context.appUser?.full_name ?? "A team member"} requested leave.`, sourceType: "leave_request", sourceId: data.id, href: "/inbox" })
+    return NextResponse.json({ leaveRequest: (await serializeLeaveRows(auth.context, null)).find((row) => row.id === data.id) }, { status: 201 })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to process leave request."), 500)
+  }
+}
+
+export async function handleLeaveRequestAction(req: Request, requestId: string) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const body = await req.json().catch(() => ({}))
+    const action = normalizedText(body.action)
+    const table = normalizedText(body.requestKind) === "half_day_request" ? "half_day_requests" : "leave_requests"
+    const idColumn = table === "half_day_requests" ? "requester_membership_id" : "requester_membership_id"
+
+    const admin = db()
+    const { data: original, error: readError } = await admin.from(table).select("*").eq("id", requestId).maybeSingle()
+    if (readError) throw new Error(readError.message)
+    if (!original) return jsonError("Request not found.", 404)
+
+    const targetMembershipId = original[idColumn]
+    const { data: targetMembership, error: targetError } = await admin.from("memberships").select("*").eq("id", targetMembershipId).maybeSingle()
+    if (targetError) throw new Error(targetError.message)
+    if (!targetMembership || !canManageTarget(auth.context, targetMembership)) return jsonError("You do not have permission to review this request.", 403)
+
+    const now = new Date().toISOString()
+    const patch: AnyRecord = {}
+
+    if (action === "approve") {
+      patch.status = "approved"
+      patch.reviewed_by_membership_id = auth.context.membership?.id ?? null
+      patch.reviewed_at = now
+      patch.review_note = normalizedText(body.reviewNote) || null
+    } else if (action === "reject") {
+      patch.status = "rejected"
+      patch.reviewed_by_membership_id = auth.context.membership?.id ?? null
+      patch.reviewed_at = now
+      patch.rejection_note = normalizedText(body.rejectionNote ?? body.reviewNote ?? body.note) || "Rejected by manager."
+    } else if (action === "cancel") {
+      patch.status = "cancelled"
+      patch.cancelled_by_membership_id = auth.context.membership?.id ?? null
+      patch.cancelled_at = now
+      patch.cancellation_note = normalizedText(body.cancellationNote ?? body.note) || null
+    } else {
+      return jsonError("Unsupported request action.", 400)
+    }
+
+    const { data, error } = await admin.from(table).update(patch).eq("id", requestId).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: `${table}.${patch.status}`, targetType: table, targetId: data.id, before: original, after: data, note: normalizedText(body.reviewNote ?? body.note) })
+    return NextResponse.json({ leaveRequest: data })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to review request."), 500)
+  }
+}
+
+export function serializeTask(row: AnyRecord, assignee?: AnyRecord | null, assigner?: AnyRecord | null) {
+  return {
+    id: row.id,
+    _id: row.id,
+    taskId: row.id,
+    title: row.title,
+    description: row.description ?? "",
+    status: row.status,
+    priority: row.priority,
+    deadline: row.deadline,
+    assignedToMembershipId: row.assigned_to_membership_id,
+    assignedByMembershipId: row.assigned_by_membership_id,
+    assignedToName: assignee?.name ?? "Unassigned",
+    assignedByName: assigner?.name ?? "Manager",
+    archivedAt: row.archived_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export async function handleTasks(req: NextRequest) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    if (req.method === "GET") {
+      let query = admin.from("tasks").select("*").eq("location_id", auth.context.membership?.location_id).is("archived_at", null).order("created_at", { ascending: false })
+      if (!auth.context.isManager) query = query.eq("assigned_to_membership_id", auth.context.membership?.id)
+      const { data, error } = await query
+      if (error) throw new Error(error.message)
+      const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
+      const map = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
+      return NextResponse.json({ tasks: (data ?? []).map((row: AnyRecord) => serializeTask(row, map.get(row.assigned_to_membership_id), map.get(row.assigned_by_membership_id))) })
+    }
+
+    if (!auth.context.isManager) return jsonError("Only managers can create tasks.", 403)
+    const body = await req.json()
+    const title = normalizedText(body.title)
+    if (!title) return jsonError("Task title is required.")
+    const { data, error } = await admin.from("tasks").insert({
+      organization_id: auth.context.membership?.organization_id,
+      location_id: auth.context.membership?.location_id,
+      title,
+      description: normalizedText(body.description) || null,
+      status: normalizeTaskStatus(body.status),
+      priority: normalizedText(body.priority) || "medium",
+      deadline: normalizedText(body.deadline) || null,
+      assigned_to_membership_id: isUuid(body.assignedToMembershipId ?? body.assignedTo) ? (body.assignedToMembershipId ?? body.assignedTo) : null,
+      assigned_by_membership_id: auth.context.membership?.id,
+    }).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: "task.created", targetType: "task", targetId: data.id, after: data })
+    return NextResponse.json({ task: serializeTask(data) }, { status: 201 })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to process task."), 500)
+  }
+}
+
+export async function handleTaskById(req: Request, taskId: string) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    const { data: original, error: readError } = await admin.from("tasks").select("*").eq("id", taskId).maybeSingle()
+    if (readError) throw new Error(readError.message)
+    if (!original) return jsonError("Task not found.", 404)
+    if (!auth.context.isManager && original.assigned_to_membership_id !== auth.context.membership?.id) return jsonError("You cannot update this task.", 403)
+
+    if (req.method === "DELETE") {
+      if (!auth.context.isManager) return jsonError("Only managers can archive tasks.", 403)
+      const { data, error } = await admin.from("tasks").update({ archived_at: new Date().toISOString(), archived_by_membership_id: auth.context.membership?.id }).eq("id", taskId).select("*").single()
+      if (error) throw new Error(error.message)
+      await audit(auth.context, { action: "task.archived", targetType: "task", targetId: data.id, before: original, after: data })
+      return NextResponse.json({ task: serializeTask(data) })
+    }
+
+    const body = await req.json()
+    const patch: AnyRecord = {}
+    if (body.title !== undefined && auth.context.isManager) patch.title = normalizedText(body.title)
+    if (body.description !== undefined && auth.context.isManager) patch.description = normalizedText(body.description) || null
+    if (body.priority !== undefined && auth.context.isManager) patch.priority = normalizedText(body.priority)
+    if (body.deadline !== undefined && auth.context.isManager) patch.deadline = normalizedText(body.deadline) || null
+    if (body.assignedToMembershipId !== undefined && auth.context.isManager) patch.assigned_to_membership_id = isUuid(body.assignedToMembershipId) ? body.assignedToMembershipId : null
+    if (body.status !== undefined) patch.status = normalizeTaskStatus(body.status)
+
+    const { data, error } = await admin.from("tasks").update(patch).eq("id", taskId).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: "task.updated", targetType: "task", targetId: data.id, before: original, after: data })
+    return NextResponse.json({ task: serializeTask(data) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to update task."), 500)
+  }
+}
+
+export function serializeMeeting(row: AnyRecord) {
+  return {
+    id: row.id,
+    _id: row.id,
+    meetingId: row.id,
+    title: row.title,
+    date: row.meeting_date,
+    meetingDate: row.meeting_date,
+    startTime: row.start_time,
+    endTime: row.end_time,
+    description: row.description ?? "",
+    meetingLink: row.meeting_link ?? "",
+    status: row.status,
+    cancelledAt: row.cancelled_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export async function handleMeetings(req: NextRequest) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    if (req.method === "GET") {
+      const { data, error } = await admin.from("meetings").select("*").eq("location_id", auth.context.membership?.location_id).order("meeting_date", { ascending: false }).limit(250)
+      if (error) throw new Error(error.message)
+      return NextResponse.json({ meetings: (data ?? []).map(serializeMeeting) })
+    }
+
+    if (!auth.context.isManager) return jsonError("Only managers can create meetings.", 403)
+    const body = await req.json()
+    const title = normalizedText(body.title)
+    const meetingDate = normalizedText(body.date ?? body.meetingDate)
+    const startTime = normalizedText(body.startTime)
+    const endTime = normalizedText(body.endTime)
+    if (!title || !meetingDate || !startTime || !endTime) return jsonError("Title, date, start time, and end time are required.")
+
+    const { data, error } = await admin.from("meetings").insert({
+      organization_id: auth.context.membership?.organization_id,
+      location_id: auth.context.membership?.location_id,
+      created_by_membership_id: auth.context.membership?.id,
+      title,
+      meeting_date: meetingDate,
+      start_time: startTime,
+      end_time: endTime,
+      description: normalizedText(body.description) || null,
+      meeting_link: normalizedText(body.meetingLink) || null,
+      status: "scheduled",
+    }).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: "meeting.created", targetType: "meeting", targetId: data.id, after: data })
+    return NextResponse.json({ meeting: serializeMeeting(data) }, { status: 201 })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to process meeting."), 500)
+  }
+}
+
+export async function handleMeetingById(req: Request, meetingId: string) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    const { data: original, error: readError } = await admin.from("meetings").select("*").eq("id", meetingId).maybeSingle()
+    if (readError) throw new Error(readError.message)
+    if (!original) return jsonError("Meeting not found.", 404)
+
+    if (req.method === "DELETE") {
+      const { data, error } = await admin.from("meetings").update({ status: "cancelled", cancelled_at: new Date().toISOString(), cancelled_by_membership_id: auth.context.membership?.id, cancellation_note: "Cancelled by manager." }).eq("id", meetingId).select("*").single()
+      if (error) throw new Error(error.message)
+      await audit(auth.context, { action: "meeting.cancelled", targetType: "meeting", targetId: data.id, before: original, after: data })
+      return NextResponse.json({ meeting: serializeMeeting(data) })
+    }
+
+    const body = await req.json()
+    const patch: AnyRecord = {}
+    if (body.title !== undefined) patch.title = normalizedText(body.title)
+    if (body.date !== undefined || body.meetingDate !== undefined) patch.meeting_date = normalizedText(body.date ?? body.meetingDate)
+    if (body.startTime !== undefined) patch.start_time = normalizedText(body.startTime)
+    if (body.endTime !== undefined) patch.end_time = normalizedText(body.endTime)
+    if (body.description !== undefined) patch.description = normalizedText(body.description) || null
+    if (body.meetingLink !== undefined) patch.meeting_link = normalizedText(body.meetingLink) || null
+
+    const { data, error } = await admin.from("meetings").update(patch).eq("id", meetingId).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: "meeting.updated", targetType: "meeting", targetId: data.id, before: original, after: data })
+    return NextResponse.json({ meeting: serializeMeeting(data) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to update meeting."), 500)
+  }
+}
+
+export function serializeAnnouncement(row: AnyRecord) {
+  return {
+    id: row.id,
+    _id: row.id,
+    noticeId: row.id,
+    title: row.title,
+    content: row.content,
+    audience: row.audience,
+    department: row.department,
+    isPinned: row.is_pinned,
+    expiresAt: row.expires_at,
+    archivedAt: row.archived_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export async function handleNotices(req: NextRequest) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    if (req.method === "GET") {
+      let query = admin.from("announcements").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
+      if (!auth.context.isManager) query = query.is("archived_at", null)
+      const { data, error } = await query
+      if (error) throw new Error(error.message)
+      return NextResponse.json({ notices: (data ?? []).map(serializeAnnouncement), announcements: (data ?? []).map(serializeAnnouncement) })
+    }
+
+    if (!auth.context.isManager) return jsonError("Only managers can create announcements.", 403)
+    const body = await req.json()
+    const title = normalizedText(body.title)
+    const content = normalizedText(body.content)
+    const audience = normalizedText(body.audience) || "all"
+    if (!title || !content) return jsonError("Title and content are required.")
+
+    const { data, error } = await admin.from("announcements").insert({
+      organization_id: auth.context.membership?.organization_id,
+      location_id: auth.context.membership?.location_id,
+      created_by_membership_id: auth.context.membership?.id,
+      title,
+      content,
+      audience,
+      department: audience === "department" ? normalizedText(body.department) : null,
+      is_pinned: Boolean(body.isPinned),
+      expires_at: normalizedText(body.expiresAt) || null,
+    }).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: "announcement.created", targetType: "announcement", targetId: data.id, after: data })
+    return NextResponse.json({ notice: serializeAnnouncement(data), announcement: serializeAnnouncement(data) }, { status: 201 })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to process announcement."), 500)
+  }
+}
+
+export async function handleNoticeById(req: Request, noticeId: string) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    const { data: original, error: readError } = await admin.from("announcements").select("*").eq("id", noticeId).maybeSingle()
+    if (readError) throw new Error(readError.message)
+    if (!original) return jsonError("Announcement not found.", 404)
+
+    if (req.method === "DELETE") {
+      const { data, error } = await admin.from("announcements").update({ archived_at: new Date().toISOString(), archived_by_membership_id: auth.context.membership?.id }).eq("id", noticeId).select("*").single()
+      if (error) throw new Error(error.message)
+      await audit(auth.context, { action: "announcement.archived", targetType: "announcement", targetId: data.id, before: original, after: data })
+      return NextResponse.json({ notice: serializeAnnouncement(data), announcement: serializeAnnouncement(data) })
+    }
+
+    const body = await req.json()
+    const patch: AnyRecord = {}
+    if (body.title !== undefined) patch.title = normalizedText(body.title)
+    if (body.content !== undefined) patch.content = normalizedText(body.content)
+    if (body.audience !== undefined) patch.audience = normalizedText(body.audience)
+    if (body.department !== undefined) patch.department = normalizedText(body.department) || null
+    if (body.isPinned !== undefined) patch.is_pinned = Boolean(body.isPinned)
+    if (body.expiresAt !== undefined) patch.expires_at = normalizedText(body.expiresAt) || null
+    if (body.archived === true) {
+      patch.archived_at = new Date().toISOString()
+      patch.archived_by_membership_id = auth.context.membership?.id
+    }
+
+    const { data, error } = await admin.from("announcements").update(patch).eq("id", noticeId).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: "announcement.updated", targetType: "announcement", targetId: data.id, before: original, after: data })
+    return NextResponse.json({ notice: serializeAnnouncement(data), announcement: serializeAnnouncement(data) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to update announcement."), 500)
+  }
+}
+
+export const handleAnnouncements = handleNotices
+
+function complaintUiCategory(value: unknown) {
+  const category = normalizedText(value);
+  const map: Record<string, string> = {
+    office: "office_issue",
+    hr: "hr_issue",
+    technical: "technical_issue",
+    general: "management_issue",
+    other: "management_issue",
+  };
+  return map[category] ?? "management_issue";
+}
+
+export function serializeComplaint(row: AnyRecord, reporter?: AnyRecord | null) {
+  const reporterName = row.is_anonymous ? "Anonymous" : reporter?.name ?? reporter?.full_name ?? "Workspace user";
+  return {
+    id: row.id,
+    _id: row.id,
+    complaintId: row.id,
+    title: row.title ?? "Untitled issue",
+    description: row.description ?? "",
+    category: complaintUiCategory(row.category),
+    databaseCategory: row.category,
+    isAnonymous: Boolean(row.is_anonymous),
+    status: row.status ?? "new",
+    authorLabel: reporterName,
+    reporterName,
+    createdAt: row.created_at ?? new Date().toISOString(),
+    updatedAt: row.updated_at ?? row.created_at ?? new Date().toISOString(),
+    resolutionNote: row.resolution_note ?? null,
+  }
+}
+
+export async function handleComplaints(req: Request) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    if (req.method === "GET") {
+      let query = admin.from("complaints").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
+      if (!auth.context.isManager) query = query.eq("created_by_membership_id", auth.context.membership?.id)
+      const { data, error } = await query
+      if (error) throw new Error(error.message)
+      const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
+      const map = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
+      return NextResponse.json({ complaints: (data ?? []).map((row: AnyRecord) => serializeComplaint(row, map.get(row.created_by_membership_id))) })
+    }
+
+    if (req.method === "POST") {
+      const body = await req.json()
+      const title = normalizedText(body.title)
+      const description = normalizedText(body.description)
+      if (!title || !description) return jsonError("Title and description are required.")
+
+      const { data, error } = await admin.from("complaints").insert({
+        organization_id: auth.context.membership?.organization_id,
+        location_id: auth.context.membership?.location_id,
+        created_by_membership_id: auth.context.membership?.id,
+        title,
+        description,
+        category: normalizeComplaintCategory(body.category),
+        is_anonymous: Boolean(body.isAnonymous),
+        status: "new",
+      }).select("*").single()
+      if (error) throw new Error(error.message)
+      await notifyMembers(auth.context, await managerMembershipIds(auth.context.membership?.location_id), { title: "New complaint", message: "A complaint needs review.", sourceType: "complaint", sourceId: data.id, href: "/inbox" })
+      return NextResponse.json({ complaint: serializeComplaint(data, serializeMembership(auth.context.membership, auth.context.appUser)) }, { status: 201 })
+    }
+
+    if (req.method === "PATCH") {
+      if (!auth.context.isManager) return jsonError("Only managers can review complaints.", 403)
+      const body = await req.json()
+      const complaintId = normalizedText(body.complaintId ?? body.id)
+      const status = normalizedText(body.status)
+      if (!complaintId || !["reviewing", "resolved"].includes(status)) return jsonError("Complaint id and valid status are required.")
+      const patch: AnyRecord = { status, reviewed_by_membership_id: auth.context.membership?.id, reviewed_at: new Date().toISOString() }
+      if (status === "resolved") {
+        patch.resolved_at = new Date().toISOString()
+        patch.resolution_note = normalizedText(body.resolutionNote ?? body.note) || null
+      }
+      const { data, error } = await admin.from("complaints").update(patch).eq("id", complaintId).select("*").single()
+      if (error) throw new Error(error.message)
+      await audit(auth.context, { action: "complaint.updated", targetType: "complaint", targetId: data.id, after: data })
+      return NextResponse.json({ complaint: serializeComplaint(data) })
+    }
+
+    return jsonError("Unsupported method.", 405)
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to process complaint."), 500)
+  }
+}
+
+export function serializeHoliday(row: AnyRecord) {
+  return { id: row.id, _id: row.id, date: row.holiday_date, title: row.title, note: row.note ?? "", isActive: row.is_active, createdAt: row.created_at }
+}
+
+export function serializeHolidayRequest(row: AnyRecord) {
+  return { id: row.id, _id: row.id, action: row.action, status: row.status, date: row.requested_date, title: row.requested_title, note: row.requested_note ?? "", holidayId: row.holiday_id, createdAt: row.created_at }
+}
+
+export async function handleOfficeHolidays(req: NextRequest) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    if (req.method === "GET") {
+      const { data, error } = await admin.from("office_holidays").select("*").eq("location_id", auth.context.membership?.location_id).order("holiday_date", { ascending: true })
+      if (error) throw new Error(error.message)
+      return NextResponse.json({ holidays: (data ?? []).map(serializeHoliday) })
+    }
+
+    if (!auth.context.isManager) return jsonError("Only managers can create holiday requests.", 403)
+    const body = await req.json()
+    const date = normalizedText(body.date ?? body.holidayDate)
+    const title = normalizedText(body.title)
+    if (!date || !title) return jsonError("Holiday date and title are required.")
+
+    if (isOwner(auth.context)) {
+      const { data, error } = await admin.from("office_holidays").insert({
+        organization_id: auth.context.membership?.organization_id,
+        location_id: auth.context.membership?.location_id,
+        holiday_date: date,
+        title,
+        note: normalizedText(body.note) || null,
+        created_by_membership_id: auth.context.membership?.id,
+        approved_by_membership_id: auth.context.membership?.id,
+        approved_at: new Date().toISOString(),
+        is_active: true,
+      }).select("*").single()
+      if (error) throw new Error(error.message)
+      await audit(auth.context, { action: "holiday.created", targetType: "office_holiday", targetId: data.id, after: data })
+      return NextResponse.json({ holiday: serializeHoliday(data) }, { status: 201 })
+    }
+
+    const { data, error } = await admin.from("holiday_change_requests").insert({
+      organization_id: auth.context.membership?.organization_id,
+      location_id: auth.context.membership?.location_id,
+      action: "create",
+      requested_date: date,
+      requested_title: title,
+      requested_note: normalizedText(body.note) || null,
+      requested_by_membership_id: auth.context.membership?.id,
+      status: "pending",
+    }).select("*").single()
+    if (error) throw new Error(error.message)
+    await notifyMembers(auth.context, await managerMembershipIds(auth.context.membership?.location_id), { title: "Holiday change request", message: "A holiday request needs review.", sourceType: "holiday_change_request", sourceId: data.id, href: "/inbox" })
+    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to process holiday."), 500)
+  }
+}
+
+export async function handleHolidayById(req: Request, holidayId: string) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    const { data: original, error: readError } = await admin.from("office_holidays").select("*").eq("id", holidayId).maybeSingle()
+    if (readError) throw new Error(readError.message)
+    if (!original) return jsonError("Holiday not found.", 404)
+
+    if (isOwner(auth.context)) {
+      if (req.method === "DELETE") {
+        const { data, error } = await admin.from("office_holidays").update({ is_active: false, removed_by_membership_id: auth.context.membership?.id, removed_at: new Date().toISOString() }).eq("id", holidayId).select("*").single()
+        if (error) throw new Error(error.message)
+        await audit(auth.context, { action: "holiday.removed", targetType: "office_holiday", targetId: data.id, before: original, after: data })
+        return NextResponse.json({ holiday: serializeHoliday(data) })
+      }
+      const body = await req.json()
+      const patch = { holiday_date: normalizedText(body.date ?? body.holidayDate), title: normalizedText(body.title), note: normalizedText(body.note) || null }
+      const { data, error } = await admin.from("office_holidays").update(patch).eq("id", holidayId).select("*").single()
+      if (error) throw new Error(error.message)
+      await audit(auth.context, { action: "holiday.updated", targetType: "office_holiday", targetId: data.id, before: original, after: data })
+      return NextResponse.json({ holiday: serializeHoliday(data) })
+    }
+
+    const body = req.method === "DELETE" ? {} : await req.json()
+    const action = req.method === "DELETE" ? "remove" : "edit"
+    const requestPayload: AnyRecord = {
+      organization_id: original.organization_id,
+      location_id: original.location_id,
+      holiday_id: original.id,
+      action,
+      requested_by_membership_id: auth.context.membership?.id,
+      status: "pending",
+    }
+    if (action === "edit") {
+      requestPayload.requested_date = normalizedText(body.date ?? body.holidayDate)
+      requestPayload.requested_title = normalizedText(body.title)
+      requestPayload.requested_note = normalizedText(body.note) || null
+    }
+    const { data, error } = await admin.from("holiday_change_requests").insert(requestPayload).select("*").single()
+    if (error) throw new Error(error.message)
+    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to update holiday."), 500)
+  }
+}
+
+export async function handleHolidayRequests() {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const { data, error } = await db().from("holiday_change_requests").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
+    if (error) throw new Error(error.message)
+    return NextResponse.json({ holidayRequests: (data ?? []).map(serializeHolidayRequest) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load holiday requests."), 500)
+  }
+}
+
+export async function handleHolidayRequestAction(req: Request, requestId: string) {
+  const auth = await requireOwnerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const body = await req.json().catch(() => ({}))
+    const decision = normalizedText(body.action) === "reject" ? "rejected" : "approved"
+    const admin = db()
+    const { data: request, error: readError } = await admin.from("holiday_change_requests").select("*").eq("id", requestId).maybeSingle()
+    if (readError) throw new Error(readError.message)
+    if (!request) return jsonError("Holiday request not found.", 404)
+
+    if (decision === "approved") {
+      if (request.action === "create") {
+        await admin.from("office_holidays").insert({ organization_id: request.organization_id, location_id: request.location_id, holiday_date: request.requested_date, title: request.requested_title, note: request.requested_note, created_by_membership_id: request.requested_by_membership_id, approved_by_membership_id: auth.context.membership?.id, approved_at: new Date().toISOString(), is_active: true })
+      }
+      if (request.action === "edit" && request.holiday_id) {
+        await admin.from("office_holidays").update({ holiday_date: request.requested_date, title: request.requested_title, note: request.requested_note, approved_by_membership_id: auth.context.membership?.id, approved_at: new Date().toISOString() }).eq("id", request.holiday_id)
+      }
+      if (request.action === "remove" && request.holiday_id) {
+        await admin.from("office_holidays").update({ is_active: false, removed_by_membership_id: auth.context.membership?.id, removed_at: new Date().toISOString() }).eq("id", request.holiday_id)
+      }
+    }
+
+    const patch: AnyRecord = { status: decision, reviewed_by_membership_id: auth.context.membership?.id, reviewed_at: new Date().toISOString() }
+    if (decision === "rejected") patch.rejection_note = normalizedText(body.rejectionNote ?? body.note) || "Rejected by owner."
+    const { data, error } = await admin.from("holiday_change_requests").update(patch).eq("id", requestId).select("*").single()
+    if (error) throw new Error(error.message)
+    await audit(auth.context, { action: `holiday_request.${decision}`, targetType: "holiday_change_request", targetId: data.id, before: request, after: data })
+    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to review holiday request."), 500)
+  }
+}
+
+export async function handleNotifications(req: Request) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    if (req.method === "PATCH") {
+      const body = await req.json().catch(() => ({}))
+      if (body.markAllRead) await admin.from("notifications").update({ read_at: new Date().toISOString() }).eq("recipient_membership_id", auth.context.membership?.id).is("read_at", null)
+    }
+    const { data, error } = await admin.from("notifications").select("*").eq("recipient_membership_id", auth.context.membership?.id).order("created_at", { ascending: false }).limit(100)
+    if (error) throw new Error(error.message)
+    return NextResponse.json({ notifications: data ?? [], unreadCount: (data ?? []).filter((row: AnyRecord) => !row.read_at).length })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load notifications."), 500)
+  }
+}
+
+export async function handleNotificationById(_req: Request, notificationId: string) {
+  const auth = await requireActiveContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const { data, error } = await db().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notificationId).eq("recipient_membership_id", auth.context.membership?.id).select("*").single()
+    if (error) throw new Error(error.message)
+    return NextResponse.json({ notification: data })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to update notification."), 500)
+  }
+}
+
+export async function handleInbox() {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const locationId = auth.context.membership?.location_id
+    const admin = db()
+    const [memberships, remote, late, missing, leaves, halves, holidays, complaints] = await Promise.all([
+      admin.from("memberships").select("*").eq("location_id", locationId).eq("status", "pending").order("created_at", { ascending: false }).limit(50),
+      admin.from("attendance_records").select("*").eq("location_id", locationId).eq("remote_approval_status", "pending").limit(50),
+      admin.from("attendance_records").select("*").eq("location_id", locationId).eq("late_review_status", "pending").limit(50),
+      admin.from("attendance_records").select("*").eq("location_id", locationId).eq("missing_checkout_status", "pending").limit(50),
+      admin.from("leave_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50),
+      admin.from("half_day_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50),
+      admin.from("holiday_change_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50),
+      admin.from("complaints").select("*").eq("location_id", locationId).in("status", ["new", "reviewing"]).limit(50),
+    ])
+
+    const userMap = await getAppUsersById((memberships.data ?? []).map((m: AnyRecord) => m.user_id))
+    const items = [
+      ...(memberships.data ?? []).map((m: AnyRecord) => ({ id: m.id, sourceType: "membership", title: "Join request", description: `${userMap.get(m.user_id)?.full_name ?? "A user"} wants to join as ${m.designation ?? "employee"}.`, status: m.status, createdAt: m.created_at, actions: ["approve", "reject"] })),
+      ...(remote.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_remote", title: "Remote check-in", description: "Remote attendance needs approval.", status: r.remote_approval_status, createdAt: r.created_at, actions: ["approve_remote", "reject_remote"] })),
+      ...(late.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_late", title: "Late check-in", description: "Late attendance needs review.", status: r.late_review_status, createdAt: r.created_at, actions: ["excuse_late", "keep_late"] })),
+      ...(missing.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_missing_checkout", title: "Missing checkout", description: "Missing checkout needs review.", status: r.missing_checkout_status, createdAt: r.created_at, actions: ["review_missing_checkout"] })),
+      ...(leaves.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "leave_request", title: "Leave request", description: r.reason, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"] })),
+      ...(halves.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "half_day_request", title: "Half-day request", description: r.reason, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"] })),
+      ...(holidays.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "holiday_change_request", title: "Holiday request", description: r.requested_title ?? r.action, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"] })),
+      ...(complaints.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "complaint", title: r.title, description: r.description, status: r.status, createdAt: r.created_at, actions: ["review", "resolve"] })),
+    ].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+
+    return NextResponse.json({
+      items,
+      needsDecision: items.filter((item) => ["membership", "leave_request", "half_day_request", "holiday_change_request"].includes(item.sourceType)),
+      needsReview: items.filter((item) => item.sourceType === "complaint"),
+      dailyExceptions: items.filter((item) => item.sourceType.startsWith("attendance_")),
+    })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load inbox."), 500)
+  }
+}
+
+export async function handleInboxSummary() {
+  const response = await handleInbox()
+  const data = await response.json().catch(() => ({ items: [] }))
+  return NextResponse.json({ unseenCount: data.items?.length ?? 0, total: data.items?.length ?? 0 })
+}
+
+export async function handleAuditLog() {
+  const auth = await requireOwnerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const { data, error } = await db().from("audit_logs").select("*").eq("organization_id", auth.context.membership?.organization_id).order("created_at", { ascending: false }).limit(250)
+    if (error) throw new Error(error.message)
+    return NextResponse.json({ logs: (data ?? []).map((row: AnyRecord) => ({ id: row.id, action: row.action, targetType: row.target_type, targetId: row.target_id, note: row.reason ?? "", createdAt: row.created_at, before: row.before_payload, after: row.after_payload })) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load audit log."), 500)
+  }
+}
+
+export async function handleLocations() {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+  return NextResponse.json({ locations: auth.context.location ? [serializeLocation(auth.context.location, auth.context.organization)] : [] })
+}
+
+export async function handleOrganizations() {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth.response
+  return NextResponse.json({ organizations: auth.context.organization ? [{ id: auth.context.organization.id, name: auth.context.organization.name, billingEmail: auth.context.organization.billing_email }] : [] })
+}
+
+export async function handleManagers() {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const { data, error } = await db().from("memberships").select("*").eq("location_id", auth.context.membership?.location_id).eq("role", "manager").in("status", ["active", "pending", "deactivated"]).order("created_at", { ascending: true })
+    if (error) throw new Error(error.message)
+    const users = await getAppUsersById((data ?? []).map((m: AnyRecord) => m.user_id))
+    return NextResponse.json({ managers: (data ?? []).map((m: AnyRecord) => serializeMembership(m, users.get(m.user_id))) })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load managers."), 500)
+  }
+}
+
+export async function handleProfile(req: Request) {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth.response
+  if (!auth.context.appUser) return jsonError("Complete your profile before editing it.", 403)
+
+  try {
+    const body = await req.json()
+    const patch: AnyRecord = {}
+    if (body.fullName !== undefined || body.name !== undefined) patch.full_name = normalizedText(body.fullName ?? body.name)
+    if (body.phone !== undefined) patch.phone = normalizedText(body.phone)
+    const { data, error } = await db().from("app_users").update(patch).eq("id", auth.context.appUser.id).select("*").single()
+    if (error) throw new Error(error.message)
+    return NextResponse.json({ user: data })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to update profile."), 500)
+  }
+}
+
+function paginateRows<T>(rows: T[], page: number, pageSize: number) {
+  const totalItems = rows.length
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
+  const safePage = Math.min(Math.max(1, page), totalPages)
+  const start = (safePage - 1) * pageSize
+  return { page: safePage, pageSize, totalItems, totalPages, data: rows.slice(start, start + pageSize) }
+}
+
+export async function handleMasterchart(req: NextRequest) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const url = getUrl(req)
+    const status = url.searchParams.get("status")
+    const page = positivePage(url.searchParams.get("page"), 1)
+    const pageSize = positivePage(url.searchParams.get("pageSize"), 20)
+    const search = normalizedText(url.searchParams.get("search")).toLowerCase()
+    const department = normalizedText(url.searchParams.get("department"))
+    const designation = normalizedText(url.searchParams.get("designation"))
+    const statuses = status && status !== "all" ? [status] : ["active", "pending", "rejected", "deactivated"]
+    const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, statuses)
+
+    let rows = memberships.map((m: AnyRecord) => ({
+      userId: m.appUserId,
+      membershipId: m.id,
+      employeeId: m.employeeId || "—",
+      name: m.name,
+      designation: m.designation || null,
+      department: m.department || null,
+      joiningDate: m.joiningDate || null,
+      contactNumber: m.phone || null,
+      email: m.email,
+      role: m.role,
+      status: m.status,
+      isSupermanager: m.isOwner,
+    }))
+
+    if (search) rows = rows.filter((row) => [row.name, row.email, row.employeeId, row.department, row.designation].some((value) => String(value ?? "").toLowerCase().includes(search)))
+    if (department && department !== "all") rows = rows.filter((row) => row.department === department)
+    if (designation && designation !== "all") rows = rows.filter((row) => row.designation === designation)
+
+    const paginated = paginateRows(rows, page, pageSize)
+    return NextResponse.json({
+      data: paginated.data,
+      employees: paginated.data,
+      filters: { departments: arrayUnique(rows.map((row) => row.department)), designations: arrayUnique(rows.map((row) => row.designation)) },
+      pagination: { page: paginated.page, pageSize: paginated.pageSize, totalItems: paginated.totalItems, totalPages: paginated.totalPages },
+      summary: { totalEmployees: memberships.length, filteredEmployees: rows.length },
+    })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load employees."), 500)
+  }
+}
+
+export async function handleEmployeeProfile(userId: string) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    let query = admin.from("memberships").select("*").eq("location_id", auth.context.membership?.location_id)
+    if (isUuid(userId)) query = query.or(`id.eq.${userId},user_id.eq.${userId}`)
+    const { data: member, error } = await query.limit(1).maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!member) return jsonError("Employee not found.", 404)
+
+    const users = await getAppUsersById([member.user_id])
+    const appUser = users.get(member.user_id)
+    const serializedEmployee = serializeMembership(member, appUser) as AnyRecord
+
+    const [attendanceResult, tasksResult, complaintsResult, meetingsResult] = await Promise.all([
+      admin.from("attendance_records").select("*").eq("membership_id", member.id).order("attendance_date", { ascending: false }).limit(90),
+      admin.from("tasks").select("*").eq("assigned_to_membership_id", member.id).order("created_at", { ascending: false }).limit(100),
+      admin.from("complaints").select("*").eq("created_by_membership_id", member.id).eq("is_anonymous", false).order("created_at", { ascending: false }).limit(100),
+      admin.from("meetings").select("*").eq("location_id", member.location_id).order("meeting_date", { ascending: false }).limit(50),
+    ])
+
+    if (attendanceResult.error) throw new Error(attendanceResult.error.message)
+    if (tasksResult.error) throw new Error(tasksResult.error.message)
+    if (complaintsResult.error) throw new Error(complaintsResult.error.message)
+    if (meetingsResult.error) throw new Error(meetingsResult.error.message)
+
+    const attendanceRows = (attendanceResult.data ?? []) as AnyRecord[]
+    const taskRows = (tasksResult.data ?? []) as AnyRecord[]
+    const complaintRows = (complaintsResult.data ?? []) as AnyRecord[]
+    const meetingRows = (meetingsResult.data ?? []) as AnyRecord[]
+
+    const toMinutes = (startValue: unknown, endValue: unknown) => {
+      if (!startValue || !endValue) return null
+      const start = new Date(String(startValue)).getTime()
+      const end = new Date(String(endValue)).getTime()
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
+      return Math.floor((end - start) / 60000)
+    }
+
+    const attendanceRecords = attendanceRows.map((row) => {
+      const serialized = serializeAttendance(row, appUser, member) as AnyRecord
+      const trackedMinutes = toMinutes(row.check_in_at, row.check_out_at)
+      return {
+        attendanceId: row.id,
+        date: row.attendance_date,
+        status: serialized.status,
+        checkIn: row.check_in_at ?? null,
+        checkOut: row.check_out_at ?? null,
+        note: row.remote_reason ?? row.late_reason ?? null,
+        managerApproved: Boolean(serialized.managerApproved),
+        approvalRequired: row.remote_approval_status === "pending" || row.late_review_status === "pending" || row.missing_checkout_status === "pending",
+        isEarlyLeave: false,
+        earlyLeaveReason: null,
+        trackedMinutes,
+      }
+    })
+
+    const attendanceCounts = {
+      present: 0,
+      late: 0,
+      remote: 0,
+      on_leave: 0,
+      absent: 0,
+    }
+
+    for (const row of attendanceRecords) {
+      if (row.status in attendanceCounts) {
+        attendanceCounts[row.status as keyof typeof attendanceCounts] += 1
+      }
+    }
+
+    const workingHistory = attendanceRecords
+      .filter((row) => row.trackedMinutes !== null)
+      .map((row) => ({
+        attendanceId: row.attendanceId,
+        date: row.date,
+        checkIn: row.checkIn,
+        checkOut: row.checkOut,
+        totalMinutes: row.trackedMinutes ?? 0,
+      }))
+
+    const totalMinutes = workingHistory.reduce((sum, row) => sum + row.totalMinutes, 0)
+    const completedDays = workingHistory.length
+
+    const joinedAt = member.joining_date || member.approved_at || member.created_at
+    const joinedMs = joinedAt ? new Date(String(joinedAt)).getTime() : NaN
+    const nowMs = Date.now()
+    const totalTenureDays = Number.isFinite(joinedMs) && nowMs > joinedMs ? Math.floor((nowMs - joinedMs) / 86400000) : 0
+    const monthsSinceJoined = Math.floor(totalTenureDays / 30)
+    const daysSinceJoined = totalTenureDays % 30
+
+    const taskRecords = taskRows.map((row) => serializeTask(row, serializedEmployee, auth.context.membership) as AnyRecord)
+    const complaintRecords = complaintRows.map((row) => serializeComplaint(row, appUser) as AnyRecord)
+    const meetingRecords = meetingRows.map((row) => serializeMeeting(row) as AnyRecord)
+
+    const employee = {
+      userId: serializedEmployee.userId ?? member.user_id,
+      membershipId: serializedEmployee.id ?? member.id,
+      role: member.role ?? "employee",
+      status: member.status ?? "active",
+      isSupermanager: Boolean(member.is_owner),
+      employeeId: serializedEmployee.employeeId || "—",
+      name: serializedEmployee.name || appUser?.full_name || "Workspace user",
+      email: serializedEmployee.email || appUser?.email || "",
+      contactNumber: serializedEmployee.phone || appUser?.phone || null,
+      department: serializedEmployee.department || null,
+      designation: serializedEmployee.designation || null,
+      joiningDate: serializedEmployee.joiningDate || null,
+    }
+
+    return NextResponse.json({
+      employee,
+      employment: {
+        monthsSinceJoined,
+        daysSinceJoined,
+        totalAttendanceDays: attendanceRecords.length,
+        totalAssignedTasks: taskRecords.length,
+        totalComplaints: complaintRecords.length,
+        totalMeetings: meetingRecords.length,
+      },
+      attendance: {
+        counts: attendanceCounts,
+        records: attendanceRecords,
+      },
+      workingHours: {
+        totalMinutes,
+        averageMinutesPerCompletedDay: completedDays > 0 ? Math.round(totalMinutes / completedDays) : 0,
+        completedDays,
+        mostRecentCheckIn: attendanceRecords.find((row) => row.checkIn)?.checkIn ?? null,
+        mostRecentCheckOut: attendanceRecords.find((row) => row.checkOut)?.checkOut ?? null,
+        history: workingHistory,
+      },
+      tasks: {
+        total: taskRecords.length,
+        open: taskRecords.filter((row) => row.status !== "done").length,
+        done: taskRecords.filter((row) => row.status === "done").length,
+        blocked: taskRecords.filter((row) => row.status === "blocked").length,
+        records: taskRecords,
+      },
+      complaints: {
+        total: complaintRecords.length,
+        open: complaintRecords.filter((row) => row.status === "new").length,
+        resolved: complaintRecords.filter((row) => row.status === "resolved").length,
+        reviewing: complaintRecords.filter((row) => row.status === "reviewing").length,
+        records: complaintRecords,
+      },
+      meetings: {
+        total: meetingRecords.length,
+        records: meetingRecords,
+      },
+      permissions: { canEditCompanyDetails: true, canChangeAuthority: isOwner(auth.context) },
+    })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load employee profile."), 500)
+  }
+}
+
+export async function handleDailyTracker(req: NextRequest) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const url = getUrl(req)
+    const selectedDate = url.searchParams.get("date") ?? todayKey()
+    const page = positivePage(url.searchParams.get("page"), 1)
+    const pageSize = positivePage(url.searchParams.get("pageSize"), 20)
+    const search = normalizedText(url.searchParams.get("search")).toLowerCase()
+    const selectedStatus = normalizedText(url.searchParams.get("status"))
+    const department = normalizedText(url.searchParams.get("department"))
+    const designation = normalizedText(url.searchParams.get("designation"))
+
+    const members = (await getMembershipsForLocation(auth.context.membership?.location_id, ["active"])).filter((m: AnyRecord) => !m.isOwner)
+    const { data: attendance, error } = await db().from("attendance_records").select("*").eq("location_id", auth.context.membership?.location_id).eq("attendance_date", selectedDate)
+    if (error) throw new Error(error.message)
+    const aMap = new Map<string, AnyRecord>(((attendance ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]))
+
+    let rows = members.map((m: AnyRecord) => {
+      const record = aMap.get(m.id)
+      const status = record ? attendanceUiStatus(record) : "absent"
+      return {
+        userId: m.appUserId,
+        membershipId: m.id,
+        employeeId: m.employeeId || "—",
+        name: m.name,
+        role: m.role,
+        designation: m.designation || null,
+        department: m.department || null,
+        checkIn: record?.check_in_at ?? null,
+        checkOut: record?.check_out_at ?? null,
+        status,
+        managerApproved: !["pending", "rejected"].includes(record?.remote_approval_status ?? "not_required"),
+        approvalRequired: ["pending"].includes(record?.remote_approval_status ?? "not_required"),
+        note: record?.remote_reason ?? record?.late_reason ?? null,
+        remoteApprovalStatus: record?.remote_approval_status ?? null,
+        lateExcuseStatus: record?.late_review_status ?? null,
+      }
+    })
+
+    if (search) rows = rows.filter((row) => [row.name, row.employeeId, row.department, row.designation, row.status].some((value) => String(value ?? "").toLowerCase().includes(search)))
+    if (selectedStatus && selectedStatus !== "all") rows = rows.filter((row) => row.status === selectedStatus)
+    if (department && department !== "all") rows = rows.filter((row) => row.department === department)
+    if (designation && designation !== "all") rows = rows.filter((row) => row.designation === designation)
+
+    const paginated = paginateRows(rows, page, pageSize)
+    const statusCounts = rows.reduce<Record<string, number>>((acc, row) => {
+      acc[row.status] = (acc[row.status] ?? 0) + 1
+      return acc
+    }, {})
+    const activeSessionCount = rows.filter((row) => row.checkIn && !row.checkOut).length
+    const pendingApprovalCount = rows.filter((row) => row.approvalRequired).length
+    const checkedInCount = rows.filter((row) => row.status !== "absent").length
+    const today = todayKey()
+
+    return NextResponse.json({
+      data: paginated.data,
+      rows: paginated.data,
+      employees: paginated.data,
+      departments: arrayUnique(rows.map((r) => r.department)),
+      designations: arrayUnique(rows.map((r) => r.designation)),
+      totals: {
+        expected: rows.length,
+        present: checkedInCount,
+        absent: rows.filter((r) => r.status === "absent").length,
+      },
+      filters: {
+        departments: arrayUnique(rows.map((r) => r.department)),
+        designations: arrayUnique(rows.map((r) => r.designation)),
+        selectedDate,
+        officeTimezone: auth.context.location?.timezone ?? "UTC",
+        officeEndTime: auth.context.location?.office_end_time ?? "17:00",
+        requireManagerApproval: auth.context.location?.require_remote_approval !== false,
+        isToday: selectedDate === today,
+      },
+      pagination: {
+        page: paginated.page,
+        pageSize: paginated.pageSize,
+        totalItems: paginated.totalItems,
+        totalPages: paginated.totalPages,
+      },
+      summary: {
+        totalEmployees: members.length,
+        filteredEmployees: rows.length,
+        checkedInCount,
+        pendingApprovalCount,
+        activeSessionCount,
+        statusCounts,
+      },
+    })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load daily tracker."), 500)
+  }
+}
+
+export async function handlePerformanceIndex(req: NextRequest) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const url = getUrl(req)
+    const startDate = url.searchParams.get("startDate") ?? url.searchParams.get("start") ?? todayKey(new Date(Date.now() - 30 * 86400000))
+    const endDate = url.searchParams.get("endDate") ?? url.searchParams.get("end") ?? todayKey()
+    const page = positivePage(url.searchParams.get("page"), 1)
+    const pageSize = positivePage(url.searchParams.get("pageSize"), 20)
+    const rankingMetric = (url.searchParams.get("rankingMetric") ?? "performanceIndex") as "performanceIndex" | "attendancePercentage" | "productivityIndex"
+    const search = normalizedText(url.searchParams.get("search")).toLowerCase()
+    const department = normalizedText(url.searchParams.get("department"))
+    const designation = normalizedText(url.searchParams.get("designation"))
+    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees"
+
+    const locationId = auth.context.membership?.location_id
+    const { data, error } = await db().rpc("get_performance_index", { p_location_id: locationId, p_start_date: startDate, p_end_date: endDate, p_segment: segment })
+    if (error) throw new Error(error.message)
+
+    const { data: dailyStatusData, error: dailyStatusError } = await db().rpc("get_member_day_status", {
+      p_location_id: locationId,
+      p_start_date: startDate,
+      p_end_date: endDate,
+      p_segment: segment,
+    })
+    if (dailyStatusError) throw new Error(dailyStatusError.message)
+
+    const dailyAgg = new Map<string, {
+      workedDays: number
+      absenceDays: number
+      actualNoShowDays: number
+      creditedPresenceDays: number
+      remotePendingDays: number
+      remoteRejectedDays: number
+      missingCheckoutDays: number
+    }>()
+
+    for (const daily of (dailyStatusData ?? []) as AnyRecord[]) {
+      if (!daily.membership_id || daily.day_status === "not_active") continue
+      const current = dailyAgg.get(daily.membership_id) ?? {
+        workedDays: 0,
+        absenceDays: 0,
+        actualNoShowDays: 0,
+        creditedPresenceDays: 0,
+        remotePendingDays: 0,
+        remoteRejectedDays: 0,
+        missingCheckoutDays: 0,
+      }
+      const workedFraction = Number(daily.worked_fraction ?? 0)
+      const absenceFraction = Number(daily.absence_fraction ?? 0)
+      current.workedDays += workedFraction
+      current.absenceDays += absenceFraction
+      if (workedFraction > 0) current.creditedPresenceDays += workedFraction
+      if (daily.day_status === "absent") current.actualNoShowDays += 1
+      if (daily.day_status === "remote_pending") current.remotePendingDays += 1
+      if (daily.day_status === "remote_rejected") current.remoteRejectedDays += 1
+      if (daily.day_status === "missing_checkout" || daily.missing_checkout_status === "pending") current.missingCheckoutDays += 1
+      dailyAgg.set(daily.membership_id, current)
+    }
+
+    const rawRows = (data ?? []) as AnyRecord[]
+    const memberships = await getMembershipsForLocation(locationId, ["active", "deactivated"])
+    const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
+
+    let rows = rawRows.map((row) => {
+      const member = mMap.get(row.membership_id)
+      const expectedDays = Number(row.expected_days ?? 0)
+      const daily = dailyAgg.get(row.membership_id)
+      const workedDays = Number((daily?.workedDays ?? Number(row.worked_days ?? 0)).toFixed(2))
+      const absenceDays = Number((daily?.absenceDays ?? Number(row.absent_days ?? 0)).toFixed(2))
+      const trackedHours = Number(row.tracked_minutes ?? 0) / 60
+      const expectedHours = Number(row.expected_minutes ?? 0) / 60
+      return {
+        userId: member?.appUserId ?? row.membership_id,
+        membershipId: row.membership_id,
+        employeeId: row.employee_id ?? member?.employeeId ?? "—",
+        name: row.full_name ?? member?.name ?? "Workspace user",
+        designation: row.designation ?? member?.designation ?? null,
+        department: row.department ?? member?.department ?? null,
+        joiningDate: member?.joiningDate ?? null,
+        effectiveStart: member?.approvedAt?.slice?.(0, 10) ?? null,
+        expectedWorkingDays: expectedDays,
+        dailyOfficeHours: expectedDays > 0 ? expectedHours / expectedDays : 0,
+        presentCount: workedDays,
+        lateCount: Number(row.late_days ?? 0),
+        halfDayCount: Number(row.half_days ?? 0),
+        absentCount: absenceDays,
+        noShowCount: Number(daily?.actualNoShowDays ?? 0),
+        paidLeaveCount: Number(row.approved_leave_days ?? 0),
+        sickLeaveCount: 0,
+        casualLeaveCount: 0,
+        unpaidLeaveCount: Number((daily?.remoteRejectedDays ?? 0) + (daily?.remotePendingDays ?? 0)),
+        approvedLeaves: Number(row.approved_leave_days ?? 0),
+        totalWorkingHours: Number(trackedHours.toFixed(2)),
+        attendanceScore: Number(row.attendance_score ?? 0),
+        attendancePercentage: Number(row.attendance_score ?? (expectedDays > 0 ? Number(((workedDays / expectedDays) * 100).toFixed(2)) : 100)),
+        productivityIndex: Number(row.work_time_score ?? 0),
+        performanceIndex: Number(row.final_score ?? 0),
+      }
+    })
+
+    if (search) rows = rows.filter((row) => [row.name, row.employeeId, row.department, row.designation].some((value) => String(value ?? "").toLowerCase().includes(search)))
+    if (department && department !== "all") rows = rows.filter((row) => row.department === department)
+    if (designation && designation !== "all") rows = rows.filter((row) => row.designation === designation)
+
+    rows.sort((a, b) => {
+      const key = rankingMetric === "attendancePercentage" ? "attendancePercentage" : rankingMetric === "productivityIndex" ? "productivityIndex" : "performanceIndex"
+      return Number(b[key]) - Number(a[key]) || a.name.localeCompare(b.name)
+    })
+
+    const paginated = paginateRows(rows, page, pageSize)
+    const avg = (key: keyof typeof rows[number]) => rows.length ? rows.reduce((sum, row) => sum + Number(row[key] ?? 0), 0) / rows.length : 0
+    const top = rows[0]
+
+    return NextResponse.json({
+      data: paginated.data,
+      rows: paginated.data,
+      filters: {
+        departments: arrayUnique(rows.map((row) => row.department)),
+        designations: arrayUnique(rows.map((row) => row.designation)),
+        startDate,
+        endDate,
+        officeTimezone: auth.context.location?.timezone ?? "UTC",
+        expectedWorkingDays: dateDiffDays(startDate, endDate),
+        dailyOfficeHours: 0,
+        rankingMetric,
+        generatedAt: new Date().toISOString(),
+      },
+      pagination: { page: paginated.page, pageSize: paginated.pageSize, totalItems: paginated.totalItems, totalPages: paginated.totalPages },
+      summary: {
+        totalEmployees: rawRows.length,
+        filteredEmployees: rows.length,
+        averageAttendancePercentage: Number(avg("attendancePercentage").toFixed(2)),
+        averageProductivityIndex: Number(avg("productivityIndex").toFixed(2)),
+        averagePerformanceIndex: Number(avg("performanceIndex").toFixed(2)),
+        topPerformer: top ? { name: top.name, employeeId: top.employeeId, performanceIndex: top.performanceIndex } : null,
+      },
+    })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load performance index."), 500)
+  }
+}
+
+export async function handleEodSummary(req: NextRequest) {
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const admin = db()
+    const url = getUrl(req)
+
+    if (req.method === "POST") {
+      const body = await req.json().catch(() => ({}))
+      const date = normalizedText(body.date) || todayKey()
+      const { data, error } = await admin.rpc("upsert_eod_manager_note", { p_location_id: auth.context.membership?.location_id, p_summary_date: date, p_manager_note: normalizedText(body.managerNote) })
+      if (error) throw new Error(error.message)
+      const row = Array.isArray(data) ? data[0] : data
+      return NextResponse.json({ mode: row?.is_locked ? "finalized" : "live", summary: { ...(row?.snapshot ?? {}), managerNote: row?.manager_note ?? "" }, eod: row })
+    }
+
+    const date = url.searchParams.get("date") ?? todayKey()
+    const { data, error } = await admin.rpc("get_eod_summary", { p_location_id: auth.context.membership?.location_id, p_summary_date: date })
+    if (error) throw new Error(error.message)
+    const row = Array.isArray(data) ? data[0] : data
+    return NextResponse.json({ mode: row?.is_locked ? "finalized" : "live", summary: { ...(row?.snapshot ?? row?.current_snapshot ?? {}), managerNote: row?.manager_note ?? "", finalizedAt: row?.locked_at ?? null, postLockCorrections: row?.post_lock_corrections ?? [] }, eod: row })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to process EOD summary."), 500)
+  }
+}
+
+export async function handleSuperadminProvision(req: Request) {
+  const auth = await requireContext({ allowPending: true })
+  if (!auth.ok) return auth.response
+  if (!auth.context.isSuperadmin) return jsonError("Only superadmins can provision managers.", 403)
+  return handleSetupOrganization(req)
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { useRouter } from "next/navigation";
 import { Building2, CheckCircle2, KeyRound, RefreshCw, ShieldAlert } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
@@ -134,7 +134,7 @@ export default function SetupOfficePage() {
         capacity: workspace.capacity ?? 0,
         onboardingComplete: true,
       },
-      joinedUserIds: session?.user?.id ? Array.from(new Set([...current.joinedUserIds, session.user.id])) : current.joinedUserIds,
+      joinedUserIds: session?.user?.appUserId ? Array.from(new Set([...current.joinedUserIds, session.user.appUserId])) : current.joinedUserIds,
     }));
 
     await update?.({
@@ -229,8 +229,18 @@ export default function SetupOfficePage() {
         setError(data.error || "Failed to create organization.");
       } else {
         await syncWorkspaceToClient({ ...data.workspace, role: "manager" });
-        router.push("/manager-dashboard");
-        router.refresh();
+        setState({
+          membership: {
+            id: data.workspace.membershipId,
+            role: "manager",
+            status: "active",
+            organizationId: data.workspace.organizationId,
+            locationId: data.workspace.id,
+          },
+          organization: { id: data.workspace.organizationId, name: data.workspace.companyName ?? createForm.companyName },
+          location: { id: data.workspace.id, name: data.workspace.name, address: data.workspace.address, inviteCode: data.workspace.inviteCode },
+        });
+        router.replace("/manager-dashboard");
       }
     } catch {
       setError("Failed to create organization.");

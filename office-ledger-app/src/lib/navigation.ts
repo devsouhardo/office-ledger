@@ -29,14 +29,15 @@ export interface NavigationItem {
   roles?: DashboardRole[];
 }
 
-export const AUTH_ROUTES = new Set(["/login", "/register"]);
+export const AUTH_ROUTES = new Set(["/login", "/register", "/complete-profile"]);
 export const PUBLIC_ROUTES = new Set(["/", ...AUTH_ROUTES]);
 
 export function getDashboardPathForRole(role?: string | null, hasActiveMembership = true) {
   if (!hasActiveMembership && role !== "superadmin") return "/setup-office";
   if (role === "employee") return "/employee-dashboard";
   if (role === "superadmin") return "/superadmin-dashboard";
-  return "/manager-dashboard";
+  if (role === "manager") return "/manager-dashboard";
+  return "/employee-dashboard";
 }
 
 export const DASHBOARD_NAV: NavigationItem[] = [
