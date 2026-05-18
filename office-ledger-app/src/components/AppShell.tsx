@@ -299,9 +299,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     markNoticesSeen(snapshot.notices.map((notice) => notice.id), currentUserId);
   }, [currentUserId, isPublicRoute, pathname, snapshot.notices]);
 
+  const mainRef = useRef<HTMLElement>(null);
+
   useEffect(() => {
     if (typeof window === "undefined" || isPublicRoute) return;
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    mainRef.current?.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [isPublicRoute, pathname]);
 
   // ── Notification count ─────────────────────────────────────
@@ -325,8 +327,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (status === "loading" || !hasAcceptedSession || (status === "authenticated" && hasActiveMembership && !role)) {
     return (
-      <div className="flex min-h-screen bg-[var(--color-background)]">
-        <aside className="hidden w-[var(--sidebar-width)] shrink-0 border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] lg:block">
+      <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
+        <aside className="fixed inset-y-0 left-0 z-30 hidden h-dvh w-[var(--sidebar-width)] border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] lg:flex lg:flex-col">
           <div className="p-4">
             <div className="skeleton h-7 w-32 rounded-md" />
           </div>
@@ -336,9 +338,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             ))}
           </div>
         </aside>
-        <div className="flex flex-1 flex-col">
-          <div className="skeleton h-14 w-full rounded-none" />
-          <div className="p-6 space-y-4">
+        <div className="flex min-h-0 flex-1 flex-col lg:pl-[var(--sidebar-width)]">
+          <div className="skeleton h-14 w-full shrink-0 rounded-none" />
+          <div className="min-h-0 flex-1 overflow-y-auto p-6 space-y-4">
             <div className="skeleton h-8 w-64 rounded-md" />
             <div className="skeleton h-4 w-96 rounded-md" />
             <div className="grid gap-4 sm:grid-cols-3 mt-4">
@@ -491,12 +493,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <TooltipProvider>
-      <div className="flex min-h-screen bg-[var(--color-background)]">
+      <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
 
-        {/* Desktop sidebar */}
+        {/* Desktop sidebar — fixed while page content scrolls */}
         <aside
           className={cn(
-            "relative hidden shrink-0 border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] transition-all duration-200 ease-out lg:flex lg:flex-col",
+            "fixed inset-y-0 left-0 z-30 hidden h-dvh flex-col border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] transition-[width] duration-200 ease-out lg:flex",
             collapsed ? "w-[var(--sidebar-width-collapsed)]" : "w-[var(--sidebar-width)]",
           )}
         >
@@ -511,10 +513,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </Sheet>
 
         {/* Main content */}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col transition-[padding-left] duration-200 ease-out",
+            collapsed ? "lg:pl-[var(--sidebar-width-collapsed)]" : "lg:pl-[var(--sidebar-width)]",
+          )}
+        >
 
-          {/* Header */}
-          <header className="sticky top-0 z-40 flex h-14 items-center border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 gap-3">
+          {/* Header — stays fixed above scrolling content */}
+          <header className="z-40 flex h-14 shrink-0 items-center border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 gap-3">
             {/* Mobile menu trigger */}
             <Button
               variant="ghost"
@@ -594,7 +601,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </header>
 
           {/* Page content */}
-          <main className="flex-1 px-4 py-5 pb-20 sm:px-6 lg:pb-6">
+          <main
+            ref={mainRef}
+            className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-20 sm:px-6 lg:pb-6"
+          >
             {children}
           </main>
         </div>
