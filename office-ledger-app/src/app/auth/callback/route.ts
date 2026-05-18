@@ -27,15 +27,19 @@ async function ensureAppUser(user: any) {
   const email = user.email ?? existing?.email ?? ""
   const fullName = existing?.full_name || metadataName(user) || ""
 
+  // Do not create app_users during OAuth callback when phone is missing.
+  // The live schema requires a non-blank phone number, so new OAuth users
+  // must go through /complete-profile before an app_users row is inserted.
   if (!existing) {
-    const { data, error } = await admin
-      .from("app_users")
-      .insert({ auth_user_id: user.id, email, full_name: fullName, phone: "" })
-      .select("*")
-      .single()
-
-    if (error) throw new Error(error.message)
-    return data
+    return {
+      id: null,
+      auth_user_id: user.id,
+      email,
+      full_name: fullName,
+      phone: null,
+      system_role: null,
+      active_membership_id: null,
+    }
   }
 
   const patch: Record<string, string> = {}
