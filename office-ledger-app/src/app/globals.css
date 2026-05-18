@@ -100,6 +100,92 @@
   --color-chart-5: oklch(0.52 0.22 25);
 }
 
+/* ─── Semantic CSS custom properties (guaranteed :root output) ── */
+/*
+ * Tailwind v4 @theme exposes these as CSS variables, but we also
+ * declare them directly on :root so var() always resolves — even
+ * before Turbopack HMR hot-patches the compiled stylesheet.
+ */
+:root {
+  /* Primary */
+  --color-primary-hover:   oklch(0.42 0.19 264);
+  --color-primary-muted:   oklch(0.94 0.04 264);
+  --color-primary-border:  oklch(0.82 0.09 264);
+  --color-primary-text:    oklch(0.40 0.17 264);
+
+  /* Success (emerald) */
+  --color-success:         oklch(0.50 0.14 160);
+  --color-success-foreground: oklch(0.985 0.003 160);
+  --color-success-surface: oklch(0.96 0.06 160);
+  --color-success-muted:   oklch(0.95 0.05 160);
+  --color-success-border:  oklch(0.80 0.10 160);
+  --color-success-text:    oklch(0.36 0.12 160);
+
+  /* Warning (amber) */
+  --color-warning:         oklch(0.66 0.17 75);
+  --color-warning-foreground: oklch(0.985 0.003 75);
+  --color-warning-surface: oklch(0.96 0.07 78);
+  --color-warning-muted:   oklch(0.95 0.06 78);
+  --color-warning-border:  oklch(0.82 0.12 75);
+  --color-warning-text:    oklch(0.46 0.14 75);
+
+  /* Danger (rose) */
+  --color-danger:          oklch(0.55 0.22 25);
+  --color-danger-foreground: oklch(0.985 0.003 25);
+  --color-danger-surface:  oklch(0.96 0.06 25);
+  --color-danger-muted:    oklch(0.95 0.05 25);
+  --color-danger-border:   oklch(0.82 0.12 25);
+  --color-danger-text:     oklch(0.46 0.19 25);
+
+  /* Info (sky) */
+  --color-info:            oklch(0.55 0.16 230);
+  --color-info-foreground: oklch(0.985 0.003 230);
+  --color-info-surface:    oklch(0.96 0.05 230);
+  --color-info-muted:      oklch(0.95 0.045 230);
+  --color-info-border:     oklch(0.80 0.10 230);
+  --color-info-text:       oklch(0.38 0.14 230);
+
+  /* Core palette */
+  --color-background:      oklch(0.975 0.008 264);
+  --color-foreground:      oklch(0.145 0.025 264);
+  --color-card:            oklch(1.0 0.0 0);
+  --color-card-foreground: oklch(0.145 0.025 264);
+  --color-primary:         oklch(0.47 0.19 264);
+  --color-primary-foreground: oklch(0.985 0.003 264);
+  --color-secondary:       oklch(0.95 0.008 264);
+  --color-secondary-foreground: oklch(0.32 0.04 264);
+  --color-muted:           oklch(0.94 0.008 264);
+  --color-muted-foreground: oklch(0.52 0.022 264);
+  --color-accent:          oklch(0.93 0.016 264);
+  --color-accent-foreground: oklch(0.32 0.04 264);
+  --color-border:          oklch(0.87 0.010 264);
+  --color-input:           oklch(0.87 0.010 264);
+  --color-ring:            oklch(0.47 0.19 264);
+  --color-destructive:     oklch(0.55 0.22 25);
+  --color-destructive-foreground: oklch(0.985 0.003 25);
+
+  /* Sidebar */
+  --color-sidebar:         oklch(0.985 0.012 264);
+  --color-sidebar-border:  oklch(0.87 0.012 264);
+  --color-sidebar-foreground: oklch(0.40 0.025 264);
+  --color-sidebar-foreground-muted: oklch(0.60 0.018 264);
+  --color-sidebar-active:  oklch(0.92 0.05 264);
+  --color-sidebar-active-foreground: oklch(0.42 0.20 264);
+  --color-sidebar-hover:   oklch(0.96 0.018 264);
+
+  /* Charts */
+  --color-chart-1: oklch(0.47 0.19 264);
+  --color-chart-2: oklch(0.50 0.15 160);
+  --color-chart-3: oklch(0.64 0.17 75);
+  --color-chart-4: oklch(0.52 0.16 230);
+  --color-chart-5: oklch(0.52 0.22 25);
+
+  /* Layout */
+  --sidebar-width: 240px;
+  --sidebar-width-collapsed: 56px;
+  --header-height: 56px;
+}
+
 /* ─── Base reset ─────────────────────────────────────────── */
 *,
 *::before,
