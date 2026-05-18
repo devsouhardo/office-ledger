@@ -1,16 +1,30 @@
 import Link from "next/link";
+import { cn } from "@/lib/utils";
 
-export function BrandMark({ compact = false, href = "/" }: { compact?: boolean; href?: string }) {
+export function BrandMark({
+  compact = false,
+  href = "/",
+  className,
+}: {
+  compact?: boolean;
+  href?: string;
+  className?: string;
+}) {
   return (
-    <Link href={href} className="inline-flex items-center gap-3 rounded-2xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#aaddee] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111122]">
-      <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#083344_0%,#155e75_45%,#22c55e_100%)] text-lg font-black text-white shadow-[0_18px_40px_-18px_rgba(21,94,117,0.8)]">
+    <Link
+      href={href}
+      className={cn(
+        "inline-flex items-center gap-2.5 rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-offset-2",
+        className,
+      )}
+    >
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--color-primary)] text-[10px] font-bold tracking-wider text-[var(--color-primary-foreground)]">
         OL
       </span>
       {!compact && (
         <span className="flex flex-col leading-none">
-          <span className="font-[700] tracking-[-0.04em] text-[#10c6a8]">Office Ledger</span>
-          <span className="text-xs font-semibold uppercase tracking-[0.28em] text-[#9fb3ae]">
-            Multi-office ops
+          <span className="text-sm font-semibold tracking-tight text-[var(--color-foreground)]">
+            Office Ledger
           </span>
         </span>
       )}

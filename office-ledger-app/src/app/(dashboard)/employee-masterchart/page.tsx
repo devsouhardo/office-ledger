@@ -1,3 +1,5 @@
-"use client"
-import EmployeeMasterchartClient from "@/components/dashboard/manager/EmployeeMasterchartClient"
-export default function EmployeeMasterchartPage() { return <EmployeeMasterchartClient /> }
+import { redirect } from "next/navigation"
+
+export default function EmployeeMasterchartRedirectPage() {
+  redirect("/employees")
+}

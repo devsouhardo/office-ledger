@@ -1,39 +1,54 @@
-"use client"
+"use client";
 
-import { Suspense, useState } from "react"
-import Link from "next/link"
-import { useRouter, useSearchParams } from "next/navigation"
-import { createSupabaseBrowserClient } from "@/lib/supabase/client"
-import { markSessionReady, SESSION_PENDING_LOGIN_KEY } from "@/lib/session-lifecycle"
-import { hydrateAppSession } from "@/lib/use-app-session"
+import { Suspense, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AuthLayout } from "@/components/app/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { markSessionReady, SESSION_PENDING_LOGIN_KEY } from "@/lib/session-lifecycle";
+import { hydrateAppSession } from "@/lib/use-app-session";
+
+function GoogleIcon() {
+  return (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden>
+      <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
+      <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
+      <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" fill="#FBBC05"/>
+      <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
+    </svg>
+  );
+}
 
 function LoginPageContent() {
-  const [form, setForm] = useState({ email: "", password: "" })
-  const [error, setError] = useState("")
-  const [loading, setLoading] = useState(false)
-  const router = useRouter()
-  const searchParams = useSearchParams()
-  const success = Boolean(searchParams.get("registered"))
-  const callbackError = searchParams.get("error") || ""
+  const [form, setForm] = useState({ email: "", password: "" });
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const success = Boolean(searchParams.get("registered"));
+  const callbackError = searchParams.get("error") ?? "";
 
   const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setLoading(true)
-    setError("")
+    event.preventDefault();
+    setLoading(true);
+    setError("");
     try {
-      const supabase = createSupabaseBrowserClient()
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({ email: form.email.trim(), password: form.password })
-      if (signInError) {
-        setError(signInError.message)
-        return
-      }
+      const supabase = createSupabaseBrowserClient();
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({
+        email: form.email.trim(),
+        password: form.password,
+      });
+      if (signInError) { setError(signInError.message); return; }
 
-      const accessToken = data.session?.access_token
-      const refreshToken = data.session?.refresh_token
-
+      const accessToken = data.session?.access_token;
+      const refreshToken = data.session?.refresh_token;
       if (!accessToken || !refreshToken) {
-        setError("Signed in, but the browser did not receive a valid Supabase session.")
-        return
+        setError("Signed in, but the browser did not receive a valid session.");
+        return;
       }
 
       const syncResponse = await fetch("/api/auth/sync-session", {
@@ -41,71 +56,125 @@ function LoginPageContent() {
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ access_token: accessToken, refresh_token: refreshToken }),
-      })
-
-      const session = await syncResponse.json().catch(() => null)
-
+      });
+      const session = await syncResponse.json().catch(() => null);
       if (!syncResponse.ok || !session?.user) {
-        setError(session?.error ?? "Signed in, but the server session could not be synced. Please try again.")
-        return
+        setError(session?.error ?? "Signed in, but the server session could not be synced. Please try again.");
+        return;
       }
 
-      hydrateAppSession(session)
-      markSessionReady()
+      hydrateAppSession(session);
+      markSessionReady();
 
-      if (!session.user?.phone) router.replace("/complete-profile")
-      else if (!session.user?.activeMembershipId) router.replace("/setup-office")
-      else router.replace(session.user.role === "employee" ? "/employee-dashboard" : session.user.role === "superadmin" ? "/superadmin-dashboard" : "/manager-dashboard")
-      router.refresh()
+      if (!session.user?.phone) router.replace("/complete-profile");
+      else if (!session.user?.activeMembershipId) router.replace("/setup-office");
+      else router.replace(
+        session.user.role === "employee" ? "/employee-dashboard" :
+        session.user.role === "superadmin" ? "/superadmin-dashboard" :
+        "/manager-dashboard"
+      );
+      router.refresh();
     } catch {
-      setError("Failed to sign in.")
+      setError("Failed to sign in.");
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }
+  };
 
   const signInWithGoogle = async () => {
-    setError("")
-    setLoading(true)
-    window.sessionStorage.setItem(SESSION_PENDING_LOGIN_KEY, "1")
-    const supabase = createSupabaseBrowserClient()
-    const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "")
-    const origin = configuredSiteUrl || window.location.origin
+    setError("");
+    setLoading(true);
+    window.sessionStorage.setItem(SESSION_PENDING_LOGIN_KEY, "1");
+    const supabase = createSupabaseBrowserClient();
+    const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
+    const origin = configuredSiteUrl || window.location.origin;
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: `${origin}/auth/callback?next=/complete-profile` },
-    })
+    });
     if (oauthError) {
-      window.sessionStorage.removeItem(SESSION_PENDING_LOGIN_KEY)
-      setError(oauthError.message)
-      setLoading(false)
+      window.sessionStorage.removeItem(SESSION_PENDING_LOGIN_KEY);
+      setError(oauthError.message);
+      setLoading(false);
     }
-  }
+  };
 
   return (
-    <div className="flex min-h-[80vh] items-center justify-center p-4">
-      <div className="w-full max-w-md animate-fadeInUp">
-        <div className="mb-10 text-center">
-          <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-2xl shadow-sm">🏢</div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Sign in</h1>
-          <p className="mt-2 text-slate-500">Use email and password or continue with Google.</p>
+    <AuthLayout
+      title="Welcome back"
+      description="Sign in to your Office Ledger account"
+      footer={
+        <p>
+          Don&apos;t have an account?{" "}
+          <Link href="/register" className="font-semibold text-[var(--color-primary)] hover:underline">
+            Create one
+          </Link>
+        </p>
+      }
+    >
+      {success ? (
+        <div className="mb-5 rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] px-4 py-3 text-sm text-[var(--color-success-text)]">
+          Account created. Sign in to continue.
         </div>
-        <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-xl shadow-slate-200/50">
-          {success ? <div className="mb-6 rounded-xl border border-emerald-100 bg-emerald-50 p-4 text-sm font-semibold text-emerald-700">Account created. Please sign in.</div> : null}
-          <button type="button" disabled={loading} onClick={signInWithGoogle} className="mb-5 flex w-full items-center justify-center rounded-xl border border-slate-200 bg-white py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60">{loading ? "Opening Google..." : "Continue with Google"}</button>
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <label className="input-shell"><span className="input-label">Email address</span><input required type="email" className="input-control" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
-            <label className="input-shell"><span className="input-label">Password</span><input required type="password" className="input-control" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
-            {error || callbackError ? <p className="text-xs font-bold text-rose-500">{error || callbackError}</p> : null}
-            <button disabled={loading} type="submit" className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-4 text-sm font-bold text-white shadow-lg shadow-emerald-100 transition-all hover:bg-emerald-700 disabled:opacity-60">{loading ? "Signing in..." : "Sign in"}</button>
-          </form>
-          <p className="mt-8 text-center text-sm text-slate-500">New here? <Link href="/register" className="font-bold text-slate-900 hover:text-emerald-600">Create an account</Link></p>
-        </div>
+      ) : null}
+
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full gap-2.5"
+        disabled={loading}
+        onClick={signInWithGoogle}
+      >
+        <GoogleIcon />
+        Continue with Google
+      </Button>
+
+      <div className="my-5 flex items-center gap-3">
+        <Separator className="flex-1" />
+        <span className="text-xs text-[var(--color-muted-foreground)]">or</span>
+        <Separator className="flex-1" />
       </div>
-    </div>
-  )
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="email">Email address</Label>
+          <Input
+            id="email"
+            required
+            type="email"
+            placeholder="name@company.com"
+            value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="password">Password</Label>
+          <Input
+            id="password"
+            required
+            type="password"
+            placeholder="••••••••"
+            value={form.password}
+            onChange={(e) => setForm({ ...form, password: e.target.value })}
+          />
+        </div>
+
+        {error || callbackError ? (
+          <p className="text-sm text-[var(--color-danger-text)]">{error || callbackError}</p>
+        ) : null}
+
+        <Button type="submit" className="w-full" disabled={loading}>
+          {loading ? "Signing in..." : "Sign in"}
+        </Button>
+      </form>
+    </AuthLayout>
+  );
 }
 
 export default function LoginPage() {
-  return <Suspense fallback={<div className="min-h-[80vh]" />}><LoginPageContent /></Suspense>
+  return (
+    <Suspense fallback={<div className="min-h-screen" />}>
+      <LoginPageContent />
+    </Suspense>
+  );
 }

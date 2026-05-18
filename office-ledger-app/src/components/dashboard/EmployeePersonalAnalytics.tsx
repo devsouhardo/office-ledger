@@ -1,15 +1,12 @@
 "use client";
+
 import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
+  Area, AreaChart, CartesianGrid,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { TrendingUp } from "lucide-react";
 import { SectionCard } from "@/components/app/ui";
+import { Badge } from "@/components/ui/badge";
 
 interface AttendanceEntry {
   day: string;
@@ -18,9 +15,13 @@ interface AttendanceEntry {
   status: string;
 }
 
-function EmptyChart({ message }: { message: string }) {
-  return <div className="flex h-full items-center justify-center px-6 text-center text-sm leading-6 text-slate-500">{message}</div>;
-}
+const CHART_TOOLTIP_STYLE = {
+  borderRadius: 8,
+  border: "1px solid var(--color-border)",
+  background: "var(--color-card)",
+  boxShadow: "0 4px 16px oklch(0.3 0.03 264 / 0.12)",
+  fontSize: 12,
+};
 
 export default function EmployeePersonalAnalytics({
   attendanceTrend,
@@ -30,57 +31,50 @@ export default function EmployeePersonalAnalytics({
   const hasAttendance = attendanceTrend.some((entry) => entry.logged > 0);
 
   return (
-    <>
-      <SectionCard
-        title="My attendance record"
-        description="Your own check-ins for the last seven days."
-        action={
-          <div className="inline-flex items-center gap-2 rounded-full bg-cyan-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.22em] text-cyan-700">
-            <TrendingUp className="h-3.5 w-3.5" />
-            Personal
+    <SectionCard
+      title="My attendance record"
+      description="Your check-ins for the last seven days."
+      icon={TrendingUp}
+      action={
+        <Badge variant="info" className="gap-1.5">
+          Personal
+        </Badge>
+      }
+    >
+      <div className="h-[240px] w-full min-w-0">
+        {hasAttendance ? (
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={attendanceTrend} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+              <defs>
+                <linearGradient id="personalFill" x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="5%" stopColor="var(--color-chart-2)" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="var(--color-chart-2)" stopOpacity={0.03} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }} />
+              <YAxis
+                domain={[0, 1]}
+                ticks={[0, 0.5, 1]}
+                tickFormatter={(v) => (v === 1 ? "Logged" : v === 0.5 ? "Partial" : "None")}
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }}
+                width={52}
+              />
+              <Tooltip
+                formatter={(_value, name, item) => [item.payload.status, name === "score" ? "Status" : "Record"]}
+                contentStyle={CHART_TOOLTIP_STYLE}
+              />
+              <Area type="monotone" dataKey="score" stroke="var(--color-chart-2)" strokeWidth={2.5} fill="url(#personalFill)" />
+            </AreaChart>
+          </ResponsiveContainer>
+        ) : (
+          <div className="flex h-full items-center justify-center px-6 text-center text-sm text-[var(--color-muted-foreground)]">
+            No personal attendance records yet. Check in to start building your history.
           </div>
-        }
-      >
-        <div className="h-[280px] w-full min-w-0">
-          {hasAttendance ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={attendanceTrend} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="personalAttendanceFill" x1="0" x2="0" y1="0" y2="1">
-                    <stop offset="5%" stopColor="#0891b2" stopOpacity={0.34} />
-                    <stop offset="95%" stopColor="#0891b2" stopOpacity={0.04} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: "#64748b", fontSize: 12 }} />
-                <YAxis
-                  domain={[0, 1]}
-                  ticks={[0, 0.5, 1]}
-                  tickFormatter={(value) => (value === 1 ? "Logged" : value === 0.5 ? "Partial" : "None")}
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fill: "#64748b", fontSize: 12 }}
-                />
-                <Tooltip
-                  formatter={(_value, name, item) => [
-                    item.payload.status,
-                    name === "score" ? "Status" : "Record",
-                  ]}
-                  contentStyle={{
-                    borderRadius: 16,
-                    border: "1px solid #e2e8f0",
-                    background: "rgba(255,255,255,0.96)",
-                    boxShadow: "0 18px 40px -24px rgba(15,23,42,0.45)",
-                  }}
-                />
-                <Area type="monotone" dataKey="score" stroke="#0e7490" strokeWidth={3} fill="url(#personalAttendanceFill)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          ) : (
-            <EmptyChart message="No personal attendance records are available yet. Check in from Attendance to start building your history." />
-          )}
-        </div>
-      </SectionCard>
-    </>
+        )}
+      </div>
+    </SectionCard>
   );
 }

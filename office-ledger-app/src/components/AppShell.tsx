@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import {
-  ChevronsLeft,
-  ChevronsRight,
-  Flag,
+  Bell,
+  ChevronLeft,
+  ChevronRight,
   LogOut,
   Menu,
-  Waypoints,
+  Megaphone,
+  User,
   X,
 } from "lucide-react";
 import { getDashboardNavForRole, getDashboardPathForRole, getNavigationItem, PUBLIC_ROUTES } from "@/lib/navigation";
@@ -25,7 +26,14 @@ import {
 } from "@/lib/session-lifecycle";
 import { resetWorkspaceSnapshot, useWorkspaceStore } from "@/lib/workspace-store";
 import { BrandMark } from "@/components/app/brand-mark";
-import toast from "react-hot-toast";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
 const HEADER_NAV_TARGETS = new Set(["/attendance-tracker"]);
@@ -36,9 +44,7 @@ let workspaceSyncInFlight: Promise<void> | null = null;
 let lastWorkspaceSyncAt = 0;
 
 function matchesPath(currentPath: string, href: string) {
-  if (href === "/") {
-    return currentPath === "/";
-  }
+  if (href === "/") return currentPath === "/";
   return currentPath.startsWith(href);
 }
 
@@ -74,39 +80,45 @@ function buildSidebarGroups(items: ShellNavItem[]) {
     .filter((group) => group.items.length > 0);
 }
 
-/* ── Collapsible sidebar nav item ── */
 function SidebarNavItem({
   item,
   active,
   collapsed,
   onClick,
 }: {
-  item: { href: string; label: string; description?: string; icon: React.ElementType };
+  item: ShellNavItem;
   active: boolean;
   collapsed: boolean;
   onClick?: () => void;
 }) {
   const Icon = item.icon;
-  return (
+  const content = (
     <Link
       href={item.href}
       onClick={onClick}
-      title={collapsed ? item.label : undefined}
       aria-current={active ? "page" : undefined}
-      className={`flex items-center gap-4 rounded-[8px] transition-all ${
-        collapsed ? "justify-center px-3 py-4" : "px-6 py-4"
-      } ${active ? "bg-[#10c6a8]" : "hover:bg-[#10c6a8]/10"}`}
-    >
-      <span className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center transition-all ${active ? "text-[#004b3e]" : "text-[#3c4a45]"}`}>
-        <Icon className="h-[18px] w-[18px]" />
-      </span>
-      {!collapsed && (
-        <span className={`block truncate text-[14px] font-normal leading-[20px] ${active ? "text-[#004b3e]" : "text-[#3c4a45]"}`}>
-          {item.label}
-        </span>
+      className={cn(
+        "flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm transition-all duration-150",
+        collapsed ? "justify-center px-0" : "",
+        active
+          ? "bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-active-foreground)] font-semibold shadow-sm"
+          : "text-[var(--color-sidebar-foreground)] hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-foreground)]",
       )}
+    >
+      <Icon className="h-4 w-4 shrink-0" aria-hidden />
+      {!collapsed && <span className="truncate">{item.label}</span>}
     </Link>
   );
+
+  if (collapsed) {
+    return (
+      <Tooltip delayDuration={0}>
+        <TooltipTrigger asChild>{content}</TooltipTrigger>
+        <TooltipContent side="right">{item.label}</TooltipContent>
+      </Tooltip>
+    );
+  }
+  return content;
 }
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
@@ -115,18 +127,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [collapsed, setCollapsed] = useState(() => {
-    if (typeof window === "undefined") {
-      return false;
-    }
-
-    try {
-      return localStorage.getItem(SIDEBAR_KEY) === "true";
-    } catch {
-      return false;
-    }
+    if (typeof window === "undefined") return false;
+    try { return localStorage.getItem(SIDEBAR_KEY) === "true"; } catch { return false; }
   });
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [sessionLifecycleAccepted, setSessionLifecycleAccepted] = useState(false);
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
   const role = session?.user?.effectiveRole ?? session?.user?.role;
@@ -135,11 +140,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const currentLocationId = session?.user?.locationId;
   const currentMembershipId = session?.user?.activeMembershipId;
   const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
-
   const requiresWorkspaceSetup = status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
-  const requiresWorkspaceJoin = requiresWorkspaceSetup;
-  const hasAcceptedSession =
-    status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
+  const hasAcceptedSession = status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -155,7 +157,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       setSessionLifecycleAccepted(false);
       return;
     }
-
     const tabReady = hasTabSessionReady();
     if (!tabReady) {
       if (isPageReload() || isLoginPending()) {
@@ -175,17 +176,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     }
     markSessionReady();
     setSessionLifecycleAccepted(true);
-    const handlePageHide = () => {
-      unregisterSessionTab();
-    };
+    const handlePageHide = () => { unregisterSessionTab(); };
     window.addEventListener("pagehide", handlePageHide);
-    return () => {
-      window.removeEventListener("pagehide", handlePageHide);
-    };
+    return () => { window.removeEventListener("pagehide", handlePageHide); };
   }, [isPublicRoute, router, status]);
 
   // ── Workspace sync ─────────────────────────────────────────
-
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated" || !hasAcceptedSession) return;
 
@@ -195,23 +191,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           ? current.joinedUserIds.filter((id) => id !== currentUserId)
           : current.joinedUserIds;
         const alreadyReset =
-          current.office.name === "" &&
-          current.office.address === "" &&
-          current.office.region === "" &&
-          current.office.inviteCode === "______" &&
-          !current.office.onboardingComplete &&
-          nextJoinedUserIds.length === current.joinedUserIds.length;
+          current.office.name === "" && current.office.inviteCode === "______" &&
+          !current.office.onboardingComplete && nextJoinedUserIds.length === current.joinedUserIds.length;
         if (alreadyReset) return current;
         return {
           ...current,
-          office: {
-            ...current.office,
-            name: "",
-            address: "",
-            region: "",
-            inviteCode: "______",
-            onboardingComplete: false,
-          },
+          office: { ...current.office, name: "", address: "", region: "", inviteCode: "______", onboardingComplete: false },
           joinedUserIds: nextJoinedUserIds,
         };
       });
@@ -219,20 +204,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     }
 
     let cancelled = false;
-
     const syncWorkspace = async (force = false) => {
-      if (!force && Date.now() - lastWorkspaceSyncAt < WORKSPACE_SYNC_MIN_AGE_MS) {
-        return;
-      }
-
-      if (workspaceSyncInFlight) {
-        await workspaceSyncInFlight;
-        return;
-      }
+      if (!force && Date.now() - lastWorkspaceSyncAt < WORKSPACE_SYNC_MIN_AGE_MS) return;
+      if (workspaceSyncInFlight) { await workspaceSyncInFlight; return; }
 
       workspaceSyncInFlight = (async () => {
         try {
-          const [workspaceResponse, attendanceResponse, noticesResponse, complaintsResponse, tasksResponse, meetingsResponse] = await Promise.all([
+          const [workspaceRes, attendanceRes, noticesRes, complaintsRes, tasksRes, meetingsRes] = await Promise.all([
             fetch("/api/workspaces/current", { cache: "no-store" }),
             fetch("/api/attendance", { cache: "no-store" }),
             fetch("/api/notices", { cache: "no-store" }),
@@ -240,25 +218,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             fetch("/api/tasks", { cache: "no-store" }),
             fetch("/api/meetings", { cache: "no-store" }),
           ]);
-          if (!workspaceResponse.ok) return;
-          const data = await workspaceResponse.json();
-          const attendanceData = attendanceResponse.ok ? await attendanceResponse.json() : { attendance: [] };
-          const noticesData = noticesResponse.ok ? await noticesResponse.json() : { notices: [] };
-          const complaintsData = complaintsResponse.ok ? await complaintsResponse.json() : { complaints: [] };
-          const tasksData = tasksResponse.ok ? await tasksResponse.json() : { tasks: [] };
-          const meetingsData = meetingsResponse.ok ? await meetingsResponse.json() : { meetings: [] };
+          if (!workspaceRes.ok) return;
+          const data = await workspaceRes.json();
+          const attendanceData = attendanceRes.ok ? await attendanceRes.json() : { attendance: [] };
+          const noticesData = noticesRes.ok ? await noticesRes.json() : { notices: [] };
+          const complaintsData = complaintsRes.ok ? await complaintsRes.json() : { complaints: [] };
+          const tasksData = tasksRes.ok ? await tasksRes.json() : { tasks: [] };
+          const meetingsData = meetingsRes.ok ? await meetingsRes.json() : { meetings: [] };
           if (cancelled || !data.workspace) return;
-
           setSnapshot((current) => ({
             ...current,
             office: {
               ...current.office,
-              name: data.workspace.name,
-              address: data.workspace.address,
-              region: data.workspace.address,
-              timezone: data.workspace.timezone,
-              inviteCode: data.workspace.inviteCode,
-              capacity: data.workspace.capacity ?? 0,
+              name: data.workspace.name, address: data.workspace.address,
+              region: data.workspace.address, timezone: data.workspace.timezone,
+              inviteCode: data.workspace.inviteCode, capacity: data.workspace.capacity ?? 0,
               onboardingComplete: true,
             },
             settings: {
@@ -268,13 +242,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               weekendDays: Array.isArray(data.workspace.weekendDays) ? data.workspace.weekendDays : current.settings.weekendDays,
               remoteDaysPerWeek: data.workspace.remoteDaysPerWeek ?? current.settings.remoteDaysPerWeek,
               requireManagerApproval: data.workspace.requireManagerApproval ?? current.settings.requireManagerApproval,
-              scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks)
-                ? data.workspace.scheduledBreaks
-                : current.settings.scheduledBreaks,
+              scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks) ? data.workspace.scheduledBreaks : current.settings.scheduledBreaks,
             },
-            joinedUserIds: currentUserId
-              ? Array.from(new Set([...current.joinedUserIds, currentUserId]))
-              : current.joinedUserIds,
+            joinedUserIds: currentUserId ? Array.from(new Set([...current.joinedUserIds, currentUserId])) : current.joinedUserIds,
             attendance: Array.isArray(attendanceData.attendance) ? attendanceData.attendance : current.attendance,
             meetings: Array.isArray(meetingsData.meetings) ? meetingsData.meetings : current.meetings,
             tasks: Array.isArray(tasksData.tasks) ? tasksData.tasks : current.tasks,
@@ -285,11 +255,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         } catch { return; }
       })();
 
-      try {
-        await workspaceSyncInFlight;
-      } finally {
-        workspaceSyncInFlight = null;
-      }
+      try { await workspaceSyncInFlight; } finally { workspaceSyncInFlight = null; }
     };
 
     void syncWorkspace(true);
@@ -298,15 +264,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [currentLocationId, currentUserId, hasAcceptedSession, hasWorkspaceContext, isPublicRoute, setSnapshot, status]);
 
   useEffect(() => {
-    if (!isPublicRoute && (requiresWorkspaceSetup || requiresWorkspaceJoin) && pathname !== "/setup-office") {
+    if (!isPublicRoute && (requiresWorkspaceSetup) && pathname !== "/setup-office") {
       router.replace("/setup-office");
     }
-  }, [isPublicRoute, pathname, requiresWorkspaceJoin, requiresWorkspaceSetup, router]);
+  }, [isPublicRoute, pathname, requiresWorkspaceSetup, router]);
 
-  // ── Meeting Notifications ───────────────────────────────────
-
+  // ── Meeting notifications ──────────────────────────────────
   const prevMeetingsRef = useRef(snapshot.meetings);
-
   useEffect(() => {
     if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
       Notification.requestPermission().catch(() => {});
@@ -315,28 +279,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated" || !hasAcceptedSession) return;
-    
     const prev = prevMeetingsRef.current;
     const curr = snapshot.meetings;
-
     if (prev.length > 0 && curr.length > prev.length) {
       const newMeetings = curr.filter((m) => !prev.find((p) => p.id === m.id));
       newMeetings.forEach((meeting) => {
         if (meeting.organizerId !== currentUserId) {
-          toast.success(`New meeting scheduled by ${meeting.organizerName}`, {
-            duration: 6000,
-            iconTheme: { primary: '#0ea5e9', secondary: '#fff' },
+          toast.info(`New meeting: ${meeting.title}`, {
+            description: `Scheduled by ${meeting.organizerName} at ${meeting.startTime}`,
           });
-
-          if ("Notification" in window && Notification.permission === "granted") {
-            try {
-              new Notification(`New Meeting: ${meeting.title}`, {
-                body: `${meeting.organizerName} scheduled a meeting for ${meeting.startTime}`,
-              });
-            } catch {
-              // ignore
-            }
-          }
         }
       });
     }
@@ -344,31 +295,26 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [snapshot.meetings, currentUserId, hasAcceptedSession, isPublicRoute, status]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || isPublicRoute || !currentUserId || !pathname.startsWith("/announcements") && !pathname.startsWith("/notices")) return;
+    if (typeof window === "undefined" || isPublicRoute || !currentUserId || (!pathname.startsWith("/announcements") && !pathname.startsWith("/notices"))) return;
     markNoticesSeen(snapshot.notices.map((notice) => notice.id), currentUserId);
   }, [currentUserId, isPublicRoute, pathname, snapshot.notices]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || isPublicRoute) {
-      return;
-    }
-
+    if (typeof window === "undefined" || isPublicRoute) return;
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [isPublicRoute, pathname]);
 
-
+  // ── Notification count ─────────────────────────────────────
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated" || !hasActiveMembership || !hasAcceptedSession) return;
     let cancelled = false;
     const loadNotifications = async () => {
       try {
-        const response = await fetch("/api/notifications", { cache: "no-store" });
-        if (!response.ok) return;
-        const data = await response.json();
-        if (!cancelled) setUnreadNotificationCount(Number(data.unreadCount ?? 0));
-      } catch {
-        return;
-      }
+        const res = await fetch("/api/notifications", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled) setUnreadCount(Number(data.unreadCount ?? 0));
+      } catch { return; }
     };
     void loadNotifications();
     const interval = window.setInterval(() => { void loadNotifications(); }, 30000);
@@ -378,27 +324,51 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   if (isPublicRoute) return <>{children}</>;
 
   if (status === "loading" || !hasAcceptedSession || (status === "authenticated" && hasActiveMembership && !role)) {
-    return <div className="min-h-screen bg-transparent" />;
+    return (
+      <div className="flex min-h-screen bg-[var(--color-background)]">
+        <aside className="hidden w-[var(--sidebar-width)] shrink-0 border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] lg:block">
+          <div className="p-4">
+            <div className="skeleton h-7 w-32 rounded-md" />
+          </div>
+          <div className="mt-4 space-y-1 px-3">
+            {Array.from({ length: 8 }, (_, i) => (
+              <div key={i} className="skeleton h-8 w-full rounded-md" />
+            ))}
+          </div>
+        </aside>
+        <div className="flex flex-1 flex-col">
+          <div className="skeleton h-14 w-full rounded-none" />
+          <div className="p-6 space-y-4">
+            <div className="skeleton h-8 w-64 rounded-md" />
+            <div className="skeleton h-4 w-96 rounded-md" />
+            <div className="grid gap-4 sm:grid-cols-3 mt-4">
+              {Array.from({ length: 3 }, (_, i) => <div key={i} className="skeleton h-24 rounded-lg" />)}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const currentItem = getNavigationItem(pathname);
   const dashboardNav = getDashboardNavForRole(role, hasActiveMembership);
-  const availableNavItems = requiresWorkspaceSetup || requiresWorkspaceJoin
+  const availableNavItems = requiresWorkspaceSetup
     ? dashboardNav.filter((item) => item.href === "/setup-office" || item.href === "/my-profile")
     : dashboardNav.filter((item) => item.href !== "/setup-office");
-  const headerNavItems = availableNavItems.filter((item) => HEADER_NAV_TARGETS.has(item.href));
   const profileItem = availableNavItems.find((item) => item.href === "/my-profile");
   const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices" && item.href !== "/announcements" && item.href !== "/my-profile");
   const sidebarGroups = buildSidebarGroups(navItems);
-  const workspaceName = snapshot.office.name || "No workspace yet";
-  const workspaceAddress = snapshot.office.address || "Create a workspace to add address details";
-  const accountName = session?.user?.name ?? "Workspace user";
+  const mobileNavItems = availableNavItems.filter((item) => item.mobile);
+  const workspaceName = snapshot.office.name || "Office Ledger";
+  const accountName = session?.user?.name ?? "User";
+  const accountInitials = accountName.split(" ").map((n: string) => n[0]).join("").slice(0, 2).toUpperCase();
   const hasUnseenNotices =
     typeof window !== "undefined" &&
     !pathname.startsWith("/announcements") && !pathname.startsWith("/notices") &&
     Boolean(currentUserId) &&
     getUnseenNoticeIds(snapshot.notices, currentUserId).length > 0;
   const dashboardHref = getDashboardPathForRole(role, hasActiveMembership);
+  const roleLabel = role === "manager" ? "Manager" : role === "employee" ? "Employee" : role === "superadmin" ? "Super Admin" : "Member";
 
   const handleLogout = () => {
     clearSessionLifecycle();
@@ -407,207 +377,257 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     void signOut({ callbackUrl: "/login" });
   };
 
-  return (
-    <div className="min-h-screen bg-transparent">
-      <div className="mx-auto flex min-h-screen max-w-[1680px]">
-
-        {/* ── Desktop Sidebar ──────────────────────────────── */}
-        <aside
-          className={`sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden py-8 lg:flex transition-all duration-300 ease-in-out ${
-            collapsed ? "w-[72px]" : "w-[280px]"
-          }`}
-          style={{
-            background: "rgba(215,239,235,0.61)",
-            boxShadow: "0px 1px 2px 0px rgba(0,0,0,0.05), inset 0px 4px 4px 0px rgba(0,0,0,0.25)",
-          }}
-        >
-          {/* Logo with toggle button */}
-          <div className={`mb-8 flex items-start gap-4 px-6 ${collapsed ? "justify-center px-3" : ""}`}>
-            
-            <button
-              type="button"
+  const SidebarContent = ({ onItemClick }: { onItemClick?: () => void }) => (
+    <div className="flex h-full flex-col">
+      {/* Logo */}
+      <div className={cn("flex h-14 shrink-0 items-center border-b border-[var(--color-sidebar-border)]", collapsed ? "justify-center px-0" : "px-4")}>
+        {collapsed ? (
+          <BrandMark compact href={dashboardHref} />
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+            <BrandMark href={dashboardHref} />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden h-7 w-7 shrink-0 lg:flex"
               onClick={toggleCollapsed}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className="group relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[8px] bg-[#10c6a8] shadow-sm transition-all duration-200 hover:scale-[1.05] hover:bg-[#0da990] hover:shadow-md focus:outline-none"
+              aria-label="Collapse sidebar"
             >
-              <Waypoints className="h-[18px] w-[18px] text-[#004b3e] transition-transform duration-300 group-hover:rotate-12" />
-              
-              <div className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-[6px] border border-[#bbcac4] bg-white/90 text-[#3c4a45] shadow-sm transition-transform duration-200 group-hover:scale-110">
-                {collapsed ? <ChevronsRight className="h-3 w-3" /> : <ChevronsLeft className="h-3 w-3" />}
-              </div>
-            </button>
-
-            {!collapsed && (
-              <Link href="/" className="group block transition-opacity hover:opacity-80">
-                <p className="text-[24px] font-semibold leading-[30px] text-[#10c6a8] transition-colors group-hover:text-[#0da990]" style={{ fontFamily: "Inter, sans-serif" }}>Office Ledger</p>
-                <p className="text-[12px] font-medium tracking-[0.5px] text-[#3c4a45]">
-                  {workspaceName !== "No workspace yet" ? workspaceName : "Multi-Office Ops"}
-                </p>
-              </Link>
-            )}
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
           </div>
+        )}
+        {collapsed && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="absolute -right-3 top-3.5 hidden h-6 w-6 rounded-full border border-[var(--color-border)] bg-[var(--color-card)] shadow-sm lg:flex"
+            onClick={toggleCollapsed}
+            aria-label="Expand sidebar"
+          >
+            <ChevronRight className="h-3 w-3" />
+          </Button>
+        )}
+      </div>
 
-          {/* Nav items */}
-          <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4">
-            {sidebarGroups.map((group) => (
-              <div key={group.label} className="mb-4 space-y-1">
-                {!collapsed && (
-                  <p className="px-6 pb-1 text-[10px] font-bold uppercase tracking-[0.4em] text-[#3c4a45]/50">{group.label}</p>
-                )}
+      {/* Workspace name */}
+      {!collapsed && (
+        <div className="border-b border-[var(--color-sidebar-border)] px-4 py-2.5">
+          <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground-muted)]">{workspaceName}</p>
+        </div>
+      )}
+
+      {/* Navigation */}
+      <nav className="min-h-0 flex-1 overflow-y-auto py-3 no-scrollbar">
+        <div className={cn("space-y-4", collapsed ? "px-2" : "px-3")}>
+          {sidebarGroups.map((group) => (
+            <div key={group.label}>
+              {!collapsed && (
+                <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-sidebar-foreground-muted)]">
+                  {group.label}
+                </p>
+              )}
+              <div className="space-y-0.5">
                 {group.items.map((item) => (
                   <SidebarNavItem
                     key={item.href}
                     item={item}
                     active={matchesPath(pathname, item.href)}
                     collapsed={collapsed}
+                    onClick={onItemClick}
                   />
                 ))}
               </div>
-            ))}
-          </nav>
+            </div>
+          ))}
+        </div>
+      </nav>
 
-          {/* Bottom: profile + sign out */}
-          <div className="shrink-0 border-t border-[#bbcac4] px-4 pt-6">
-            {!collapsed && (
-              <div className="mb-3 px-6">
-                <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#3c4a45]/60">Signed in as</p>
-                <p className="mt-0.5 truncate text-[14px] font-semibold text-[#1a1c1c]">{accountName}</p>
-              </div>
-            )}
-            {profileItem && (
-              <SidebarNavItem
-                item={profileItem}
-                active={matchesPath(pathname, profileItem.href)}
-                collapsed={collapsed}
-              />
-            )}
-            <button
-              type="button"
+      {/* Bottom: profile + sign out */}
+      <div className={cn("shrink-0 border-t border-[var(--color-sidebar-border)] py-3", collapsed ? "px-2" : "px-3")}>
+        {profileItem && (
+          <SidebarNavItem
+            item={profileItem}
+            active={matchesPath(pathname, profileItem.href)}
+            collapsed={collapsed}
+            onClick={onItemClick}
+          />
+        )}
+        {!collapsed ? (
+          <div className="mt-2 flex items-center gap-2.5 rounded-md px-2 py-1.5">
+            <Avatar className="h-6 w-6 shrink-0">
+              <AvatarFallback className="text-[9px]">{accountInitials}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium text-[var(--color-foreground)]">{accountName}</p>
+              <p className="truncate text-[10px] text-[var(--color-sidebar-foreground-muted)]">{roleLabel}</p>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 shrink-0 text-[var(--color-sidebar-foreground-muted)] hover:text-[var(--color-foreground)]"
               onClick={handleLogout}
               title="Sign out"
-              className={`mt-1 flex w-full items-center gap-4 rounded-[8px] px-6 py-4 text-[14px] text-[#3c4a45] transition hover:bg-[#10c6a8]/10 ${collapsed ? "justify-center px-3" : ""}`}
             >
-              <LogOut className="h-[18px] w-[18px] shrink-0" />
-              {!collapsed && <span>Sign out</span>}
-            </button>
+              <LogOut className="h-3.5 w-3.5" />
+            </Button>
           </div>
+        ) : (
+          <Tooltip delayDuration={0}>
+            <TooltipTrigger asChild>
+              <button
+                onClick={handleLogout}
+                className="flex h-8 w-full items-center justify-center rounded-md text-[var(--color-sidebar-foreground)] transition-colors hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-foreground)]"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">Sign out</TooltipContent>
+          </Tooltip>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <TooltipProvider>
+      <div className="flex min-h-screen bg-[var(--color-background)]">
+
+        {/* Desktop sidebar */}
+        <aside
+          className={cn(
+            "relative hidden shrink-0 border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] transition-all duration-200 ease-out lg:flex lg:flex-col",
+            collapsed ? "w-[var(--sidebar-width-collapsed)]" : "w-[var(--sidebar-width)]",
+          )}
+        >
+          <SidebarContent />
         </aside>
 
-        {/* ── Main content area ────────────────────────────── */}
+        {/* Mobile sidebar sheet */}
+        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+          <SheetContent side="left" className="w-[var(--sidebar-width)] p-0">
+            <SidebarContent onItemClick={() => setMobileOpen(false)} />
+          </SheetContent>
+        </Sheet>
+
+        {/* Main content */}
         <div className="flex min-w-0 flex-1 flex-col">
 
-          {/* Top header bar */}
-          <header className="sticky top-0 z-40 h-[64px] border-b border-[#e5e7eb]" style={{ background: "rgba(255,255,255,0.8)", backdropFilter: "blur(6px)", boxShadow: "0px 1px 2px 0px rgba(0,0,0,0.05)" }}>
-            <div className="flex h-full items-center justify-between px-8">
+          {/* Header */}
+          <header className="sticky top-0 z-40 flex h-14 items-center border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 gap-3">
+            {/* Mobile menu trigger */}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 lg:hidden"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open menu"
+            >
+              <Menu className="h-4 w-4" />
+            </Button>
 
-              {/* Left: mobile menu + search */}
-              <div className="flex flex-1 items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(true)}
-                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full p-2 text-[#3c4a45] transition hover:bg-[#eaeaea] lg:hidden"
-                  aria-label="Open menu"
-                >
-                  <Menu className="h-5 w-5" />
-                </button>
-                {/* Search bar */}
-                <div className="relative hidden max-w-[448px] flex-1 lg:block">
-                  <div className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#3c4a45]">
-                    <svg className="h-[18px] w-[18px]" fill="none" viewBox="0 0 18 18"><path d="M15.75 15.75L11.25 11.25M12.75 7.5C12.75 10.3995 10.3995 12.75 7.5 12.75C4.60051 12.75 2.25 10.3995 2.25 7.5C2.25 4.60051 4.60051 2.25 7.5 2.25C10.3995 2.25 12.75 4.60051 12.75 7.5Z" stroke="#3C4A45" strokeLinecap="round" strokeWidth="1.5"/></svg>
-                  </div>
-                  <input
-                    type="search"
-                    placeholder="Search tasks, people or documents..."
-                    className="h-[40px] w-full rounded-[8px] bg-[#eaeaea] pl-10 pr-4 text-[14px] text-[#3c4a45] placeholder-[#6b7280] outline-none focus:ring-2 focus:ring-[#10c6a8]/40"
-                  />
-                </div>
-              </div>
+            {/* Page title */}
+            <div className="min-w-0 flex-1">
+              <h1 className="truncate text-sm font-semibold text-[var(--color-foreground)]">
+                {currentItem?.label ?? "Office Ledger"}
+              </h1>
+            </div>
 
-              {/* Right: actions + profile */}
-              <div className="flex shrink-0 items-center gap-2">
-                {/* Notifications */}
-                <Link
-                  href="/notifications"
-                  className="relative flex h-9 w-9 items-center justify-center rounded-full p-2 text-[#3c4a45] transition hover:bg-[#eaeaea]"
-                  aria-label="Updates"
-                >
-                  <svg className="h-5 w-4" fill="none" viewBox="0 0 20 16"><path d="M1 4L10 10L19 4M1 2H19V14H1V2Z" stroke="#3C4A45" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5"/></svg>
-                  {unreadNotificationCount > 0 && <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-[#ba1a1a] px-1 text-[10px] font-bold text-white">{unreadNotificationCount}</span>}
-                </Link>
-                {/* Announcements */}
-                <Link
-                  href="/announcements"
-                  className="relative flex h-9 w-9 items-center justify-center rounded-full p-2 text-[#3c4a45] transition hover:bg-[#eaeaea]"
-                  aria-label="Announcements"
-                >
-                  <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.26 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
-                  {hasUnseenNotices && <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full bg-[#ba1a1a] animate-pulse" />}
-                </Link>
+            {/* Right actions */}
+            <div className="flex shrink-0 items-center gap-1">
+              {/* Notifications */}
+              <Tooltip delayDuration={300}>
+                <TooltipTrigger asChild>
+                  <Link
+                    href="/notifications"
+                    className={cn(
+                      "relative flex h-8 w-8 items-center justify-center rounded-md transition-all duration-150 hover:bg-[var(--color-accent)]",
+                      unreadCount > 0
+                        ? "text-[var(--color-danger-text)] hover:text-[var(--color-danger-text)]"
+                        : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]",
+                    )}
+                    aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
+                  >
+                    <Bell className="h-4 w-4" />
+                    {unreadCount > 0 && (
+                      <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-danger)] px-1 text-[9px] font-bold text-[var(--color-danger-foreground)] shadow-sm">
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    )}
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>Notifications</TooltipContent>
+              </Tooltip>
 
-                {/* Profile Link */}
-                <Link href="/my-profile" className="group ml-4 flex items-center gap-3 border-l border-[#bbcac4] pl-6 transition-all hover:opacity-80">
-                  <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full border-2 border-[#05c4a6] bg-[#d7efeb] transition-transform group-hover:scale-105">
-                    <span className="flex h-full w-full items-center justify-center text-[14px] font-bold text-[#004b3e]">{accountName[0]?.toUpperCase()}</span>
-                  </div>
-                  <div className="hidden lg:block">
-                    <p className="text-[14px] font-semibold leading-[17.5px] text-[#1a1c1c] transition-colors group-hover:text-[#10c6a8]">{accountName}</p>
-                    <p className="text-[12px] font-medium tracking-[0.5px] text-[#3c4a45]">{role === "manager" ? "Manager" : role === "employee" ? "Employee" : "Admin"}</p>
-                  </div>
-                </Link>
-              </div>
+              {/* Announcements */}
+              <Tooltip delayDuration={300}>
+                <TooltipTrigger asChild>
+                  <Link
+                    href="/announcements"
+                    className="relative flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-muted-foreground)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-foreground)]"
+                    aria-label="Announcements"
+                  >
+                    <Megaphone className="h-4 w-4" />
+                    {hasUnseenNotices && (
+                      <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--color-warning)]" />
+                    )}
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>Announcements</TooltipContent>
+              </Tooltip>
+
+              <Separator orientation="vertical" className="mx-1 h-5" />
+
+              {/* User avatar */}
+              <Link
+                href="/my-profile"
+                className="flex items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-[var(--color-accent)]"
+              >
+                <Avatar className="h-6 w-6">
+                  <AvatarFallback className="text-[9px]">{accountInitials}</AvatarFallback>
+                </Avatar>
+                <span className="hidden text-xs font-medium text-[var(--color-foreground)] sm:block">
+                  {accountName.split(" ")[0]}
+                </span>
+              </Link>
             </div>
           </header>
 
           {/* Page content */}
-          <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:pb-10">
+          <main className="flex-1 px-4 py-5 pb-20 sm:px-6 lg:pb-6">
             {children}
           </main>
         </div>
-      </div>
 
-      {/* ── Mobile Sidebar Drawer ────────────────────────── */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div className="absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="absolute bottom-0 left-0 top-0 flex w-[280px] flex-col overflow-hidden py-8 shadow-2xl" style={{ background: "rgba(215,239,235,0.97)" }}>
-            <div className="mb-8 flex items-center justify-between px-6">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-[#10c6a8]">
-                  <Waypoints className="h-[18px] w-[18px] text-[#004b3e]" />
-                </div>
-                <Link href="/" onClick={() => setMobileMenuOpen(false)}>
-                  <p className="text-[20px] font-semibold text-[#10c6a8]">Office Ledger</p>
+        {/* Mobile bottom nav */}
+        {mobileNavItems.length > 0 && (
+          <nav
+            className="fixed bottom-0 left-0 right-0 z-40 flex h-14 items-stretch border-t border-[var(--color-border)] bg-[var(--color-card)] px-1 lg:hidden"
+            aria-label="Quick navigation"
+          >
+            {mobileNavItems.slice(0, 5).map((item) => {
+              const Icon = item.icon;
+              const active = matchesPath(pathname, item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex flex-1 flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-[10px] font-medium transition-colors",
+                    active
+                      ? "bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-active-foreground)] font-semibold"
+                      : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-accent)]",
+                  )}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                  <span className="truncate">{item.shortLabel}</span>
                 </Link>
-              </div>
-              <button type="button" onClick={() => setMobileMenuOpen(false)} className="grid h-8 w-8 place-items-center rounded-[8px] border border-[#bbcac4] text-[#3c4a45]">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-4">
-              {sidebarGroups.map((group) => (
-                <div key={group.label} className="mb-4 space-y-1">
-                  <p className="px-6 pb-1 text-[10px] font-bold uppercase tracking-[0.4em] text-[#3c4a45]/50">{group.label}</p>
-                  {group.items.map((item) => (
-                    <SidebarNavItem key={item.href} item={item} active={matchesPath(pathname, item.href)} collapsed={false} onClick={() => setMobileMenuOpen(false)} />
-                  ))}
-                </div>
-              ))}
-            </nav>
-            <div className="mt-auto border-t border-[#bbcac4] px-4 pt-6">
-              <div className="mb-3 px-6">
-                <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#3c4a45]/60">Signed in as</p>
-                <p className="mt-0.5 truncate text-[14px] font-semibold text-[#1a1c1c]">{accountName}</p>
-              </div>
-              {profileItem && <SidebarNavItem item={profileItem} active={matchesPath(pathname, profileItem.href)} collapsed={false} onClick={() => setMobileMenuOpen(false)} />}
-              <button onClick={handleLogout} className="mt-1 flex w-full items-center gap-4 rounded-[8px] px-6 py-4 text-[14px] text-[#3c4a45] transition hover:bg-[#10c6a8]/10">
-                <LogOut className="h-[18px] w-[18px]" />
-                <span>Sign out</span>
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
-    </div>
+              );
+            })}
+          </nav>
+        )}
+      </div>
+    </TooltipProvider>
   );
 }

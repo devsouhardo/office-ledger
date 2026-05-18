@@ -1,8 +1,24 @@
 "use client";
 
 import { useDeferredValue, useEffect, useState } from "react";
-import { Activity, CalendarRange, Gauge, RefreshCw, Search, SlidersHorizontal, Trophy } from "lucide-react";
-import { EmptyState, PageHeader, SectionCard, StatCard } from "@/components/app/ui";
+import { Activity, CalendarRange, Gauge, RefreshCw, Search, Trophy } from "lucide-react";
+import {
+  DataTable,
+  EmptyState,
+  FilterBar,
+  FilterField,
+  MobileTableCard,
+  MobileTableCards,
+  PageContainer,
+  PageHeader,
+  PageLoadingSkeleton,
+  SectionCard,
+  StatCard,
+  TableSkeleton,
+} from "@/components/app/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { formatDateLabel, PaginationControls } from "@/components/dashboard/manager/manager-report-ui";
 import type {
   PerformanceIndexResponse,
@@ -82,13 +98,7 @@ function PerformanceIndexTable({
   pageSize: number;
 }) {
   if (loading) {
-    return (
-      <div className="space-y-3">
-        {Array.from({ length: 6 }, (_, index) => (
-          <div key={index} className="skeleton h-14 w-full" />
-        ))}
-      </div>
-    );
+    return <TableSkeleton rows={8} />;
   }
 
   if (rows.length === 0) {
@@ -101,68 +111,95 @@ function PerformanceIndexTable({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="min-w-[1600px] text-left text-sm text-slate-600">
-        <thead className="border-b border-slate-200/70 text-[11px] uppercase tracking-[0.24em] text-slate-400">
+    <>
+      <div className="hidden md:block">
+        <DataTable hint="Scroll horizontally to see all ranking columns." stickyHeader>
+          <table className="text-left text-sm text-[var(--color-muted-foreground)]">
+        <thead className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.24em] text-[var(--color-muted-foreground)]">
           <tr>
-            <th className="pb-3 pr-4 font-semibold">Rank</th>
-            <th className="pb-3 pr-4 font-semibold">Employee</th>
-            <th className="pb-3 pr-4 font-semibold">Designation</th>
-            <th className="pb-3 pr-4 font-semibold">Department</th>
-            <th className="pb-3 pr-4 font-semibold">Joining</th>
-            <th className="pb-3 pr-4 font-semibold">Effective start</th>
-            <th className="pb-3 pr-4 font-semibold">Expected days</th>
-            <th className="pb-3 pr-4 font-semibold">Worked</th>
-            <th className="pb-3 pr-4 font-semibold">Late</th>
-            <th className="pb-3 pr-4 font-semibold">Half day</th>
-            <th className="pb-3 pr-4 font-semibold">Absent</th>
-            <th className="pb-3 pr-4 font-semibold">Paid</th>
-            <th className="pb-3 pr-4 font-semibold">Sick</th>
-            <th className="pb-3 pr-4 font-semibold">Casual</th>
-            <th className="pb-3 pr-4 font-semibold">Unpaid</th>
-            <th className="pb-3 pr-4 font-semibold">Hours</th>
-            <th className="pb-3 pr-4 font-semibold">Attendance %</th>
-            <th className="pb-3 pr-4 font-semibold">Productivity</th>
-            <th className="pb-3 font-semibold">Performance</th>
+            <th className="sticky-col py-3 pr-4 align-middle font-semibold">Rank</th>
+            <th className="sticky-col-2 py-3 pr-4 align-middle font-semibold">Employee</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Designation</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Department</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Joining</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Effective start</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Expected days</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Worked</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Late</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Half day</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Absent</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Paid</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Sick</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Casual</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Unpaid</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Hours</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Attendance %</th>
+            <th className="py-3 pr-4 align-middle font-semibold">Productivity</th>
+            <th className="py-3 align-middle font-semibold">Performance</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100/80">
+        <tbody className="divide-y divide-[var(--color-border)]">
           {rows.map((row, index) => (
-            <tr key={row.userId} className="transition-colors hover:bg-white/45">
-              <td className="py-4 pr-4 font-semibold text-slate-900">{(page - 1) * pageSize + index + 1}</td>
-              <td className="py-4 pr-4">
-                <div className="space-y-1">
-                  <p className="font-semibold text-slate-900">{row.name}</p>
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">{row.employeeId}</p>
+            <tr key={row.userId} className="transition-colors hover:bg-[var(--color-primary-muted)]/50">
+              <td className="sticky-col py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">{(page - 1) * pageSize + index + 1}</td>
+              <td className="sticky-col-2 py-3.5 pr-4">
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[var(--color-foreground)]">{row.name}</p>
+                  <p className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted-foreground)]">{row.employeeId}</p>
                 </div>
               </td>
-              <td className="py-4 pr-4">{row.designation ?? "Not assigned"}</td>
-              <td className="py-4 pr-4">{row.department ?? "Unassigned"}</td>
-              <td className="py-4 pr-4">{formatDateLabel(row.joiningDate)}</td>
-              <td className="py-4 pr-4">{formatDateLabel(row.effectiveStart)}</td>
-              <td className="py-4 pr-4 font-medium text-slate-700">{row.expectedWorkingDays}</td>
-              <td className="py-4 pr-4 font-medium text-slate-700">{row.presentCount}</td>
-              <td className="py-4 pr-4 font-medium text-amber-700">{row.lateCount}</td>
-              <td className="py-4 pr-4 font-medium text-slate-700">{row.halfDayCount}</td>
-              <td className="py-4 pr-4">
-                <div className="space-y-1">
-                  <p className="font-medium text-rose-700">{row.absentCount}</p>
-                  <p className="text-xs text-slate-400">No-show: {row.noShowCount}</p>
+              <td className="py-3.5 pr-4">{row.designation ?? "Not assigned"}</td>
+              <td className="py-3.5 pr-4">{row.department ?? "Unassigned"}</td>
+              <td className="py-3.5 pr-4">{formatDateLabel(row.joiningDate)}</td>
+              <td className="py-3.5 pr-4">{formatDateLabel(row.effectiveStart)}</td>
+              <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.expectedWorkingDays}</td>
+              <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.presentCount}</td>
+              <td className="py-3.5 pr-4 font-medium text-[var(--color-warning-text)]">{row.lateCount}</td>
+              <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.halfDayCount}</td>
+              <td className="py-3.5 pr-4">
+                <div className="space-y-0.5">
+                  <p className="font-medium text-[var(--color-danger-text)]">{row.absentCount}</p>
+                  <p className="text-xs text-[var(--color-muted-foreground)]">No-show: {row.noShowCount}</p>
                 </div>
               </td>
-              <td className="py-4 pr-4">{row.paidLeaveCount}</td>
-              <td className="py-4 pr-4">{row.sickLeaveCount}</td>
-              <td className="py-4 pr-4">{row.casualLeaveCount}</td>
-              <td className="py-4 pr-4">{row.unpaidLeaveCount}</td>
-              <td className="py-4 pr-4 font-medium text-slate-700">{formatMetric(row.totalWorkingHours)}</td>
-              <td className="py-4 pr-4 font-semibold text-slate-900">{formatMetric(row.attendancePercentage, "%")}</td>
-              <td className="py-4 pr-4 font-semibold text-slate-900">{formatMetric(row.productivityIndex, "%")}</td>
-              <td className="py-4 font-semibold text-emerald-700">{formatMetric(row.performanceIndex, "%")}</td>
+              <td className="py-3.5 pr-4">{row.paidLeaveCount}</td>
+              <td className="py-3.5 pr-4">{row.sickLeaveCount}</td>
+              <td className="py-3.5 pr-4">{row.casualLeaveCount}</td>
+              <td className="py-3.5 pr-4">{row.unpaidLeaveCount}</td>
+              <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{formatMetric(row.totalWorkingHours)}</td>
+              <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">{formatMetric(row.attendancePercentage, "%")}</td>
+              <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">{formatMetric(row.productivityIndex, "%")}</td>
+              <td className="py-3.5 font-semibold text-[var(--color-success-text)]">{formatMetric(row.performanceIndex, "%")}</td>
             </tr>
           ))}
         </tbody>
-      </table>
-    </div>
+          </table>
+        </DataTable>
+      </div>
+      <MobileTableCards>
+        {rows.map((row, index) => (
+          <MobileTableCard key={row.userId}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-semibold text-[var(--color-foreground)]">{row.name}</p>
+                <p className="text-xs text-[var(--color-muted-foreground)]">{row.employeeId}</p>
+              </div>
+              <span className="text-sm font-semibold text-[var(--color-primary)]">#{(page - 1) * pageSize + index + 1}</span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+              <p>
+                <span className="block text-xs text-[var(--color-muted-foreground)]">Attendance</span>
+                <span className="font-semibold text-[var(--color-foreground)]">{formatMetric(row.attendancePercentage, "%")}</span>
+              </p>
+              <p>
+                <span className="block text-xs text-[var(--color-muted-foreground)]">Performance</span>
+                <span className="font-semibold text-[var(--color-foreground)]">{formatMetric(row.performanceIndex, "%")}</span>
+              </p>
+            </div>
+          </MobileTableCard>
+        ))}
+      </MobileTableCards>
+    </>
   );
 }
 
@@ -299,56 +336,45 @@ export default function PerformanceIndexClient() {
     : "No timeline selected";
 
   return (
-    <div className="mx-auto max-w-[1700px] space-y-8">
+    <PageContainer variant="wide">
       <PageHeader
         eyebrow="Manager reporting"
         title="Performance index ranking"
         description="Select a reporting timeline first, then inspect the ranking and apply compact filters on that result set. Office hours and expected working days are calculated automatically."
         actions={
-          <button
-            type="button"
-            className="cta-secondary px-4 py-2.5 text-sm"
-            onClick={() => setRefreshKey((current) => current + 1)}
-            disabled={!appliedTimeline}
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          <Button variant="outline" size="sm" onClick={() => setRefreshKey((c) => c + 1)} disabled={!appliedTimeline}>
+            <RefreshCw className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
             Refresh
-          </button>
+          </Button>
         }
       />
 
       <SectionCard
         title="Timeline selection"
         description="Choose the reporting period. The system automatically calculates office hours and expected working days from workspace settings."
-        className="border-[#c4bddb] bg-[linear-gradient(145deg,rgba(226,222,237,0.92)_0%,rgba(212,238,247,0.9)_100%)] shadow-[0_24px_54px_-34px_rgba(17,34,69,0.3)]"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            {appliedTimeline ? (
-              <button type="button" className="cta-ghost px-3 py-2 text-sm" onClick={clearTimeline}>
-                Reset timeline
-              </button>
-            ) : null}
-            <button type="button" className="cta-primary px-4 py-2.5 text-sm" onClick={applyTimeline}>
-              <CalendarRange className="h-4 w-4" />
+            {appliedTimeline && <Button type="button" variant="ghost" size="sm" onClick={clearTimeline}>Reset timeline</Button>}
+            <Button type="button" size="sm" onClick={applyTimeline}>
+              <CalendarRange className="h-3.5 w-3.5" />
               View ranking
-            </button>
+            </Button>
           </div>
         }
       >
         <div className="grid gap-3 lg:grid-cols-2">
-          <label className="input-shell">
-            <span className="input-label">Start date</span>
-            <input className="input-control py-2.5 text-sm" type="date" value={draftStartDate} onChange={(event) => setDraftStartDate(event.target.value)} />
-          </label>
-
-          <label className="input-shell">
-            <span className="input-label">End date</span>
-            <input className="input-control py-2.5 text-sm" type="date" value={draftEndDate} onChange={(event) => setDraftEndDate(event.target.value)} />
-          </label>
+          <div className="space-y-1.5">
+            <Label htmlFor="perf-start">Start date</Label>
+            <Input id="perf-start" type="date" value={draftStartDate} onChange={(e) => setDraftStartDate(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="perf-end">End date</Label>
+            <Input id="perf-end" type="date" value={draftEndDate} onChange={(e) => setDraftEndDate(e.target.value)} />
+          </div>
         </div>
 
-        <div className="mt-4 rounded-2xl border border-white/60 bg-white/70 px-4 py-3 text-sm text-slate-600">
-          Current timeline: <span className="font-semibold text-slate-900">{timelineLabel}</span>
+        <div className="mt-4 rounded-lg border border-[var(--color-info-border)] bg-[var(--color-info-surface)] px-4 py-3 text-sm text-[var(--color-info-text)]">
+          Current timeline: <span className="font-semibold">{timelineLabel}</span>
         </div>
       </SectionCard>
 
@@ -357,6 +383,8 @@ export default function PerformanceIndexClient() {
           title="Select a timeline to load the ranking"
           description="The table and compact filters will appear after you choose a reporting period."
         />
+      ) : loading && !response.filters.generatedAt ? (
+        <PageLoadingSkeleton rows={8} />
       ) : (
         <>
           <div className="grid gap-4 lg:grid-cols-3">
@@ -368,89 +396,60 @@ export default function PerformanceIndexClient() {
                   : "No data"
               }
               icon={Trophy}
+              tone="amber"
             />
-            <StatCard label="Avg performance index" value={formatMetric(response.summary.averagePerformanceIndex, "%")} icon={Gauge} />
-            <StatCard label="Avg productivity index" value={formatMetric(response.summary.averageProductivityIndex, "%")} icon={Activity} />
+            <StatCard label="Avg performance index" value={formatMetric(response.summary.averagePerformanceIndex, "%")} icon={Gauge} tone="brand" featured />
+            <StatCard label="Avg productivity index" value={formatMetric(response.summary.averageProductivityIndex, "%")} icon={Activity} tone="sky" featured />
           </div>
 
-          <section className="surface-card border border-[#c4bddb] bg-[linear-gradient(145deg,rgba(240,239,246,0.96)_0%,rgba(255,255,255,0.94)_100%)] p-4 shadow-[0_20px_44px_-34px_rgba(17,34,69,0.3)]">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                <SlidersHorizontal className="h-4 w-4 text-slate-500" />
-                Compact filters
-              </div>
-              <button type="button" className="cta-ghost w-fit px-3 py-2 text-sm" onClick={resetFilters}>
-                Clear filters
-              </button>
-            </div>
-
-            <div className="mt-3 grid gap-3 xl:grid-cols-[1.2fr_0.8fr_0.8fr_0.75fr]">
-              <label className="input-shell">
-                <span className="input-label">Search</span>
+          <SectionCard
+            title="Compact filters"
+            description="Search and slice the ranking on the selected timeline."
+            action={<Button type="button" variant="ghost" size="sm" onClick={resetFilters}>Clear filters</Button>}
+          >
+            <FilterBar className="border-0 bg-transparent p-0">
+              <FilterField label="Search" minWidth="12rem">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    className="input-control py-2 pl-10 text-sm"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search employees"
-                  />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-muted-foreground)]" />
+                  <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search employees" className="pl-9" />
                 </div>
-              </label>
+              </FilterField>
 
-              <label className="input-shell">
-                <span className="input-label">Department</span>
-                <select className="input-control py-2 text-sm" value={department} onChange={(event) => setDepartment(event.target.value)}>
+              <FilterField label="Department" shrink minWidth="10rem">
+                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]" value={department} onChange={(e) => setDepartment(e.target.value)}>
                   <option value="all">All departments</option>
-                  {response.filters.departments.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
+                  {response.filters.departments.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
                 </select>
-              </label>
+              </FilterField>
 
-              <label className="input-shell">
-                <span className="input-label">Designation</span>
-                <select className="input-control py-2 text-sm" value={designation} onChange={(event) => setDesignation(event.target.value)}>
+              <FilterField label="Designation" shrink minWidth="10rem">
+                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]" value={designation} onChange={(e) => setDesignation(e.target.value)}>
                   <option value="all">All designations</option>
-                  {response.filters.designations.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
+                  {response.filters.designations.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
                 </select>
-              </label>
+              </FilterField>
 
-              <label className="input-shell">
-                <span className="input-label">Rank by</span>
-                <select
-                  className="input-control py-2 text-sm"
-                  value={rankingMetric}
-                  onChange={(event) => setRankingMetric(event.target.value as PerformanceRankingMetric)}
-                >
+              <FilterField label="Rank by" shrink minWidth="10rem">
+                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]" value={rankingMetric} onChange={(e) => setRankingMetric(e.target.value as PerformanceRankingMetric)}>
                   <option value="performanceIndex">Performance index</option>
                   <option value="attendancePercentage">Attendance percentage</option>
                   <option value="productivityIndex">Productivity index</option>
                 </select>
-              </label>
-            </div>
+              </FilterField>
+            </FilterBar>
 
-            <div className="mt-3 rounded-2xl border border-white/60 bg-white/70 px-3 py-2.5 text-xs text-slate-600">
-              Ranking is sorted by <span className="font-semibold text-slate-900">{getRankingMetricLabel(response.filters.rankingMetric)}</span>. Attendance score uses the SQL resolver: worked credit, punctuality, and tracked time. Pending or rejected remote days stay visible as uncredited exceptions.
-            </div>
-          </section>
+            <p className="mt-3 text-xs text-[var(--color-muted-foreground)]">
+              Ranking is sorted by <span className="font-semibold text-[var(--color-foreground)]">{getRankingMetricLabel(response.filters.rankingMetric)}</span>. Attendance score uses the SQL resolver: worked credit, punctuality, and tracked time.
+            </p>
+          </SectionCard>
 
           <SectionCard
             title="Performance ranking table"
             description={`${response.summary.filteredEmployees} employees in view for the selected timeline. Performance index is the average of attendance percentage and productivity index.`}
-            className="border-[#c4bddb] bg-[linear-gradient(145deg,rgba(226,222,237,0.92)_0%,rgba(240,239,246,0.9)_100%)] shadow-[0_24px_54px_-34px_rgba(17,34,69,0.3)]"
           >
-            {errorText ? (
-              <div className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
-                {errorText}
-              </div>
-            ) : null}
+            {errorText && (
+              <div className="mb-4 rounded-lg border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-4 py-3 text-sm text-[var(--color-danger-text)]">{errorText}</div>
+            )}
 
             <PerformanceIndexTable rows={response.data} loading={loading} page={page} pageSize={pageSize} />
 
@@ -466,6 +465,6 @@ export default function PerformanceIndexClient() {
           </SectionCard>
         </>
       )}
-    </div>
+    </PageContainer>
   );
 }

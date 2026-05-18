@@ -2,16 +2,25 @@
 
 import { useEffect, useState } from "react";
 import { useAppSession as useSession } from "@/lib/use-app-session";
-import { PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
+import { PageHeader, SectionCard, StatusBadge, PageContainer } from "@/components/app/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
 
 type MembershipInfo = {
-  employeeId?: string;
-  department?: string;
-  designation?: string;
-  joiningDate?: string | null;
-  role?: string;
-  status?: string;
+  employeeId?: string; department?: string; designation?: string;
+  joiningDate?: string | null; role?: string; status?: string;
 } | null;
+
+function ProfileField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">{label}</p>
+      {children}
+    </div>
+  );
+}
 
 export default function MyProfilePage() {
   const { data: session, update } = useSession();
@@ -21,13 +30,11 @@ export default function MyProfilePage() {
   const [form, setForm] = useState({ name: "", phone: "" });
   const [membership, setMembership] = useState<MembershipInfo>(null);
 
-  useEffect(() => {
-    setForm({ name: session?.user?.name ?? "", phone: "" });
-  }, [session?.user?.name]);
+  useEffect(() => { setForm({ name: session?.user?.name ?? "", phone: "" }); }, [session?.user?.name]);
 
   useEffect(() => {
     let cancelled = false;
-    async function loadMembership() {
+    void (async () => {
       const response = await fetch("/api/memberships/current", { cache: "no-store" });
       if (!response.ok) return;
       const data = await response.json();
@@ -35,74 +42,102 @@ export default function MyProfilePage() {
         setMembership(data.membership ?? null);
         setForm((current) => ({ ...current, phone: data.user?.phone ?? current.phone }));
       }
-    }
-    void loadMembership();
+    })();
     return () => { cancelled = true; };
   }, []);
 
   const saveProfile = async () => {
-    setSaving(true);
-    setError("");
+    setSaving(true); setError("");
     try {
-      const response = await fetch("/api/me/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
+      const response = await fetch("/api/me/profile", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
       const data = await response.json();
-      if (!response.ok) {
-        setError(data.error || "Failed to update profile.");
-        return;
-      }
+      if (!response.ok) { setError(data.error || "Failed to update profile."); return; }
       await update?.({ name: data.user.name });
       setEditing(false);
-    } catch {
-      setError("Failed to update profile.");
-    } finally {
-      setSaving(false);
-    }
+    } catch { setError("Failed to update profile."); }
+    finally { setSaving(false); }
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8">
-      <PageHeader eyebrow="Personal profile" title="My Profile" description="Your personal account is separate from company employment records." />
+    <PageContainer>
+      <PageHeader
+        eyebrow="Personal profile"
+        title="My Profile"
+        description="Your personal account is separate from company employment records."
+      />
 
       <SectionCard
         title="Account identity"
-        description="You can edit your own name and phone. Email stays read-only for now."
-        action={!editing ? <button className="cta-primary" onClick={() => setEditing(true)}>Edit profile</button> : null}
+        description="You can edit your own name and phone. Email stays read-only."
+        action={
+          !editing ? (
+            <Button size="sm" onClick={() => setEditing(true)}>Edit profile</Button>
+          ) : null
+        }
       >
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="surface-muted p-4">
-            <p className="input-label">Name</p>
-            {editing ? <input className="input-control mt-2" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /> : <p className="font-semibold text-slate-900">{session?.user?.name ?? "Not available"}</p>}
-          </div>
-          <div className="surface-muted p-4">
-            <p className="input-label">Email</p>
-            <p className="font-semibold text-slate-900">{session?.user?.email ?? "Not available"}</p>
-          </div>
-          <div className="surface-muted p-4">
-            <p className="input-label">Phone</p>
-            {editing ? <input className="input-control mt-2" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="Contact number" /> : <p className="font-semibold text-slate-900">{form.phone || "Not added"}</p>}
-          </div>
-          <div className="surface-muted p-4">
-            <p className="input-label">Access</p>
-            <StatusBadge label={session?.user?.activeMembershipId ? "Active membership" : "Onboarding required"} tone={session?.user?.activeMembershipId ? "emerald" : "amber"} />
-          </div>
+        <div className="grid gap-5 md:grid-cols-2">
+          <ProfileField label="Name">
+            {editing ? (
+              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            ) : (
+              <p className="text-sm font-medium text-[var(--color-foreground)]">{session?.user?.name ?? "Not available"}</p>
+            )}
+          </ProfileField>
+          <ProfileField label="Email">
+            <p className="text-sm font-medium text-[var(--color-foreground)]">{session?.user?.email ?? "Not available"}</p>
+          </ProfileField>
+          <ProfileField label="Phone">
+            {editing ? (
+              <Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="Contact number" />
+            ) : (
+              <p className="text-sm font-medium text-[var(--color-foreground)]">{form.phone || "Not added"}</p>
+            )}
+          </ProfileField>
+          <ProfileField label="Access">
+            <StatusBadge
+              label={session?.user?.activeMembershipId ? "Active membership" : "Onboarding required"}
+              tone={session?.user?.activeMembershipId ? "success" : "warning"}
+            />
+          </ProfileField>
         </div>
-        {editing ? <div className="mt-5 flex flex-wrap gap-3"><button className="cta-primary" disabled={saving} onClick={saveProfile}>{saving ? "Saving..." : "Save changes"}</button><button className="cta-secondary" disabled={saving} onClick={() => { setEditing(false); setError(""); }}>Cancel</button></div> : null}
-        {error ? <p className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</p> : null}
+
+        {editing && (
+          <>
+            <Separator className="my-5" />
+            {error && <p className="mb-4 text-sm text-[var(--color-danger-text)]">{error}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={saving} onClick={saveProfile}>{saving ? "Saving..." : "Save changes"}</Button>
+              <Button variant="outline" disabled={saving} onClick={() => { setEditing(false); setError(""); }}>Cancel</Button>
+            </div>
+          </>
+        )}
       </SectionCard>
 
-      <SectionCard title="Company information" description="These employment fields are saved on your company membership and can only be changed by a manager.">
-        <div className="grid gap-4 md:grid-cols-3">
-          <div className="surface-muted p-4"><p className="input-label">Employee ID</p><p className="font-semibold text-slate-900">{membership?.employeeId || "Not assigned"}</p></div>
-          <div className="surface-muted p-4"><p className="input-label">Department</p><p className="font-semibold text-slate-900">{membership?.department || "Not assigned"}</p></div>
-          <div className="surface-muted p-4"><p className="input-label">Designation</p><p className="font-semibold text-slate-900">{membership?.designation || "Not assigned"}</p></div>
-          <div className="surface-muted p-4"><p className="input-label">Role</p><p className="font-semibold text-slate-900">{membership?.role || "No active role"}</p></div>
-          <div className="surface-muted p-4"><p className="input-label">Membership status</p><StatusBadge label={membership?.status || "No membership"} tone={membership?.status === "active" ? "emerald" : "amber"} /></div>
+      <SectionCard
+        title="Company information"
+        description="Employment fields managed by your company administrator. Contact your manager to update these."
+      >
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <ProfileField label="Employee ID">
+            <p className="text-sm font-medium text-[var(--color-foreground)]">{membership?.employeeId || "Not assigned"}</p>
+          </ProfileField>
+          <ProfileField label="Department">
+            <p className="text-sm font-medium text-[var(--color-foreground)]">{membership?.department || "Not assigned"}</p>
+          </ProfileField>
+          <ProfileField label="Designation">
+            <p className="text-sm font-medium text-[var(--color-foreground)]">{membership?.designation || "Not assigned"}</p>
+          </ProfileField>
+          <ProfileField label="Role">
+            <p className="text-sm font-medium text-[var(--color-foreground)] capitalize">{membership?.role || "No active role"}</p>
+          </ProfileField>
+          <ProfileField label="Membership status">
+            <StatusBadge
+              label={membership?.status || "No membership"}
+              tone={membership?.status === "active" ? "success" : "warning"}
+            />
+          </ProfileField>
         </div>
       </SectionCard>
-    </div>
+    </PageContainer>
   );
 }
