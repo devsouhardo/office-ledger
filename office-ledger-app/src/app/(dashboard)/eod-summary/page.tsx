@@ -1,46 +1,134 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Clipboard, Clock, Home, Lock, RefreshCw, UserX, Users } from "lucide-react";
-import { CalloutCard, InlineAlert, ListSkeleton, PageHeader, SectionCard, StatCard, StatusBadge, PageContainer } from "@/components/app/ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CheckCircle2, Clipboard, Clock, FileText, Home, Lock, RefreshCw, ShieldCheck, UserX, Users } from "lucide-react";
+import {
+  CalloutCard,
+  InlineAlert,
+  ListSkeleton,
+  PageContainer,
+  PageHeader,
+  SectionCard,
+  StatCard,
+  StatusBadge,
+} from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-type EodSummary = {
-  expectedCount?: number; presentCount?: number; lateCount?: number;
-  remoteCount?: number; approvedLeave?: number; absentCount?: number;
-  openTaskCount?: number; openComplaintCount?: number; meetingCount?: number;
-  holidayCount?: number; managerNote?: string; finalizedAt?: string;
+/* ── Types ─────────────────────────────────────────────────── */
+
+type JsonObject = Record<string, unknown>;
+
+type EodApiResponse = {
+  mode: "live" | "locked" | "finalized";
+  summary?: JsonObject;
+  eod?: {
+    id?: string;
+    snapshot?: JsonObject;
+    current_snapshot?: JsonObject;
+    post_lock_corrections?: JsonObject[];
+    manager_note?: string | null;
+    is_locked?: boolean;
+    locked_at?: string | null;
+    generated_at?: string | null;
+  };
+  error?: string;
 };
+
+/* ── Helpers ───────────────────────────────────────────────── */
 
 function todayKey() { return new Date().toISOString().slice(0, 10); }
 
+function numeric(value: unknown) {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function fmt(value: unknown) {
+  const n = numeric(value);
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
+
+function formatDateTime(value?: string | null) {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
+}
+
+function getActiveSnapshot(data: EodApiResponse | null): JsonObject | null {
+  if (!data) return null;
+  return (data.eod?.current_snapshot ?? data.summary ?? data.eod?.snapshot ?? null) as JsonObject | null;
+}
+
+function buildReportText(date: string, data: EodApiResponse | null, note: string) {
+  const snap = getActiveSnapshot(data);
+  if (!snap) return "";
+  const att = (snap.attendance ?? {}) as JsonObject;
+  const tasks = (snap.tasks ?? {}) as JsonObject;
+  const comp = (snap.complaints ?? {}) as JsonObject;
+  const meet = (snap.meetings ?? {}) as JsonObject;
+  const hol = (snap.holidays ?? {}) as JsonObject;
+  const corr = (snap.corrections ?? {}) as JsonObject;
+  return [
+    `EOD Summary — ${date}`,
+    `Mode: ${data?.eod?.is_locked ? "Locked snapshot" : "Live preview"}`,
+    "",
+    `Expected units: ${fmt(att.expected_work_units)}`,
+    `Worked units:   ${fmt(att.worked_units)}`,
+    `Present: ${fmt(att.present_count)}  Late: ${fmt(att.late_count)}  Remote: ${fmt(att.remote_count)}`,
+    `On leave: ${fmt(att.approved_leave_units)}  Half-day: ${fmt(att.half_day_units)}  Absent: ${fmt(att.absent_units)}`,
+    `Missing checkout: ${fmt(att.missing_checkout_count)}  Pending reviews: ${fmt(att.pending_review_count)}`,
+    "",
+    `Open tasks: ${fmt(tasks.open_tasks)}  Due today: ${fmt(tasks.due_today_tasks)}`,
+    `Open complaints: ${fmt(comp.open_complaints)}`,
+    `Meetings: ${fmt(meet.scheduled_meetings)}  Holidays: ${fmt(hol.holiday_count)}`,
+    `Official corrections: ${fmt(corr.correction_count)}`,
+    note ? `\nNote: ${note}` : "",
+  ].filter((l) => l !== undefined).join("\n");
+}
+
+/* ── Page ───────────────────────────────────────────────────── */
+
 export default function EODSummaryPage() {
   const [date, setDate] = useState(todayKey());
-  const [mode, setMode] = useState<"live" | "finalized">("live");
-  const [summary, setSummary] = useState<EodSummary | null>(null);
+  const [data, setData] = useState<EodApiResponse | null>(null);
   const [managerNote, setManagerNote] = useState("");
   const [loading, setLoading] = useState(true);
+  const [savingNote, setSavingNote] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    const response = await fetch(`/api/eod-summary?date=${date}`, { cache: "no-store" });
-    const data = await response.json();
-    if (!response.ok) setError(data.error || "Failed to load summary.");
-    else { setMode(data.mode); setSummary(data.summary); setManagerNote(data.summary?.managerNote ?? ""); }
-    setLoading(false);
+    try {
+      const res = await fetch(`/api/eod-summary?date=${date}`, { cache: "no-store" });
+      const payload = (await res.json().catch(() => null)) as EodApiResponse | null;
+      if (!res.ok || !payload) throw new Error(payload?.error || "Failed to load summary.");
+      setData(payload);
+      setManagerNote(payload.eod?.manager_note ?? (payload.summary?.managerNote as string | undefined) ?? "");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load summary.");
+    } finally {
+      setLoading(false);
+    }
   }, [date]);
 
   useEffect(() => { void load(); }, [load]);
 
-  const reportText = summary
-    ? `EOD Summary — ${date}\nExpected: ${summary.expectedCount ?? 0}\nPresent: ${summary.presentCount ?? 0}  Late: ${summary.lateCount ?? 0}  Remote: ${summary.remoteCount ?? 0}  Leave: ${summary.approvedLeave ?? 0}  Absent: ${summary.absentCount ?? 0}\nOpen tasks: ${summary.openTaskCount ?? 0}\nOpen complaints: ${summary.openComplaintCount ?? 0}\nMeetings: ${summary.meetingCount ?? 0}\nHolidays: ${summary.holidayCount ?? 0}${managerNote ? `\nNote: ${managerNote}` : ""}`
-    : "";
+  const snap = getActiveSnapshot(data);
+  const att = (snap?.attendance ?? {}) as JsonObject;
+  const tasks = (snap?.tasks ?? {}) as JsonObject;
+  const comp = (snap?.complaints ?? {}) as JsonObject;
+  const meet = (snap?.meetings ?? {}) as JsonObject;
+  const hol = (snap?.holidays ?? {}) as JsonObject;
+  const corr = (snap?.corrections ?? {}) as JsonObject;
+  const postLockCorrections = (data?.eod?.post_lock_corrections ?? (data?.summary?.postLockCorrections as JsonObject[] | undefined) ?? []);
+  const isLocked = Boolean(data?.eod?.is_locked || data?.mode === "locked" || data?.mode === "finalized");
+
+  const reportText = useMemo(() => buildReportText(date, data, managerNote), [date, data, managerNote]);
 
   const copy = async () => {
     await navigator.clipboard.writeText(reportText);
@@ -48,13 +136,24 @@ export default function EODSummaryPage() {
     setTimeout(() => setCopied(false), 1500);
   };
 
-  const finalize = async () => {
+  const saveNote = async () => {
+    setSavingNote(true);
     setError("");
-    const response = await fetch("/api/eod-summary", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date, managerNote }) });
-    const data = await response.json();
-    if (!response.ok) { setError(data.error || "Failed to finalize summary."); return; }
-    setMode("finalized");
-    setSummary(data.summary);
+    try {
+      const res = await fetch("/api/eod-summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, managerNote }),
+      });
+      const payload = (await res.json().catch(() => null)) as EodApiResponse | null;
+      if (!res.ok || !payload) throw new Error(payload?.error || "Failed to save manager note.");
+      setData(payload);
+      setManagerNote(payload.eod?.manager_note ?? (payload.summary?.managerNote as string | undefined) ?? managerNote);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to save manager note.");
+    } finally {
+      setSavingNote(false);
+    }
   };
 
   return (
@@ -62,7 +161,7 @@ export default function EODSummaryPage() {
       <PageHeader
         eyebrow="EOD Summary"
         title="End-of-day summary"
-        description="Live preview first, then a locked finalized snapshot for the selected date."
+        description="Live during the day and automatically locked after the office end time. Later corrections are shown separately instead of silently changing the locked report."
         actions={
           <Button variant="outline" size="sm" onClick={() => void load()}>
             <RefreshCw className="h-3.5 w-3.5" />
@@ -71,48 +170,86 @@ export default function EODSummaryPage() {
         }
       />
 
-      <SectionCard title="Date and status" description="Finalized summaries stay locked even if source modules change later.">
+      {/* Date + lock status */}
+      <SectionCard title="Date and lock status" description="The locked snapshot is preserved. Official corrections after the lock are tracked separately.">
         <div className="flex flex-wrap items-center gap-3">
           <div className="space-y-1.5">
             <Label htmlFor="eod-date">Date</Label>
             <Input id="eod-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44" />
           </div>
           <StatusBadge
-            label={mode === "finalized" ? "Finalized snapshot" : "Live preview"}
-            tone={mode === "finalized" ? "success" : "info"}
+            label={isLocked ? "Locked snapshot" : "Live preview"}
+            tone={isLocked ? "success" : "info"}
           />
-          {mode === "finalized" && summary?.finalizedAt ? (
+          {isLocked ? (
             <span className="flex items-center gap-1.5 text-xs text-[var(--color-muted-foreground)]">
               <Lock className="h-3.5 w-3.5" />
-              Finalized at {new Date(summary.finalizedAt).toLocaleString()}
+              Locked at {formatDateTime(data?.eod?.locked_at)}
             </span>
-          ) : null}
+          ) : (
+            <span className="flex items-center gap-1.5 text-xs text-[var(--color-muted-foreground)]">
+              <Clock className="h-3.5 w-3.5" />
+              Locks automatically after office end time
+            </span>
+          )}
         </div>
       </SectionCard>
 
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
-      {mode === "finalized" ? (
+      {isLocked ? (
         <InlineAlert tone="success">
-          <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4" />This summary has been finalized and is read-only.</span>
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4" />
+            This summary has been locked. Later corrections are tracked separately.
+          </span>
         </InlineAlert>
       ) : null}
 
       {loading ? <ListSkeleton rows={4} /> : null}
 
-      {!loading && summary ? (
+      {!loading && snap ? (
         <>
+          {/* Primary attendance grid */}
           <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <StatCard label="Expected" value={String(summary.expectedCount ?? 0)} icon={Users} tone="slate" />
-            <StatCard label="Present" value={String(summary.presentCount ?? 0)} icon={Clipboard} tone="success" featured />
-            <StatCard label="Late" value={String(summary.lateCount ?? 0)} icon={Clock} tone="amber" featured={(summary.lateCount ?? 0) > 0} />
-            <StatCard label="Remote" value={String(summary.remoteCount ?? 0)} icon={Home} tone="sky" featured={(summary.remoteCount ?? 0) > 0} />
-            <StatCard label="On leave" value={String(summary.approvedLeave ?? 0)} icon={Clipboard} tone="slate" />
-            <StatCard label="Absent" value={String(summary.absentCount ?? 0)} icon={UserX} tone="rose" featured={(summary.absentCount ?? 0) > 0} />
+            <StatCard label="Expected units" value={fmt(att.expected_work_units)} icon={Users} tone="slate" />
+            <StatCard label="Present" value={fmt(att.present_count)} icon={Clipboard} tone="success" featured />
+            <StatCard label="Late" value={fmt(att.late_count)} icon={Clock} tone="amber" featured={numeric(att.late_count) > 0} />
+            <StatCard label="Remote" value={fmt(att.remote_count)} icon={Home} tone="sky" featured={numeric(att.remote_count) > 0} />
+            <StatCard label="On leave" value={fmt(att.approved_leave_units)} icon={Clipboard} tone="slate" />
+            <StatCard label="Absent" value={fmt(att.absent_units)} icon={UserX} tone="rose" featured={numeric(att.absent_units) > 0} />
           </div>
 
+          {/* Secondary metrics */}
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <StatCard label="Pending reviews" value={fmt(att.pending_review_count)} icon={FileText} tone={numeric(att.pending_review_count) > 0 ? "amber" : "slate"} />
+            <StatCard label="Open tasks" value={fmt(tasks.open_tasks)} icon={FileText} tone="slate" />
+            <StatCard label="Open complaints" value={fmt(comp.open_complaints)} icon={FileText} tone={numeric(comp.open_complaints) > 0 ? "rose" : "slate"} />
+            <StatCard label="Corrections" value={fmt(corr.correction_count)} icon={ShieldCheck} tone={numeric(corr.correction_count) > 0 ? "brand" : "slate"} />
+          </div>
+
+          {/* Operational details */}
+          <SectionCard title="Operational details" description="These values come from the same SQL resolver used by the Performance Index.">
+            <div className="grid gap-3 text-sm md:grid-cols-2 xl:grid-cols-3">
+              {[
+                { label: "Worked units", value: fmt(att.worked_units) },
+                { label: "Half-day units", value: fmt(att.half_day_units) },
+                { label: "Missing checkout", value: `${fmt(att.missing_checkout_count)} records` },
+                { label: "Meetings", value: `${fmt(meet.scheduled_meetings)} scheduled` },
+                { label: "Holidays", value: `${fmt(hol.holiday_count)} active` },
+                { label: "Post-lock corrections", value: `${postLockCorrections.length} after lock` },
+              ].map(({ label, value }) => (
+                <div key={label} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">{label}</p>
+                  <p className="mt-1 font-semibold text-[var(--color-foreground)]">{value}</p>
+                </div>
+              ))}
+            </div>
+          </SectionCard>
+
+          {/* Manager note + report */}
           <SectionCard
             title="Manager note and report"
-            description="Add a note before finalizing. After finalization, this snapshot is read-only."
+            description={isLocked ? "The note is locked. Copy the report to share it." : "Add a note before the day locks automatically."}
             variant="featured"
             icon={Clipboard}
           >
@@ -120,7 +257,7 @@ export default function EODSummaryPage() {
               <Textarea
                 value={managerNote}
                 onChange={(e) => setManagerNote(e.target.value)}
-                readOnly={mode === "finalized"}
+                readOnly={isLocked}
                 placeholder="Optional manager note"
                 className="min-h-[5rem] bg-[var(--color-card)]"
               />
@@ -132,10 +269,10 @@ export default function EODSummaryPage() {
                   <Clipboard className="h-3.5 w-3.5" />
                   {copied ? "Copied" : "Copy report"}
                 </Button>
-                {mode !== "finalized" ? (
-                  <Button variant="outline" size="sm" onClick={() => void finalize()}>
+                {!isLocked ? (
+                  <Button variant="outline" size="sm" onClick={() => void saveNote()} disabled={savingNote}>
                     <Lock className="h-3.5 w-3.5" />
-                    Finalize snapshot
+                    {savingNote ? "Saving…" : "Save note"}
                   </Button>
                 ) : null}
               </div>
