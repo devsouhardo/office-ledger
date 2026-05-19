@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { CalendarDays, Clock3, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { PageHeader, RoleLoadingState, SectionCard, StatCard, PageContainer } from "@/components/app/ui";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -119,8 +120,8 @@ export default function SettingsPage() {
     <PageContainer>
       <PageHeader
         eyebrow="Settings"
-        title="Office settings"
-        description="Control the office cadence, approval policy, weekend rhythm, and schedule references."
+        title="Workspace Settings"
+        description="Manage office hours, remote policy, and break schedules."
       />
 
       {!isManager && (
@@ -135,7 +136,7 @@ export default function SettingsPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-0.5">
                 <p className="text-sm font-semibold text-[var(--color-foreground)]">Settings edit mode</p>
-                <p className="text-sm text-[var(--color-muted-foreground)]">Settings are locked by default. Click edit before changing office policy.</p>
+                <p className="text-sm text-[var(--color-muted-foreground)]">Settings are locked. Click Edit to make changes.</p>
               </div>
               <div className="flex gap-2">
                 {isEditing ? (
@@ -146,7 +147,7 @@ export default function SettingsPage() {
                     </Button>
                   </>
                 ) : (
-                  <Button type="button" size="sm" onClick={() => setIsEditing(true)}>Edit settings</Button>
+                  <Button type="button" size="sm" onClick={() => setIsEditing(true)}>Edit</Button>
                 )}
               </div>
             </div>
@@ -161,212 +162,243 @@ export default function SettingsPage() {
         <StatCard label="Approval" value={form.requireManagerApproval ? "Required" : "Open"} icon={ShieldCheck} tone="slate" />
       </div>
 
-      <form id="workspace-settings-form" onSubmit={handleSave} className="space-y-5">
-        <SectionCard title="Core policy" description="Set the operating window, remote allowance, and approval strictness.">
-          <div className="grid gap-4 md:grid-cols-2">
-            {[
-              { id: "off-start", label: "Office start time", type: "time", value: form.officeStartTime, onChange: (v: string) => updateForm({ ...form, officeStartTime: v }) },
-              { id: "off-end", label: "Office end time", type: "time", value: form.officeEndTime, onChange: (v: string) => updateForm({ ...form, officeEndTime: v }) },
-              { id: "late-threshold", label: "Late threshold (minutes)", type: "number", value: String(form.lateThresholdMinutes), onChange: (v: string) => updateForm({ ...form, lateThresholdMinutes: Number(v) }) },
-              { id: "remote-days", label: "Remote days per week", type: "number", value: String(form.remoteDaysPerWeek), onChange: (v: string) => updateForm({ ...form, remoteDaysPerWeek: Number(v) }) },
-            ].map((field) => (
-              <div key={field.id} className="space-y-1.5">
-                <Label htmlFor={field.id}>{field.label}</Label>
-                <Input id={field.id} type={field.type} value={field.value} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => field.onChange(e.target.value)} />
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 space-y-1.5">
-            <Label htmlFor="approval">Manager approval for late / remote</Label>
-            <select id="approval" className={selectClass} value={form.requireManagerApproval ? "yes" : "no"} disabled={fieldsLocked} onChange={(e) => updateForm({ ...form, requireManagerApproval: e.target.value === "yes" })}>
-              <option value="yes">Required</option>
-              <option value="no">Not required</option>
-            </select>
-          </div>
-        </SectionCard>
+      <Tabs defaultValue="policy">
+        <TabsList>
+          <TabsTrigger value="policy">Policy</TabsTrigger>
+          <TabsTrigger value="schedule">Schedule</TabsTrigger>
+          {isOwner && <TabsTrigger value="audit">Audit</TabsTrigger>}
+        </TabsList>
 
-        <SectionCard title="Weekend policy" description="Days treated as non-working across attendance and schedule views.">
-          <div className="grid gap-4 xl:grid-cols-[1.4fr_0.8fr]">
-            <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-4">
-              <div className="space-y-1 mb-3">
-                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Weekend selection</p>
-                <p className="text-sm text-[var(--color-muted-foreground)]">Selected days are excluded from attendance, leave, and report calculations.</p>
+        <form id="workspace-settings-form" onSubmit={handleSave}>
+          <TabsContent value="policy" className="space-y-5">
+            <SectionCard title="Core policy" description="Set the operating window, remote allowance, and approval strictness.">
+              <div className="grid gap-4 md:grid-cols-2">
+                {[
+                  { id: "off-start", label: "Office start time", type: "time", value: form.officeStartTime, onChange: (v: string) => updateForm({ ...form, officeStartTime: v }) },
+                  { id: "off-end", label: "Office end time", type: "time", value: form.officeEndTime, onChange: (v: string) => updateForm({ ...form, officeEndTime: v }) },
+                  { id: "late-threshold", label: "Late threshold (minutes)", type: "number", value: String(form.lateThresholdMinutes), onChange: (v: string) => updateForm({ ...form, lateThresholdMinutes: Number(v) }) },
+                  { id: "remote-days", label: "Remote days per week", type: "number", value: String(form.remoteDaysPerWeek), onChange: (v: string) => updateForm({ ...form, remoteDaysPerWeek: Number(v) }) },
+                ].map((field) => (
+                  <div key={field.id} className="space-y-1.5">
+                    <Label htmlFor={field.id}>{field.label}</Label>
+                    <Input id={field.id} type={field.type} value={field.value} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => field.onChange(e.target.value)} />
+                  </div>
+                ))}
               </div>
-              <div className="flex flex-wrap gap-2">
-                {WEEKDAY_OPTIONS.map((day) => {
-                  const selected = form.weekendDays.includes(day.value);
-                  return (
-                    <button
-                      key={day.value}
-                      type="button"
-                      disabled={fieldsLocked}
-                      onClick={() => toggleWeekendDay(day.value)}
-                      className={cn(
-                        "rounded-full border px-4 py-1.5 text-sm font-medium transition",
-                        selected
-                          ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
-                          : "border-[var(--color-border)] text-[var(--color-muted-foreground)] hover:border-[var(--color-primary)]/30 hover:text-[var(--color-foreground)]",
-                        fieldsLocked && "cursor-default opacity-60",
-                      )}
-                      aria-pressed={selected}
-                    >
-                      {day.label}
-                    </button>
-                  );
-                })}
+              <div className="mt-4 space-y-1.5">
+                <Label htmlFor="approval">Manager approval for late / remote</Label>
+                <select id="approval" className={selectClass} value={form.requireManagerApproval ? "yes" : "no"} disabled={fieldsLocked} onChange={(e) => updateForm({ ...form, requireManagerApproval: e.target.value === "yes" })}>
+                  <option value="yes">Required</option>
+                  <option value="no">Not required</option>
+                </select>
               </div>
-            </div>
-            <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-4 space-y-1.5">
-              <div className="flex items-center gap-2">
-                <CalendarDays className="h-4 w-4 text-[var(--color-warning-text)]" />
-                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Weekend rhythm</p>
-              </div>
-              <p className="text-sm font-semibold text-[var(--color-foreground)]">
-                {weekendLabels.length > 0 ? weekendLabels.join(", ") : "No weekend days selected"}
-              </p>
-              <p className="text-xs text-[var(--color-muted-foreground)]">Count: {form.weekendDays.length}</p>
-            </div>
-          </div>
-        </SectionCard>
+            </SectionCard>
 
-        <SectionCard
-          title="Prayer reference times"
-          description="Windows used by the schedule view to flag meeting overlaps."
-          action={isManager && isEditing ? (
-            <Button type="button" variant="outline" size="sm" onClick={addPrayerTime}>
-              <Plus className="h-3.5 w-3.5" />
-              Add prayer time
-            </Button>
-          ) : null}
-        >
-          {prayerSchedules.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/30 py-8 text-center text-sm text-[var(--color-muted-foreground)]">
-              No prayer reference times defined
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {prayerSchedules.map(({ schedule, index }) => (
-                <div key={schedule.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-3">
-                  <div className="grid gap-2.5 md:grid-cols-12">
-                    <div className="space-y-1.5 md:col-span-5">
-                      <Label>Prayer name</Label>
-                      <Input value={schedule.name} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "name", e.target.value)} />
-                    </div>
-                    <div className="space-y-1.5 md:col-span-3">
-                      <Label>Start</Label>
-                      <Input type="time" value={schedule.start} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "start", e.target.value)} />
-                    </div>
-                    <div className="space-y-1.5 md:col-span-3">
-                      <Label>End</Label>
-                      <Input type="time" value={schedule.end} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "end", e.target.value)} />
-                    </div>
-                    {isManager && isEditing && (
-                      <div className="md:col-span-1 flex items-end">
-                        <Button type="button" variant="ghost" size="icon" className="h-9 w-full" onClick={() => removeSchedule(index)}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    )}
+            {isManager && (
+              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3">
+                <span className={cn(
+                  "text-sm font-medium",
+                  saveStatus === "success" ? "text-[var(--color-success-text)]" :
+                  saveStatus === "error" ? "text-[var(--color-danger-text)]" :
+                  hasLocalChanges ? "text-[var(--color-warning-text)]" :
+                  "text-[var(--color-muted-foreground)]",
+                )}>
+                  {saveStatus === "success" ? "Saved successfully" :
+                   saveStatus === "error" ? "Failed to save settings" :
+                   hasLocalChanges ? "Unsaved changes" :
+                   isEditing ? "Editing enabled" : "Settings are locked"}
+                </span>
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="schedule" className="space-y-5">
+            <SectionCard title="Weekend policy" description="Days treated as non-working across attendance and schedule views.">
+              <div className="grid gap-4 xl:grid-cols-[1.4fr_0.8fr]">
+                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-4">
+                  <div className="space-y-1 mb-3">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Weekend selection</p>
+                    <p className="text-sm text-[var(--color-muted-foreground)]">Selected days are excluded from attendance, leave, and report calculations.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {WEEKDAY_OPTIONS.map((day) => {
+                      const selected = form.weekendDays.includes(day.value);
+                      return (
+                        <button
+                          key={day.value}
+                          type="button"
+                          disabled={fieldsLocked}
+                          onClick={() => toggleWeekendDay(day.value)}
+                          className={cn(
+                            "rounded-full border px-4 py-1.5 text-sm font-medium transition",
+                            selected
+                              ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
+                              : "border-[var(--color-border)] text-[var(--color-muted-foreground)] hover:border-[var(--color-primary)]/30 hover:text-[var(--color-foreground)]",
+                            fieldsLocked && "cursor-default opacity-60",
+                          )}
+                          aria-pressed={selected}
+                        >
+                          {day.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </SectionCard>
-
-        <SectionCard
-          title="Other scheduled breaks"
-          description="Define recurring lunch, focus, or custom break windows."
-          action={isManager && isEditing ? (
-            <Button type="button" variant="outline" size="sm" onClick={addSchedule}>
-              <Plus className="h-3.5 w-3.5" />
-              Add break
-            </Button>
-          ) : null}
-        >
-          {otherSchedules.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/30 py-8 text-center text-sm text-[var(--color-muted-foreground)]">
-              No other schedules defined
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {otherSchedules.map(({ schedule, index }) => (
-                <div key={schedule.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-3">
-                  <div className="grid gap-2.5 md:grid-cols-12">
-                    <div className="space-y-1.5 md:col-span-3">
-                      <Label>Type</Label>
-                      <select className={selectClass} value={schedule.category} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "category", e.target.value)}>
-                        <option value="lunch">Lunch</option>
-                        <option value="focus">Focus</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1.5 md:col-span-4">
-                      <Label>Label</Label>
-                      <Input value={schedule.name} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "name", e.target.value)} />
-                    </div>
-                    <div className="space-y-1.5 md:col-span-2">
-                      <Label>Start</Label>
-                      <Input type="time" value={schedule.start} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "start", e.target.value)} />
-                    </div>
-                    <div className="space-y-1.5 md:col-span-2">
-                      <Label>End</Label>
-                      <Input type="time" value={schedule.end} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "end", e.target.value)} />
-                    </div>
-                    {isManager && isEditing && (
-                      <div className="md:col-span-1 flex items-end">
-                        <Button type="button" variant="ghost" size="icon" className="h-9 w-full" onClick={() => removeSchedule(index)}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    )}
+                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-4 space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <CalendarDays className="h-4 w-4 text-[var(--color-warning-text)]" />
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Weekend rhythm</p>
                   </div>
+                  <p className="text-sm font-semibold text-[var(--color-foreground)]">
+                    {weekendLabels.length > 0 ? weekendLabels.join(", ") : "No weekend days selected"}
+                  </p>
+                  <p className="text-xs text-[var(--color-muted-foreground)]">Count: {form.weekendDays.length}</p>
                 </div>
-              ))}
-            </div>
-          )}
-        </SectionCard>
+              </div>
+            </SectionCard>
 
-        {isManager && (
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3">
-            <span className={cn(
-              "text-sm font-medium",
-              saveStatus === "success" ? "text-[var(--color-success-text)]" :
-              saveStatus === "error" ? "text-[var(--color-danger-text)]" :
-              hasLocalChanges ? "text-[var(--color-warning-text)]" :
-              "text-[var(--color-muted-foreground)]",
-            )}>
-              {saveStatus === "success" ? "Saved successfully" :
-               saveStatus === "error" ? "Failed to save settings" :
-               hasLocalChanges ? "Unsaved changes" :
-               isEditing ? "Editing enabled" : "Settings are locked"}
-            </span>
-          </div>
+            <SectionCard
+              title="Prayer reference times"
+              description="Windows used by the schedule view to flag meeting overlaps."
+              action={isManager && isEditing ? (
+                <Button type="button" variant="outline" size="sm" onClick={addPrayerTime}>
+                  <Plus className="h-3.5 w-3.5" />
+                  Add prayer time
+                </Button>
+              ) : null}
+            >
+              {prayerSchedules.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/30 py-8 text-center text-sm text-[var(--color-muted-foreground)]">
+                  No prayer reference times defined
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {prayerSchedules.map(({ schedule, index }) => (
+                    <div key={schedule.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-3">
+                      <div className="grid gap-2.5 md:grid-cols-12">
+                        <div className="space-y-1.5 md:col-span-5">
+                          <Label>Prayer name</Label>
+                          <Input value={schedule.name} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "name", e.target.value)} />
+                        </div>
+                        <div className="space-y-1.5 md:col-span-3">
+                          <Label>Start</Label>
+                          <Input type="time" value={schedule.start} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "start", e.target.value)} />
+                        </div>
+                        <div className="space-y-1.5 md:col-span-3">
+                          <Label>End</Label>
+                          <Input type="time" value={schedule.end} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "end", e.target.value)} />
+                        </div>
+                        {isManager && isEditing && (
+                          <div className="md:col-span-1 flex items-end">
+                            <Button type="button" variant="ghost" size="icon" className="h-9 w-full" onClick={() => removeSchedule(index)}>
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </SectionCard>
+
+            <SectionCard
+              title="Scheduled breaks"
+              description="Define recurring lunch, focus, or custom break windows."
+              action={isManager && isEditing ? (
+                <Button type="button" variant="outline" size="sm" onClick={addSchedule}>
+                  <Plus className="h-3.5 w-3.5" />
+                  Add break
+                </Button>
+              ) : null}
+            >
+              {otherSchedules.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/30 py-8 text-center text-sm text-[var(--color-muted-foreground)]">
+                  No scheduled breaks defined
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {otherSchedules.map(({ schedule, index }) => (
+                    <div key={schedule.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-3">
+                      <div className="grid gap-2.5 md:grid-cols-12">
+                        <div className="space-y-1.5 md:col-span-3">
+                          <Label>Type</Label>
+                          <select className={selectClass} value={schedule.category} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "category", e.target.value)}>
+                            <option value="lunch">Lunch</option>
+                            <option value="focus">Focus</option>
+                            <option value="other">Other</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1.5 md:col-span-4">
+                          <Label>Label</Label>
+                          <Input value={schedule.name} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "name", e.target.value)} />
+                        </div>
+                        <div className="space-y-1.5 md:col-span-2">
+                          <Label>Start</Label>
+                          <Input type="time" value={schedule.start} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "start", e.target.value)} />
+                        </div>
+                        <div className="space-y-1.5 md:col-span-2">
+                          <Label>End</Label>
+                          <Input type="time" value={schedule.end} readOnly={fieldsLocked} disabled={fieldsLocked} onChange={(e) => updateSchedule(index, "end", e.target.value)} />
+                        </div>
+                        {isManager && isEditing && (
+                          <div className="md:col-span-1 flex items-end">
+                            <Button type="button" variant="ghost" size="icon" className="h-9 w-full" onClick={() => removeSchedule(index)}>
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </SectionCard>
+
+            {isManager && (
+              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3">
+                <span className={cn(
+                  "text-sm font-medium",
+                  saveStatus === "success" ? "text-[var(--color-success-text)]" :
+                  saveStatus === "error" ? "text-[var(--color-danger-text)]" :
+                  hasLocalChanges ? "text-[var(--color-warning-text)]" :
+                  "text-[var(--color-muted-foreground)]",
+                )}>
+                  {saveStatus === "success" ? "Saved successfully" :
+                   saveStatus === "error" ? "Failed to save settings" :
+                   hasLocalChanges ? "Unsaved changes" :
+                   isEditing ? "Editing enabled" : "Settings are locked"}
+                </span>
+              </div>
+            )}
+          </TabsContent>
+        </form>
+
+        {isOwner && (
+          <TabsContent value="audit">
+            <SectionCard title="Audit trail" description="Recent sensitive actions. Only the organization owner can see this.">
+              {auditItems.length ? (
+                <div className="space-y-2.5">
+                  {auditItems.map((item) => (
+                    <div key={item.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="font-semibold text-[var(--color-foreground)]">{item.action.replaceAll("_", " ")}</p>
+                        <span className="text-xs text-[var(--color-muted-foreground)]">{new Date(item.createdAt).toLocaleString()}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs uppercase tracking-wider text-[var(--color-muted-foreground)]">{item.targetType}</p>
+                      {item.note && <p className="mt-1.5 text-[var(--color-muted-foreground)]">{item.note}</p>}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/30 py-8 text-center text-sm text-[var(--color-muted-foreground)]">
+                  No audit entries yet
+                </div>
+              )}
+            </SectionCard>
+          </TabsContent>
         )}
-      </form>
-
-      {isOwner && (
-        <SectionCard title="Audit trail" description="Recent sensitive actions. Only the organization owner can see this.">
-          {auditItems.length ? (
-            <div className="space-y-2.5">
-              {auditItems.map((item) => (
-                <div key={item.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="font-semibold text-[var(--color-foreground)]">{item.action.replaceAll("_", " ")}</p>
-                    <span className="text-xs text-[var(--color-muted-foreground)]">{new Date(item.createdAt).toLocaleString()}</span>
-                  </div>
-                  <p className="mt-0.5 text-xs uppercase tracking-wider text-[var(--color-muted-foreground)]">{item.targetType}</p>
-                  {item.note && <p className="mt-1.5 text-[var(--color-muted-foreground)]">{item.note}</p>}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/30 py-8 text-center text-sm text-[var(--color-muted-foreground)]">
-              No audit entries yet
-            </div>
-          )}
-        </SectionCard>
-      )}
+      </Tabs>
     </PageContainer>
   );
 }
