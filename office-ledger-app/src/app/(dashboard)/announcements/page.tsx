@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Archive, Megaphone, Pin, Plus } from "lucide-react";
+import { Archive, Megaphone, Plus } from "lucide-react";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import {
   ConfirmDialog,
