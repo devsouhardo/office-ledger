@@ -254,7 +254,6 @@ function AttendancePulse({
 function ManagerDailySummary({
   officeName,
   presentRate,
-  attendanceToday,
   presentToday,
   lateToday,
   remoteToday,
@@ -267,7 +266,6 @@ function ManagerDailySummary({
 }: {
   officeName: string;
   presentRate: number;
-  attendanceToday: number;
   presentToday: number;
   lateToday: number;
   remoteToday: number;
@@ -874,7 +872,6 @@ export default function DashboardHome() {
           <ManagerDailySummary
             officeName={snapshot.office.name}
             presentRate={attendanceToday.length > 0 ? (presentTodayCount / attendanceToday.length) * 100 : 0}
-            attendanceToday={attendanceToday.length}
             presentToday={presentTodayCount}
             lateToday={lateTodayCount}
             remoteToday={remoteTodayCount}

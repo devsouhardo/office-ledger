@@ -97,7 +97,7 @@ export const DASHBOARD_NAV: NavigationItem[] = [
   },
   {
     href: "/attendance-tracker",
-    label: "Attendance Tracker",
+    label: "Daily Tracker",
     shortLabel: "Tracker",
     icon: ClipboardList,
     accent: "from-sky-500/20 to-cyan-400/20",
@@ -151,8 +151,8 @@ export const DASHBOARD_NAV: NavigationItem[] = [
   },
   {
     href: "/performance-index",
-    label: "Performance Index",
-    shortLabel: "Index",
+    label: "Performance",
+    shortLabel: "Perf",
     icon: BarChart3,
     accent: "from-emerald-500/20 to-cyan-400/20",
     mobile: true,
@@ -160,8 +160,8 @@ export const DASHBOARD_NAV: NavigationItem[] = [
   },
   {
     href: "/eod-summary",
-    label: "EOD Summary",
-    shortLabel: "EOD",
+    label: "Daily Report",
+    shortLabel: "Report",
     icon: ClipboardList,
     accent: "from-slate-500/20 to-zinc-500/20",
     mobile: true,

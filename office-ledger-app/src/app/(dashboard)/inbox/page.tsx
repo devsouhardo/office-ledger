@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Clock, Inbox, RefreshCw, ShieldAlert } from "lucide-react";
-import { EmptyState, InlineAlert, ListSkeleton, PageHeader, SectionCard, StatCard, StatusBadge, PageContainer } from "@/components/app/ui";
+import { AlertTriangle, CheckCircle2, Clock, RefreshCw, ShieldAlert } from "lucide-react";
+import { EmptyState, InlineAlert, ListSkeleton, PageHeader, StatusBadge, PageContainer } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
 type InboxItem = {
@@ -174,22 +175,23 @@ export default function ManagerInboxPage() {
   return (
     <PageContainer>
       <PageHeader
-        eyebrow="Manager Inbox"
+        eyebrow="Inbox"
         title="Things needing attention"
-        description="A focused review surface. Actions update the original source records."
+        description="Actions here update the source records directly."
         actions={
-          <Button variant="outline" size="sm" onClick={() => void load()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            {total > 0 && (
+              <span className="inline-flex items-center rounded-full bg-[var(--color-warning-muted)] border border-[var(--color-warning-border)] px-2.5 py-0.5 text-xs font-semibold text-[var(--color-warning-text)]">
+                {total} open
+              </span>
+            )}
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </Button>
+          </div>
         }
       />
-
-      <div className="grid gap-3 md:grid-cols-3">
-        <StatCard label="Open items" value={String(total)} icon={Inbox} tone="brand" featured={total > 0} />
-        <StatCard label="Needs decision" value={String(data.needsDecision.length)} icon={AlertTriangle} tone="amber" featured={data.needsDecision.length > 0} />
-        <StatCard label="Daily exceptions" value={String(data.dailyExceptions.length)} icon={Clock} tone="rose" featured={data.dailyExceptions.length > 0} />
-      </div>
 
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
       {!loading && total === 0 ? (
@@ -201,16 +203,39 @@ export default function ManagerInboxPage() {
       {loading ? <ListSkeleton rows={5} /> : null}
 
       {!loading && (
-        <div className="space-y-5">
-          {SECTION_CONFIG.map(({ title, icon, cardTone }, i) => {
+        <Tabs defaultValue="needsDecision">
+          <TabsList>
+            <TabsTrigger value="needsDecision" className="gap-1.5">
+              Decisions
+              {data.needsDecision.length > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-warning)] px-1 text-[9px] font-bold text-[var(--color-warning-foreground)]">
+                  {data.needsDecision.length}
+                </span>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="needsReview" className="gap-1.5">
+              Reviews
+              {data.needsReview.length > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-info)] px-1 text-[9px] font-bold text-[var(--color-info-foreground)]">
+                  {data.needsReview.length}
+                </span>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="dailyExceptions" className="gap-1.5">
+              Exceptions
+              {data.dailyExceptions.length > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-danger)] px-1 text-[9px] font-bold text-[var(--color-danger-foreground)]">
+                  {data.dailyExceptions.length}
+                </span>
+              )}
+            </TabsTrigger>
+          </TabsList>
+
+          {SECTION_CONFIG.map(({ title, cardTone }, i) => {
+            const tabValues = ["needsDecision", "needsReview", "dailyExceptions"];
             const items = [data.needsDecision, data.needsReview, data.dailyExceptions][i];
             return (
-              <SectionCard
-                key={title}
-                title={`${title} (${items.length})`}
-                description="Open items only. Handled items are removed automatically."
-                icon={icon}
-              >
+              <TabsContent key={tabValues[i]} value={tabValues[i]}>
                 {items.length ? (
                   <div className="grid gap-3 md:grid-cols-2">
                     {items.map((item) => (
@@ -220,10 +245,10 @@ export default function ManagerInboxPage() {
                 ) : (
                   <EmptyState title="Nothing here" description="There are no open items in this section." />
                 )}
-              </SectionCard>
+              </TabsContent>
             );
           })}
-        </div>
+        </Tabs>
       )}
     </PageContainer>
   );

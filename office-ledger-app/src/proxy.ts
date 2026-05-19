@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse, type NextRequest } from "next/server"
 import { updateSupabaseSession } from "@/lib/supabase/middleware"
 

@@ -5,7 +5,6 @@ import { useAppSession as useSession } from "@/lib/use-app-session";
 import { PageHeader, SectionCard, StatusBadge, PageContainer } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 
 type MembershipInfo = {

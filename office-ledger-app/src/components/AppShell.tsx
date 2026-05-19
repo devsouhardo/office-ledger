@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
@@ -11,8 +11,6 @@ import {
   LogOut,
   Menu,
   Megaphone,
-  User,
-  X,
 } from "lucide-react";
 import { getDashboardNavForRole, getDashboardPathForRole, getNavigationItem, PUBLIC_ROUTES } from "@/lib/navigation";
 import { clearSeenNoticeIds, getUnseenNoticeIds, markNoticesSeen } from "@/lib/notice-read-state";
@@ -25,9 +23,9 @@ import {
   unregisterSessionTab,
 } from "@/lib/session-lifecycle";
 import { resetWorkspaceSnapshot, useWorkspaceStore } from "@/lib/workspace-store";
+import { useRealtimeSync } from "@/lib/use-realtime-sync";
 import { BrandMark } from "@/components/app/brand-mark";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -37,7 +35,7 @@ import { toast } from "sonner";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
 const HEADER_NAV_TARGETS = new Set(["/attendance-tracker"]);
-const WORKSPACE_SYNC_INTERVAL_MS = 60000;
+const WORKSPACE_SYNC_INTERVAL_MS = 300000;
 const WORKSPACE_SYNC_MIN_AGE_MS = 12000;
 
 let workspaceSyncInFlight: Promise<void> | null = null;
@@ -121,7 +119,152 @@ function SidebarNavItem({
   return content;
 }
 
+type SidebarGroup = { label: string; items: ShellNavItem[] };
+
+type SidebarContentProps = {
+  collapsed: boolean;
+  pathname: string;
+  sidebarGroups: SidebarGroup[];
+  profileItem: ShellNavItem | undefined;
+  workspaceName: string;
+  accountName: string;
+  accountInitials: string;
+  dashboardHref: string;
+  roleLabel: string;
+  onToggleCollapsed: () => void;
+  onLogout: () => void;
+  onItemClick?: () => void;
+};
+
+function SidebarContent({
+  collapsed,
+  pathname,
+  sidebarGroups,
+  profileItem,
+  workspaceName,
+  accountName,
+  accountInitials,
+  dashboardHref,
+  roleLabel,
+  onToggleCollapsed,
+  onLogout,
+  onItemClick,
+}: SidebarContentProps) {
+  return (
+    <div className="flex h-full flex-col">
+      {/* Logo */}
+      <div className={cn("flex h-14 shrink-0 items-center border-b border-[var(--color-sidebar-border)]", collapsed ? "justify-center px-0" : "px-4")}>
+        {collapsed ? (
+          <BrandMark compact href={dashboardHref} />
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+            <BrandMark href={dashboardHref} />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden h-7 w-7 shrink-0 lg:flex"
+              onClick={onToggleCollapsed}
+              aria-label="Collapse sidebar"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+        {collapsed && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="absolute -right-3 top-3.5 hidden h-6 w-6 rounded-full border border-[var(--color-border)] bg-[var(--color-card)] shadow-sm lg:flex"
+            onClick={onToggleCollapsed}
+            aria-label="Expand sidebar"
+          >
+            <ChevronRight className="h-3 w-3" />
+          </Button>
+        )}
+      </div>
+
+      {/* Workspace name */}
+      {!collapsed && (
+        <div className="border-b border-[var(--color-sidebar-border)] px-4 py-2.5">
+          <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground-muted)]">{workspaceName}</p>
+        </div>
+      )}
+
+      {/* Navigation */}
+      <nav className="min-h-0 flex-1 overflow-y-auto py-3 no-scrollbar">
+        <div className={cn("space-y-4", collapsed ? "px-2" : "px-3")}>
+          {sidebarGroups.map((group) => (
+            <div key={group.label}>
+              {!collapsed && (
+                <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-sidebar-foreground-muted)]">
+                  {group.label}
+                </p>
+              )}
+              <div className="space-y-0.5">
+                {group.items.map((item) => (
+                  <SidebarNavItem
+                    key={item.href}
+                    item={item}
+                    active={matchesPath(pathname, item.href)}
+                    collapsed={collapsed}
+                    onClick={onItemClick}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </nav>
+
+      {/* Bottom: profile + sign out */}
+      <div className={cn("shrink-0 border-t border-[var(--color-sidebar-border)] py-3", collapsed ? "px-2" : "px-3")}>
+        {profileItem && (
+          <SidebarNavItem
+            item={profileItem}
+            active={matchesPath(pathname, profileItem.href)}
+            collapsed={collapsed}
+            onClick={onItemClick}
+          />
+        )}
+        {!collapsed ? (
+          <div className="mt-2 flex items-center gap-2.5 rounded-md px-2 py-1.5">
+            <Avatar className="h-6 w-6 shrink-0">
+              <AvatarFallback className="text-[9px]">{accountInitials}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium text-[var(--color-foreground)]">{accountName}</p>
+              <p className="truncate text-[10px] text-[var(--color-sidebar-foreground-muted)]">{roleLabel}</p>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 shrink-0 text-[var(--color-sidebar-foreground-muted)] hover:text-[var(--color-foreground)]"
+              onClick={onLogout}
+              title="Sign out"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        ) : (
+          <Tooltip delayDuration={0}>
+            <TooltipTrigger asChild>
+              <button
+                onClick={onLogout}
+                className="flex h-8 w-full items-center justify-center rounded-md text-[var(--color-sidebar-foreground)] transition-colors hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-foreground)]"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">Sign out</TooltipContent>
+          </Tooltip>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
+
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, status } = useSession();
@@ -180,6 +323,61 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("pagehide", handlePageHide);
     return () => { window.removeEventListener("pagehide", handlePageHide); };
   }, [isPublicRoute, router, status]);
+
+  // ── Granular sync functions (used by realtime + polling fallback) ──
+  const syncAttendance = useCallback(async () => {
+    try {
+      const res = await fetch("/api/attendance", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setSnapshot((s) => ({ ...s, attendance: Array.isArray(data.attendance) ? data.attendance : s.attendance }));
+    } catch { return; }
+  }, [setSnapshot]);
+
+  const syncTasks = useCallback(async () => {
+    try {
+      const res = await fetch("/api/tasks", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setSnapshot((s) => ({ ...s, tasks: Array.isArray(data.tasks) ? data.tasks : s.tasks }));
+    } catch { return; }
+  }, [setSnapshot]);
+
+  const syncMeetings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/meetings", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setSnapshot((s) => ({ ...s, meetings: Array.isArray(data.meetings) ? data.meetings : s.meetings }));
+    } catch { return; }
+  }, [setSnapshot]);
+
+  const syncComplaints = useCallback(async () => {
+    try {
+      const res = await fetch("/api/complaints", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setSnapshot((s) => ({ ...s, complaints: Array.isArray(data.complaints) ? data.complaints : s.complaints }));
+    } catch { return; }
+  }, [setSnapshot]);
+
+  const syncNotices = useCallback(async () => {
+    try {
+      const res = await fetch("/api/notices", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setSnapshot((s) => ({ ...s, notices: Array.isArray(data.notices) ? data.notices : s.notices }));
+    } catch { return; }
+  }, [setSnapshot]);
+
+  const syncNotificationCount = useCallback(async () => {
+    try {
+      const res = await fetch("/api/notifications", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setUnreadCount(Number(data.unreadCount ?? 0));
+    } catch { return; }
+  }, []);
 
   // ── Workspace sync ─────────────────────────────────────────
   useEffect(() => {
@@ -263,6 +461,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [currentLocationId, currentUserId, hasAcceptedSession, hasWorkspaceContext, isPublicRoute, setSnapshot, status]);
 
+  // ── Realtime subscriptions ─────────────────────────────────
+  useRealtimeSync(hasWorkspaceContext && status === "authenticated" && hasAcceptedSession, {
+    onAttendanceChange: syncAttendance,
+    onNotificationsChange: syncNotificationCount,
+    onTasksChange: syncTasks,
+    onMeetingsChange: syncMeetings,
+    onComplaintsChange: syncComplaints,
+    onNoticesChange: syncNotices,
+  });
+
   useEffect(() => {
     if (!isPublicRoute && (requiresWorkspaceSetup) && pathname !== "/setup-office") {
       router.replace("/setup-office");
@@ -306,22 +514,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     mainRef.current?.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [isPublicRoute, pathname]);
 
-  // ── Notification count ─────────────────────────────────────
+  // ── Notification count (initial load; realtime handles subsequent updates) ──
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated" || !hasActiveMembership || !hasAcceptedSession) return;
-    let cancelled = false;
-    const loadNotifications = async () => {
-      try {
-        const res = await fetch("/api/notifications", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!cancelled) setUnreadCount(Number(data.unreadCount ?? 0));
-      } catch { return; }
-    };
-    void loadNotifications();
-    const interval = window.setInterval(() => { void loadNotifications(); }, 30000);
-    return () => { cancelled = true; window.clearInterval(interval); };
-  }, [hasAcceptedSession, hasActiveMembership, isPublicRoute, status]);
+    void syncNotificationCount();
+  }, [hasAcceptedSession, hasActiveMembership, isPublicRoute, status, syncNotificationCount]);
 
   if (isPublicRoute) return <>{children}</>;
 
@@ -379,117 +576,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     void signOut({ callbackUrl: "/login" });
   };
 
-  const SidebarContent = ({ onItemClick }: { onItemClick?: () => void }) => (
-    <div className="flex h-full flex-col">
-      {/* Logo */}
-      <div className={cn("flex h-14 shrink-0 items-center border-b border-[var(--color-sidebar-border)]", collapsed ? "justify-center px-0" : "px-4")}>
-        {collapsed ? (
-          <BrandMark compact href={dashboardHref} />
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-            <BrandMark href={dashboardHref} />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="hidden h-7 w-7 shrink-0 lg:flex"
-              onClick={toggleCollapsed}
-              aria-label="Collapse sidebar"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-          </div>
-        )}
-        {collapsed && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="absolute -right-3 top-3.5 hidden h-6 w-6 rounded-full border border-[var(--color-border)] bg-[var(--color-card)] shadow-sm lg:flex"
-            onClick={toggleCollapsed}
-            aria-label="Expand sidebar"
-          >
-            <ChevronRight className="h-3 w-3" />
-          </Button>
-        )}
-      </div>
-
-      {/* Workspace name */}
-      {!collapsed && (
-        <div className="border-b border-[var(--color-sidebar-border)] px-4 py-2.5">
-          <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground-muted)]">{workspaceName}</p>
-        </div>
-      )}
-
-      {/* Navigation */}
-      <nav className="min-h-0 flex-1 overflow-y-auto py-3 no-scrollbar">
-        <div className={cn("space-y-4", collapsed ? "px-2" : "px-3")}>
-          {sidebarGroups.map((group) => (
-            <div key={group.label}>
-              {!collapsed && (
-                <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-sidebar-foreground-muted)]">
-                  {group.label}
-                </p>
-              )}
-              <div className="space-y-0.5">
-                {group.items.map((item) => (
-                  <SidebarNavItem
-                    key={item.href}
-                    item={item}
-                    active={matchesPath(pathname, item.href)}
-                    collapsed={collapsed}
-                    onClick={onItemClick}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </nav>
-
-      {/* Bottom: profile + sign out */}
-      <div className={cn("shrink-0 border-t border-[var(--color-sidebar-border)] py-3", collapsed ? "px-2" : "px-3")}>
-        {profileItem && (
-          <SidebarNavItem
-            item={profileItem}
-            active={matchesPath(pathname, profileItem.href)}
-            collapsed={collapsed}
-            onClick={onItemClick}
-          />
-        )}
-        {!collapsed ? (
-          <div className="mt-2 flex items-center gap-2.5 rounded-md px-2 py-1.5">
-            <Avatar className="h-6 w-6 shrink-0">
-              <AvatarFallback className="text-[9px]">{accountInitials}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-[var(--color-foreground)]">{accountName}</p>
-              <p className="truncate text-[10px] text-[var(--color-sidebar-foreground-muted)]">{roleLabel}</p>
-            </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6 shrink-0 text-[var(--color-sidebar-foreground-muted)] hover:text-[var(--color-foreground)]"
-              onClick={handleLogout}
-              title="Sign out"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        ) : (
-          <Tooltip delayDuration={0}>
-            <TooltipTrigger asChild>
-              <button
-                onClick={handleLogout}
-                className="flex h-8 w-full items-center justify-center rounded-md text-[var(--color-sidebar-foreground)] transition-colors hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-foreground)]"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Sign out</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
-    </div>
-  );
+  const sidebarProps: SidebarContentProps = {
+    collapsed,
+    pathname,
+    sidebarGroups,
+    profileItem,
+    workspaceName,
+    accountName,
+    accountInitials,
+    dashboardHref,
+    roleLabel,
+    onToggleCollapsed: toggleCollapsed,
+    onLogout: handleLogout,
+  };
 
   return (
     <TooltipProvider>
@@ -502,13 +601,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             collapsed ? "w-[var(--sidebar-width-collapsed)]" : "w-[var(--sidebar-width)]",
           )}
         >
-          <SidebarContent />
+          <SidebarContent {...sidebarProps} />
         </aside>
 
         {/* Mobile sidebar sheet */}
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
           <SheetContent side="left" className="w-[var(--sidebar-width)] p-0">
-            <SidebarContent onItemClick={() => setMobileOpen(false)} />
+            <SidebarContent {...sidebarProps} onItemClick={() => setMobileOpen(false)} />
           </SheetContent>
         </Sheet>
 
