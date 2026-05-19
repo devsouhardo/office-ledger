@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
@@ -121,10 +120,6 @@ function dateDiffDays(startDate: string, endDate: string) {
   const end = new Date(`${endDate}T00:00:00Z`).getTime()
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 1
   return Math.floor((end - start) / 86400000) + 1
-}
-
-function hasText(value: unknown) {
-  return normalizedText(value).length > 0
 }
 
 function arrayUnique(values: Array<string | null | undefined>) {
