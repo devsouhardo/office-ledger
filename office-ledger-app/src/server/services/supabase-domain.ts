@@ -1823,7 +1823,9 @@ export async function handleInbox() {
       : { data: [], error: null }
     if (rawMembers.error) throw new Error(rawMembers.error.message)
     const users = await getAppUsersById([...(rawMembers.data ?? []), ...(memberships.data ?? [])].map((m: AnyRecord) => m.user_id))
-    const memberMap = new Map((rawMembers.data ?? []).map((m: AnyRecord) => [m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord]))
+    const memberMap = new Map<string, AnyRecord>(
+      (rawMembers.data ?? []).map((m: AnyRecord) => [m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord]),
+    )
     for (const m of memberships.data ?? []) memberMap.set(m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord)
     const memberSummary = (membershipId: string | null | undefined) => {
       const member = memberMap.get(membershipId ?? "")

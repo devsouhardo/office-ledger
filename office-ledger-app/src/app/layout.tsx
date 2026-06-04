@@ -11,9 +11,9 @@ export const metadata: Metadata = {
   title: "Office Ledger",
   description: "Modern multi-office operations, people, and workspace management.",
   icons: {
-    icon: "/office-ledger-iconn.png?v=20260603",
-    shortcut: "/office-ledger-iconn.png?v=20260603",
-    apple: "/office-ledger-iconn.png?v=20260603",
+    icon: "/office-ledger-icon.png?v=20260603",
+    shortcut: "/office-ledger-icon.png?v=20260603",
+    apple: "/office-ledger-icon.png?v=20260603",
   },
 };
 

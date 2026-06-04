@@ -22,6 +22,15 @@ function emitNotificationCount(unreadCount: number) {
   window.dispatchEvent(new CustomEvent("office-ledger:notifications-updated", { detail: { unreadCount } }));
 }
 
+async function markAllNotificationsRead() {
+  const response = await fetch("/api/notifications", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ markAllRead: true }),
+  });
+  return response;
+}
+
 function formatCreatedAt(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString();
@@ -40,8 +49,20 @@ export default function NotificationsPage() {
     const data = await response.json();
     if (!response.ok) setError(data.error || "Failed to load notifications.");
     else {
-      setItems(data.notifications ?? []);
-      emitNotificationCount(Number(data.unreadCount ?? 0));
+      if (Number(data.unreadCount ?? 0) > 0) {
+        const markReadResponse = await markAllNotificationsRead();
+        const markReadData = await markReadResponse.json().catch(() => null);
+        if (markReadResponse.ok) {
+          setItems(markReadData?.notifications ?? data.notifications ?? []);
+          emitNotificationCount(Number(markReadData?.unreadCount ?? 0));
+        } else {
+          setItems(data.notifications ?? []);
+          emitNotificationCount(Number(data.unreadCount ?? 0));
+        }
+      } else {
+        setItems(data.notifications ?? []);
+        emitNotificationCount(0);
+      }
     }
     setLoading(false);
   };

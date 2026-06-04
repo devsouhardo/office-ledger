@@ -120,13 +120,13 @@
   --color-success-border: #83e2d8;
   --color-success-text: #1d7c72;
 
-  /* ── Semantic — warning (amber) ── */
-  --color-warning: oklch(0.66 0.17 75);
-  --color-warning-foreground: oklch(0.985 0.003 75);
-  --color-warning-surface: oklch(0.96 0.07 78);
-  --color-warning-muted: oklch(0.95 0.06 78);
-  --color-warning-border: oklch(0.82 0.12 75);
-  --color-warning-text: oklch(0.46 0.14 75);
+  /* ── Semantic — warning (lavender) ── */
+  --color-warning: #8f7aea;
+  --color-warning-foreground: #f8f6ff;
+  --color-warning-surface: #f3efff;
+  --color-warning-muted: #ece6ff;
+  --color-warning-border: #cfc4ff;
+  --color-warning-text: #5c4ab2;
 
   /* ── Semantic — danger (rose) ── */
   --color-danger: oklch(0.55 0.22 25);
@@ -182,13 +182,13 @@
   --color-success-border:  #83e2d8;
   --color-success-text:    #1d7c72;
 
-  /* Warning (amber) */
-  --color-warning:         oklch(0.66 0.17 75);
-  --color-warning-foreground: oklch(0.985 0.003 75);
-  --color-warning-surface: oklch(0.96 0.07 78);
-  --color-warning-muted:   oklch(0.95 0.06 78);
-  --color-warning-border:  oklch(0.82 0.12 75);
-  --color-warning-text:    oklch(0.46 0.14 75);
+  /* Warning (lavender) */
+  --color-warning:         #8f7aea;
+  --color-warning-foreground: #f8f6ff;
+  --color-warning-surface: #f3efff;
+  --color-warning-muted:   #ece6ff;
+  --color-warning-border:  #cfc4ff;
+  --color-warning-text:    #5c4ab2;
 
   /* Danger (rose) */
   --color-danger:          oklch(0.55 0.22 25);

@@ -92,18 +92,75 @@ export default function ComplaintsPage() {
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
       {feedback ? <InlineAlert tone="success">{feedback}</InlineAlert> : null}
 
-      <div className="grid items-start gap-5 md:grid-cols-2">
+      {isManager ? (
         <div className="space-y-5">
-          {isManager ? (
-            <SectionCard title="Issue tracker" description="Move items from new → reviewing → resolved.">
-              <MetricStrip metrics={[
-                { label: "New", value: complaints.filter((c) => c.status === "new").length, tone: "danger" },
-                { label: "Reviewing", value: complaints.filter((c) => c.status === "reviewing").length, tone: "warning" },
-                { label: "Resolved", value: resolvedIssues.length, tone: "success" },
-                { label: "Total", value: complaints.length, tone: "muted" },
-              ]} />
-            </SectionCard>
-          ) : (
+          <SectionCard title="Issue tracker" description="Move items from new → reviewing → resolved.">
+            <MetricStrip metrics={[
+              { label: "New", value: complaints.filter((c) => c.status === "new").length, tone: "danger" },
+              { label: "Reviewing", value: complaints.filter((c) => c.status === "reviewing").length, tone: "warning" },
+              { label: "Resolved", value: resolvedIssues.length, tone: "success" },
+              { label: "Total", value: complaints.length, tone: "muted" },
+            ]} />
+          </SectionCard>
+
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+            <div className="space-y-5">
+              <SectionCard title="Open issues" description={`${openIssues.length} unresolved reports`}>
+                {initialLoading ? (
+                  <ListSkeleton rows={3} />
+                ) : openIssues.length === 0 ? (
+                  <EmptyState title="No open issues" description="New reports will appear here immediately." />
+                ) : (
+                  <div className="space-y-3">
+                    {openIssues.map((complaint) => {
+                      const cardClass = { new: "border-[var(--color-danger-border)] bg-[var(--color-danger-surface)]", reviewing: "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]", resolved: "border-[var(--color-success-border)] bg-[var(--color-success-surface)]" }[complaint.status] ?? "border-[var(--color-border)] bg-[var(--color-card)]";
+                      return (
+                        <div key={complaint.id} className={cn("rounded-lg border p-4 transition-all duration-150", cardClass)}>
+                          <div className="mb-2 flex items-start justify-between gap-3">
+                            <h4 className="text-sm font-semibold text-[var(--color-foreground)]">{complaint.title}</h4>
+                            <select
+                              disabled={updatingComplaintId === complaint.id}
+                              className={cn("rounded border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider", STATUS_TONE[complaint.status])}
+                              value={complaint.status}
+                              onChange={(e) => void updateStatus(complaint.id, e.target.value as "new" | "reviewing" | "resolved")}
+                            >
+                              <option value="new">new</option>
+                              <option value="reviewing">reviewing</option>
+                              <option value="resolved">resolved</option>
+                            </select>
+                          </div>
+                          <p className="mb-3 text-sm text-[var(--color-muted-foreground)]">{complaint.description}</p>
+                          <div className="flex items-center justify-between gap-3 text-[10px] text-[var(--color-muted-foreground)]">
+                            <span className="font-medium">{complaint.category.replace("_", " ")}</span>
+                            <span>{new Date(complaint.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </SectionCard>
+            </div>
+
+            <div className="space-y-5">
+              {resolvedIssues.length > 0 && (
+                <SectionCard title="Recently resolved" description="Latest completed items">
+                  <div className="space-y-2">
+                    {resolvedIssues.slice(0, 5).map((complaint) => (
+                      <div key={complaint.id} className="rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] p-3">
+                        <p className="text-sm font-medium text-[var(--color-success-text)]">{complaint.title}</p>
+                        <span className="text-xs text-[var(--color-success-text)]/70">Resolved</span>
+                      </div>
+                    ))}
+                  </div>
+                </SectionCard>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid items-start gap-5 md:grid-cols-2">
+          <div className="space-y-5">
             <SectionCard title="New report" description="Choose whether managers see your name with this report.">
               <fieldset className="mb-4 space-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-3">
                 <legend className="sr-only">Visibility</legend>
@@ -142,10 +199,9 @@ export default function ComplaintsPage() {
                 </div>
               </form>
             </SectionCard>
-          )}
-        </div>
+          </div>
 
-        <div className="space-y-5">
+          <div className="space-y-5">
           <SectionCard title="Open issues" description={`${openIssues.length} unresolved reports`}>
             {initialLoading ? (
               <ListSkeleton rows={3} />
@@ -156,30 +212,17 @@ export default function ComplaintsPage() {
                 {openIssues.map((complaint) => {
                   const cardClass = { new: "border-[var(--color-danger-border)] bg-[var(--color-danger-surface)]", reviewing: "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]", resolved: "border-[var(--color-success-border)] bg-[var(--color-success-surface)]" }[complaint.status] ?? "border-[var(--color-border)] bg-[var(--color-card)]";
                   return (
-                  <div key={complaint.id} className={cn("rounded-lg border p-4 transition-all duration-150", cardClass)}>
-                    <div className="mb-2 flex items-start justify-between gap-3">
-                      <h4 className="text-sm font-semibold text-[var(--color-foreground)]">{complaint.title}</h4>
-                      {isManager ? (
-                        <select
-                          disabled={updatingComplaintId === complaint.id}
-                          className={cn("rounded border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider", STATUS_TONE[complaint.status])}
-                          value={complaint.status}
-                          onChange={(e) => void updateStatus(complaint.id, e.target.value as "new" | "reviewing" | "resolved")}
-                        >
-                          <option value="new">new</option>
-                          <option value="reviewing">reviewing</option>
-                          <option value="resolved">resolved</option>
-                        </select>
-                      ) : (
+                    <div key={complaint.id} className={cn("rounded-lg border p-4 transition-all duration-150", cardClass)}>
+                      <div className="mb-2 flex items-start justify-between gap-3">
+                        <h4 className="text-sm font-semibold text-[var(--color-foreground)]">{complaint.title}</h4>
                         <Badge className={cn("text-[10px]", STATUS_TONE[complaint.status])}>{complaint.status}</Badge>
-                      )}
+                      </div>
+                      <p className="mb-3 text-sm text-[var(--color-muted-foreground)]">{complaint.description}</p>
+                      <div className="flex items-center justify-between gap-3 text-[10px] text-[var(--color-muted-foreground)]">
+                        <span className="font-medium">{complaint.category.replace("_", " ")}</span>
+                        <span>{new Date(complaint.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
+                      </div>
                     </div>
-                    <p className="mb-3 text-sm text-[var(--color-muted-foreground)]">{complaint.description}</p>
-                    <div className="flex items-center justify-between gap-3 text-[10px] text-[var(--color-muted-foreground)]">
-                      <span className="font-medium">{complaint.category.replace("_", " ")}</span>
-                      <span>{new Date(complaint.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
-                    </div>
-                  </div>
                   );
                 })}
               </div>
@@ -199,7 +242,8 @@ export default function ComplaintsPage() {
             </SectionCard>
           )}
         </div>
-      </div>
+        </div>
+      )}
     </PageContainer>
   );
 }

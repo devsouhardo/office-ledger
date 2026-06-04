@@ -6,8 +6,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import {
   Bell,
+  BellRing,
   ChevronLeft,
   ChevronRight,
+  Expand,
   LogOut,
   Menu,
   Megaphone,
@@ -46,7 +48,39 @@ function matchesPath(currentPath: string, href: string) {
   return currentPath.startsWith(href);
 }
 
+function formatNoticeTimestamp(value?: string) {
+  if (!value) return "—";
+  return new Date(value).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 type ShellNavItem = { href: string; label: string; description?: string; icon: React.ElementType };
+type HeaderNotificationItem = {
+  id: string;
+  title: string;
+  message: string;
+  href?: string | null;
+  status: "unread" | "read";
+  sourceType: string;
+  sourceId?: string | null;
+  createdAt: string;
+};
+
+const HEADER_ICON_BUTTON_CLASS =
+  "relative flex h-8 w-8 items-center justify-center rounded-md transition-all duration-150";
+const HEADER_DROPDOWN_PANEL_CLASS =
+  "animate-fade-in-down absolute right-0 top-10 z-50 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] shadow-[0_18px_45px_rgba(1,20,35,0.16)]";
+const HEADER_DROPDOWN_HEAD_CLASS =
+  "flex items-center justify-between border-b border-[var(--color-border)] px-4 py-3";
+const HEADER_DROPDOWN_BODY_CLASS = "max-h-[24rem] overflow-y-auto p-2";
+const HEADER_DROPDOWN_EMPTY_CLASS =
+  "rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/20 px-4 py-6 text-center";
+const HEADER_DROPDOWN_CARD_CLASS =
+  "rounded-lg border px-3 py-3 transition-colors";
 
 function buildSidebarGroups(items: ShellNavItem[]) {
   const order = [
@@ -274,8 +308,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     try { return localStorage.getItem(SIDEBAR_KEY) === "true"; } catch { return false; }
   });
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [notificationDropdownOpen, setNotificationDropdownOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [headerNotifications, setHeaderNotifications] = useState<HeaderNotificationItem[]>([]);
+  const [headerNotificationsLoading, setHeaderNotificationsLoading] = useState(false);
+  const [noticeDropdownOpen, setNoticeDropdownOpen] = useState(false);
   const [sessionLifecycleAccepted, setSessionLifecycleAccepted] = useState(false);
+  const notificationDropdownRef = useRef<HTMLDivElement>(null);
+  const noticeDropdownRef = useRef<HTMLDivElement>(null);
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
@@ -378,6 +418,41 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       setUnreadCount(Number(data.unreadCount ?? 0));
     } catch { return; }
   }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    try {
+      const res = await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markAllRead: true }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setHeaderNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+      setUnreadCount(Number(data.unreadCount ?? 0));
+      window.dispatchEvent(new CustomEvent("office-ledger:notifications-updated", { detail: { unreadCount: Number(data.unreadCount ?? 0) } }));
+    } catch {
+      return;
+    }
+  }, []);
+
+  const loadHeaderNotifications = useCallback(async () => {
+    setHeaderNotificationsLoading(true);
+    try {
+      const res = await fetch("/api/notifications", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setHeaderNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+      setUnreadCount(Number(data.unreadCount ?? 0));
+      if (Number(data.unreadCount ?? 0) > 0) {
+        void markAllNotificationsRead();
+      }
+    } catch {
+      return;
+    } finally {
+      setHeaderNotificationsLoading(false);
+    }
+  }, [markAllNotificationsRead]);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -520,6 +595,57 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     markNoticesSeen(snapshot.notices.map((notice) => notice.id), currentUserId);
   }, [currentUserId, isPublicRoute, pathname, snapshot.notices]);
 
+  useEffect(() => {
+    if (!notificationDropdownOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!notificationDropdownRef.current?.contains(event.target as Node)) {
+        setNotificationDropdownOpen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setNotificationDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [notificationDropdownOpen]);
+
+  useEffect(() => {
+    if (!noticeDropdownOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!noticeDropdownRef.current?.contains(event.target as Node)) {
+        setNoticeDropdownOpen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setNoticeDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [noticeDropdownOpen]);
+
+  useEffect(() => {
+    setNotificationDropdownOpen(false);
+    setNoticeDropdownOpen(false);
+  }, [pathname]);
+
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -579,6 +705,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     !pathname.startsWith("/announcements") && !pathname.startsWith("/notices") &&
     Boolean(currentUserId) &&
     getUnseenNoticeIds(snapshot.notices, currentUserId).length > 0;
+  const activeNotices = snapshot.notices.filter((notice) => !notice.archivedAt);
+  const recentNotices = activeNotices.slice(0, 5);
+  const unseenNoticeIds = currentUserId ? getUnseenNoticeIds(activeNotices, currentUserId) : [];
   const dashboardHref = getDashboardPathForRole(role, hasActiveMembership);
   const roleLabel = role === "manager" ? "Manager" : role === "employee" ? "Employee" : role === "superadmin" ? "Super Admin" : "Member";
 
@@ -587,6 +716,24 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     clearSeenNoticeIds(currentUserId);
     resetWorkspaceSnapshot();
     void signOut({ callbackUrl: "/login" });
+  };
+
+  const handleToggleNoticeDropdown = () => {
+    setNotificationDropdownOpen(false);
+    const nextOpen = !noticeDropdownOpen;
+    setNoticeDropdownOpen(nextOpen);
+    if (nextOpen && currentUserId) {
+      markNoticesSeen(activeNotices.map((notice) => notice.id), currentUserId);
+    }
+  };
+
+  const handleToggleNotificationDropdown = () => {
+    setNoticeDropdownOpen(false);
+    const nextOpen = !notificationDropdownOpen;
+    setNotificationDropdownOpen(nextOpen);
+    if (nextOpen) {
+      void loadHeaderNotifications();
+    }
   };
 
   const sidebarProps: SidebarContentProps = {
@@ -655,45 +802,195 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             {/* Right actions */}
             <div className="flex shrink-0 items-center gap-1">
               {/* Notifications */}
-              <Tooltip delayDuration={300}>
-                <TooltipTrigger asChild>
-                  <Link
-                    href="/notifications"
-                    className={cn(
-                      "relative flex h-8 w-8 items-center justify-center rounded-md transition-all duration-150 hover:bg-[var(--color-accent)]",
-                      unreadCount > 0
-                        ? "text-[var(--color-danger-text)] hover:text-[var(--color-danger-text)]"
-                        : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]",
-                    )}
-                    aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
-                  >
-                    <Bell className="h-4 w-4" />
-                    {unreadCount > 0 && (
-                      <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-danger)] px-1 text-[9px] font-bold text-[var(--color-danger-foreground)] shadow-sm">
-                        {unreadCount > 99 ? "99+" : unreadCount}
-                      </span>
-                    )}
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent>Notifications</TooltipContent>
-              </Tooltip>
+              <div className="relative" ref={notificationDropdownRef}>
+                <Tooltip delayDuration={300}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={handleToggleNotificationDropdown}
+                      className={cn(
+                        HEADER_ICON_BUTTON_CLASS,
+                        notificationDropdownOpen
+                          ? "bg-[var(--color-accent)]"
+                          : "hover:bg-[var(--color-accent)]",
+                        unreadCount > 0
+                          ? "text-[var(--color-danger-text)] hover:text-[var(--color-danger-text)]"
+                          : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]",
+                      )}
+                      aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={notificationDropdownOpen}
+                    >
+                      <Bell className="h-4 w-4" />
+                      {unreadCount > 0 && (
+                        <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-danger)] px-1 text-[9px] font-bold text-[var(--color-danger-foreground)] shadow-sm">
+                          {unreadCount > 99 ? "99+" : unreadCount}
+                        </span>
+                      )}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>Notifications</TooltipContent>
+                </Tooltip>
+
+                {notificationDropdownOpen && (
+                  <div className={HEADER_DROPDOWN_PANEL_CLASS}>
+                    <div className={HEADER_DROPDOWN_HEAD_CLASS}>
+                      <div>
+                        <p className="text-sm font-semibold text-[var(--color-foreground)]">Notifications</p>
+                        <p className="text-xs text-[var(--color-muted-foreground)]">
+                          {unreadCount > 0 ? `${unreadCount} unread update${unreadCount === 1 ? "" : "s"}` : "You are caught up"}
+                        </p>
+                      </div>
+                      <Button variant="outline" size="sm" asChild>
+                        <Link href="/notifications" onClick={() => setNotificationDropdownOpen(false)}>
+                          <Expand className="h-3.5 w-3.5" />
+                          Expand
+                        </Link>
+                      </Button>
+                    </div>
+
+                    <div className={HEADER_DROPDOWN_BODY_CLASS}>
+                      {headerNotificationsLoading ? (
+                        <div className="space-y-2">
+                          {Array.from({ length: 3 }, (_, index) => (
+                            <div key={index} className="h-20 animate-pulse rounded-lg bg-[var(--color-muted)]/40" />
+                          ))}
+                        </div>
+                      ) : headerNotifications.length === 0 ? (
+                        <div className={HEADER_DROPDOWN_EMPTY_CLASS}>
+                          <p className="text-sm font-medium text-[var(--color-foreground)]">No notifications yet</p>
+                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Meetings, decisions, and alerts will appear here.</p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {headerNotifications.slice(0, 5).map((item) => (
+                            <article
+                              key={item.id}
+                              className={cn(
+                                HEADER_DROPDOWN_CARD_CLASS,
+                                item.status === "unread"
+                                  ? "border-[var(--color-info-border)] bg-[var(--color-info-surface)]"
+                                  : "border-[var(--color-border)] bg-[var(--color-card)] hover:bg-[var(--color-muted)]/20",
+                              )}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <p className="truncate text-sm font-semibold text-[var(--color-foreground)]">{item.title}</p>
+                                    {item.status === "unread" ? <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-danger)]" /> : null}
+                                  </div>
+                                  <p className="mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-muted-foreground)]">{item.message}</p>
+                                </div>
+                              </div>
+                              <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-[var(--color-muted-foreground)]">
+                                <span>{formatNoticeTimestamp(item.createdAt)}</span>
+                                {item.href ? (
+                                  <Link
+                                    href={item.href}
+                                    onClick={() => setNotificationDropdownOpen(false)}
+                                    className="inline-flex shrink-0 items-center gap-1 text-[var(--color-primary)] hover:underline"
+                                  >
+                                    <BellRing className="h-3 w-3" />
+                                    Open
+                                  </Link>
+                                ) : null}
+                              </div>
+                            </article>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Announcements */}
-              <Tooltip delayDuration={300}>
-                <TooltipTrigger asChild>
-                  <Link
-                    href="/announcements"
-                    className="relative flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-muted-foreground)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-foreground)]"
-                    aria-label="Announcements"
-                  >
-                    <Megaphone className="h-4 w-4" />
-                    {hasUnseenNotices && (
-                      <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--color-warning)]" />
-                    )}
-                  </Link>
-                </TooltipTrigger>
-                <TooltipContent>Announcements</TooltipContent>
-              </Tooltip>
+              <div className="relative" ref={noticeDropdownRef}>
+                <Tooltip delayDuration={300}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={handleToggleNoticeDropdown}
+                      className={cn(
+                        HEADER_ICON_BUTTON_CLASS,
+                        noticeDropdownOpen
+                          ? "bg-[var(--color-accent)] text-[var(--color-foreground)]"
+                          : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-accent)] hover:text-[var(--color-foreground)]",
+                      )}
+                      aria-label="Announcements"
+                      aria-haspopup="dialog"
+                      aria-expanded={noticeDropdownOpen}
+                    >
+                      <Megaphone className="h-4 w-4" />
+                      {hasUnseenNotices && (
+                        <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--color-warning)]" />
+                      )}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>Announcements</TooltipContent>
+                </Tooltip>
+
+                {noticeDropdownOpen && (
+                  <div className={HEADER_DROPDOWN_PANEL_CLASS}>
+                    <div className={HEADER_DROPDOWN_HEAD_CLASS}>
+                      <div>
+                        <p className="text-sm font-semibold text-[var(--color-foreground)]">Announcements</p>
+                        <p className="text-xs text-[var(--color-muted-foreground)]">
+                          {recentNotices.length > 0
+                            ? `${recentNotices.length} recent notice${recentNotices.length === 1 ? "" : "s"}`
+                            : "No notices right now"}
+                        </p>
+                      </div>
+                      <Button variant="outline" size="sm" asChild>
+                        <Link href="/announcements" onClick={() => setNoticeDropdownOpen(false)}>
+                          <Expand className="h-3.5 w-3.5" />
+                          Expand
+                        </Link>
+                      </Button>
+                    </div>
+
+                    <div className={HEADER_DROPDOWN_BODY_CLASS}>
+                      {recentNotices.length === 0 ? (
+                        <div className={HEADER_DROPDOWN_EMPTY_CLASS}>
+                          <p className="text-sm font-medium text-[var(--color-foreground)]">No announcements yet</p>
+                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Workspace notices will appear here.</p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {recentNotices.map((notice) => {
+                            const unread = unseenNoticeIds.includes(notice.id);
+                            return (
+                              <article
+                                key={notice.id}
+                                className={cn(
+                                  HEADER_DROPDOWN_CARD_CLASS,
+                                  unread
+                                    ? "border-[var(--color-info-border)] bg-[var(--color-info-muted)]"
+                                    : "border-[var(--color-border)] bg-[var(--color-card)] hover:bg-[var(--color-muted)]/20",
+                                )}
+                              >
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-2">
+                                      <p className="truncate text-sm font-semibold text-[var(--color-foreground)]">{notice.title}</p>
+                                      {unread ? <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-warning)]" /> : null}
+                                    </div>
+                                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-muted-foreground)]">{notice.content}</p>
+                                  </div>
+                                </div>
+                                <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-[var(--color-muted-foreground)]">
+                                  <span className="truncate">{notice.authorName}</span>
+                                  <span className="shrink-0">{formatNoticeTimestamp(notice.createdAt)}</span>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <Separator orientation="vertical" className="mx-1 h-5" />
 
