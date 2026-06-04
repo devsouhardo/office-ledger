@@ -379,6 +379,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     } catch { return; }
   }, []);
 
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const customEvent = event as CustomEvent<{ unreadCount?: number }>;
+      if (typeof customEvent.detail?.unreadCount === "number") {
+        setUnreadCount(customEvent.detail.unreadCount);
+        return;
+      }
+      void syncNotificationCount();
+    };
+    window.addEventListener("office-ledger:notifications-updated", handler);
+    return () => window.removeEventListener("office-ledger:notifications-updated", handler);
+  }, [syncNotificationCount]);
+
   // ── Workspace sync ─────────────────────────────────────────
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated" || !hasAcceptedSession) return;

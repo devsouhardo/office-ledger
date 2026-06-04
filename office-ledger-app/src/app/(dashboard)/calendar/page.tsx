@@ -52,7 +52,10 @@ export default function CalendarPage() {
   const isOwner = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
   const approvedLeaves = useMemo(() => leaveRequests.filter((r) => r.status === "approved"), [leaveRequests]);
   const meetings = useMemo(() => [...snapshot.meetings].sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`)), [snapshot.meetings]);
-  const holidayByDate = useMemo(() => new Map(holidays.map((h) => [h.date, h])), [holidays]);
+  const holidayByDate = useMemo(
+    () => new Map(holidays.filter((h) => h.isActive !== false).map((h) => [h.date, h])),
+    [holidays],
+  );
   const pendingByDate = useMemo(() => new Map(holidayRequests.filter((r) => r.status === "pending").map((r) => [r.date, r])), [holidayRequests]);
   const monthDays = useMemo(() => buildMonthDays(month), [month]);
   const selectedHoliday = holidayByDate.get(selectedDate);
@@ -68,7 +71,7 @@ export default function CalendarPage() {
     ]);
     if (meetingsRes.ok) { const d = await meetingsRes.json(); if (Array.isArray(d.meetings)) setSnapshot((c) => ({ ...c, meetings: d.meetings as MeetingRecord[] })); }
     if (holidaysRes.ok) { const d = await holidaysRes.json(); setHolidays(d.holidays ?? []); setHolidayRequests(d.pendingRequests ?? []); }
-    if (hReqRes?.ok) { const d = await hReqRes.json(); setHolidayRequests(d.requests ?? []); }
+    if (hReqRes?.ok) { const d = await hReqRes.json(); setHolidayRequests(d.holidayRequests ?? d.requests ?? []); }
     if (leaveRes.ok) { const d = await leaveRes.json(); setLeaveRequests(d.leaveRequests ?? []); }
   }, [isManager, month, setSnapshot]);
 
@@ -77,7 +80,10 @@ export default function CalendarPage() {
   const markHoliday = async (date: string) => {
     if (!isManager) return;
     setSelectedDate(date);
-    if (pendingByDate.get(date)) return;
+    if (pendingByDate.get(date)) {
+      setError("A holiday change request is already pending for this date.");
+      return;
+    }
     setSaving(true); setError("");
     try {
       const existing = holidayByDate.get(date);
@@ -94,7 +100,7 @@ export default function CalendarPage() {
   const reviewHolidayRequest = async (requestId: string, decision: "approve" | "reject") => {
     setSaving(true);
     try {
-      const response = await fetch(`/api/office-holidays/requests/${requestId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) });
+      const response = await fetch(`/api/office-holidays/requests/${requestId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: decision }) });
       const data = await response.json();
       if (!response.ok) { setError(data.error || "Failed to review holiday request."); return; }
       await load();
@@ -232,7 +238,7 @@ export default function CalendarPage() {
               <div className="space-y-3">
                 <p className="text-sm text-[var(--color-muted-foreground)]">
                   {selectedHoliday ? `${selectedHoliday.title} is an approved office holiday.` :
-                   selectedPending ? `A ${selectedPending.action} request is pending review.` :
+                   selectedPending ? `A holiday ${selectedPending.action} request is pending owner review.` :
                    "This is currently a working day unless it is a configured weekend."}
                 </p>
                 <div className="flex flex-wrap gap-2">

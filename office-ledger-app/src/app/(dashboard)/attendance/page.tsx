@@ -41,6 +41,7 @@ export default function AttendancePage() {
   const [error, setError] = useState("");
   const [todayLogPage, setTodayLogPage] = useState(1);
   const [todayLogPageSize, setTodayLogPageSize] = useState(10);
+  const [selectedApprovalIds, setSelectedApprovalIds] = useState<Set<string>>(new Set());
 
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isManager = role === "manager" || role === "superadmin";
@@ -76,15 +77,55 @@ export default function AttendancePage() {
     finally { setBusy(false); }
   };
 
-  const handleReview = async (attendanceId: string, action: "approve_remote" | "reject_remote" | "excuse_late" | "keep_late") => {
-    setReviewingId(attendanceId); setError("");
+  const handleReview = async (attendanceId: string, action: "approve_remote" | "reject_remote" | "excuse_late" | "keep_late" | "review_missing_checkout", showError = true) => {
+    setReviewingId(attendanceId); if (showError) setError("");
     try {
       const response = await fetch("/api/attendance", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ attendanceId, action, note: action === "reject_remote" ? "Remote request rejected" : undefined }) });
       const data = await response.json();
-      if (!response.ok) { setError(data.error || "Failed to update attendance."); return; }
+      if (!response.ok) {
+        if (showError) setError(data.error || "Failed to update attendance.");
+        return false;
+      }
       setSnapshot((current) => ({ ...current, attendance: current.attendance.map((r) => r.id === attendanceId ? (data.attendance as AttendanceRecord) : r) }));
-    } catch { setError("Failed to update attendance."); }
-    finally { setReviewingId(null); }
+      setSelectedApprovalIds((current) => {
+        const next = new Set(current);
+        next.delete(attendanceId);
+        return next;
+      });
+      return true;
+    } catch {
+      if (showError) setError("Failed to update attendance.");
+      return false;
+    } finally { setReviewingId(null); }
+  };
+
+  const selectedApprovals = pendingApprovals.filter((record) => selectedApprovalIds.has(record.id));
+  const selectedApprovalTypes = new Set(selectedApprovals.map((record) => record.status));
+  const canBulkRemote = selectedApprovals.length > 0 && selectedApprovalTypes.size === 1 && selectedApprovalTypes.has("remote");
+  const canBulkLate = selectedApprovals.length > 0 && selectedApprovalTypes.size === 1 && selectedApprovalTypes.has("late");
+
+  const toggleSelectedApproval = (recordId: string) => {
+    setSelectedApprovalIds((current) => {
+      const next = new Set(current);
+      if (next.has(recordId)) next.delete(recordId);
+      else next.add(recordId);
+      return next;
+    });
+  };
+
+  const bulkReview = async (action: "approve_remote" | "reject_remote" | "excuse_late" | "keep_late") => {
+    if (selectedApprovals.length === 0) return;
+    const label = action === "approve_remote" ? "Approve remote" : action === "reject_remote" ? "Reject remote" : action === "excuse_late" ? "Excuse late" : "Keep late";
+    if (!window.confirm(`${label} for ${selectedApprovals.length} selected item${selectedApprovals.length > 1 ? "s" : ""}?`)) return;
+    setReviewingId("bulk");
+    setError("");
+    let failed = 0;
+    for (const record of selectedApprovals) {
+      const ok = await handleReview(record.id, action, false);
+      if (!ok) failed += 1;
+    }
+    setReviewingId(null);
+    if (failed > 0) setError(`${selectedApprovals.length - failed} updated. ${failed} failed.`);
   };
 
   const presentCount = todayRecords.filter((r) => r.status === "present").length;
@@ -206,38 +247,75 @@ export default function AttendancePage() {
       {isManager && (
         <SectionCard title="Pending approvals" description={`${pendingApprovals.length} late or remote items need review.`}>
           {pendingApprovals.length ? (
-            <div className="grid gap-3 md:grid-cols-2">
-              {pendingApprovals.map((record) => (
-                <div key={record.id} className={cn(
-                  "rounded-lg border p-4 space-y-3 card-interactive",
-                  record.status === "remote"
-                    ? "border-[var(--color-info-border)] bg-[var(--color-info-surface)]"
-                    : "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]",
-                )}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-semibold text-[var(--color-foreground)]">{record.userName}</p>
-                      <p className="text-xs text-[var(--color-muted-foreground)]">{record.date} · {STATUS_LABEL[record.status] ?? record.status}</p>
-                      <p className="text-sm text-[var(--color-muted-foreground)]">{record.note || record.lateReason || "No reason provided."}</p>
+            <>
+              <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3">
+                <span className="text-xs font-semibold text-[var(--color-muted-foreground)]">{selectedApprovals.length} selected</span>
+                <Button variant="outline" size="sm" disabled={reviewingId !== null || selectedApprovals.length === pendingApprovals.length} onClick={() => setSelectedApprovalIds(new Set(pendingApprovals.map((record) => record.id)))}>
+                  Select all
+                </Button>
+                <Button variant="ghost" size="sm" disabled={reviewingId !== null || selectedApprovals.length === 0} onClick={() => setSelectedApprovalIds(new Set())}>
+                  Clear
+                </Button>
+                <div className="h-5 w-px bg-[var(--color-border)]" />
+                {canBulkRemote ? (
+                  <>
+                    <Button size="sm" disabled={reviewingId !== null} onClick={() => void bulkReview("approve_remote")}>Approve remote selected</Button>
+                    <Button variant="outline" size="sm" disabled={reviewingId !== null} onClick={() => void bulkReview("reject_remote")}>Reject remote selected</Button>
+                  </>
+                ) : null}
+                {canBulkLate ? (
+                  <>
+                    <Button size="sm" disabled={reviewingId !== null} onClick={() => void bulkReview("excuse_late")}>Excuse selected</Button>
+                    <Button variant="outline" size="sm" disabled={reviewingId !== null} onClick={() => void bulkReview("keep_late")}>Keep late selected</Button>
+                  </>
+                ) : null}
+                {selectedApprovals.length > 0 && !canBulkRemote && !canBulkLate ? (
+                  <span className="text-xs text-[var(--color-danger-text)]">Select only one approval type for bulk actions.</span>
+                ) : null}
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {pendingApprovals.map((record) => (
+                  <div key={record.id} className={cn(
+                    "rounded-lg border p-4 space-y-3 card-interactive",
+                    selectedApprovalIds.has(record.id) && "ring-2 ring-[var(--color-primary)]/30",
+                    record.status === "remote"
+                      ? "border-[var(--color-info-border)] bg-[var(--color-info-surface)]"
+                      : "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]",
+                  )}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <input
+                          type="checkbox"
+                          checked={selectedApprovalIds.has(record.id)}
+                          onChange={() => toggleSelectedApproval(record.id)}
+                          className="mt-1 h-4 w-4 rounded border-[var(--color-border)] accent-[var(--color-primary)]"
+                          aria-label={`Select ${record.userName}`}
+                        />
+                        <div className="space-y-0.5">
+                          <p className="text-sm font-semibold text-[var(--color-foreground)]">{record.userName}</p>
+                          <p className="text-xs text-[var(--color-muted-foreground)]">{record.date} · {STATUS_LABEL[record.status] ?? record.status}</p>
+                          <p className="text-sm text-[var(--color-muted-foreground)]">{record.note || record.lateReason || "No reason provided."}</p>
+                        </div>
+                      </div>
+                      <StatusBadge label={record.status === "remote" ? "Remote" : "Late"} tone={record.status === "remote" ? "info" : "warning"} />
                     </div>
-                    <StatusBadge label={record.status === "remote" ? "Remote" : "Late"} tone={record.status === "remote" ? "info" : "warning"} />
+                    <div className="flex flex-wrap gap-2 pl-7">
+                      {record.status === "remote" ? (
+                        <>
+                          <Button size="sm" disabled={reviewingId === record.id || reviewingId === "bulk"} onClick={() => void handleReview(record.id, "approve_remote")}>Approve</Button>
+                          <Button variant="outline" size="sm" disabled={reviewingId === record.id || reviewingId === "bulk"} onClick={() => void handleReview(record.id, "reject_remote")}>Reject</Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button size="sm" disabled={reviewingId === record.id || reviewingId === "bulk"} onClick={() => void handleReview(record.id, "excuse_late")}>Excuse</Button>
+                          <Button variant="outline" size="sm" disabled={reviewingId === record.id || reviewingId === "bulk"} onClick={() => void handleReview(record.id, "keep_late")}>Keep late</Button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {record.status === "remote" ? (
-                      <>
-                        <Button size="sm" disabled={reviewingId === record.id} onClick={() => void handleReview(record.id, "approve_remote")}>Approve</Button>
-                        <Button variant="outline" size="sm" disabled={reviewingId === record.id} onClick={() => void handleReview(record.id, "reject_remote")}>Reject</Button>
-                      </>
-                    ) : (
-                      <>
-                        <Button size="sm" disabled={reviewingId === record.id} onClick={() => void handleReview(record.id, "excuse_late")}>Excuse</Button>
-                        <Button variant="outline" size="sm" disabled={reviewingId === record.id} onClick={() => void handleReview(record.id, "keep_late")}>Keep late</Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </>
           ) : <EmptyState title="No approvals pending" description="Late and remote review items will appear here." />}
         </SectionCard>
       )}
