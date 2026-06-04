@@ -8,13 +8,29 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type NotificationItem = {
-  id: string; title: string; message: string; href?: string | null;
-  status: "unread" | "read"; sourceType: string; createdAt: string;
+  id: string;
+  title: string;
+  message: string;
+  href?: string | null;
+  status: "unread" | "read";
+  sourceType: string;
+  sourceId?: string | null;
+  createdAt: string;
 };
+
+function emitNotificationCount(unreadCount: number) {
+  window.dispatchEvent(new CustomEvent("office-ledger:notifications-updated", { detail: { unreadCount } }));
+}
+
+function formatCreatedAt(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString();
+}
 
 export default function NotificationsPage() {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [marking, setMarking] = useState(false);
   const [error, setError] = useState("");
 
   const load = async () => {
@@ -23,15 +39,33 @@ export default function NotificationsPage() {
     const response = await fetch("/api/notifications", { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) setError(data.error || "Failed to load notifications.");
-    else setItems(data.notifications ?? []);
+    else {
+      setItems(data.notifications ?? []);
+      emitNotificationCount(Number(data.unreadCount ?? 0));
+    }
     setLoading(false);
   };
 
   useEffect(() => { void load(); }, []);
 
   const markAllRead = async () => {
-    await fetch("/api/notifications", { method: "PATCH" });
-    await load();
+    setMarking(true);
+    setError("");
+    try {
+      const response = await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markAllRead: true }),
+      });
+      const data = await response.json();
+      if (!response.ok) { setError(data.error || "Failed to mark notifications read."); return; }
+      setItems(data.notifications ?? []);
+      emitNotificationCount(Number(data.unreadCount ?? 0));
+    } catch {
+      setError("Failed to mark notifications read.");
+    } finally {
+      setMarking(false);
+    }
   };
 
   return (
@@ -46,9 +80,9 @@ export default function NotificationsPage() {
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
             </Button>
-            <Button size="sm" onClick={() => void markAllRead()}>
+            <Button size="sm" onClick={() => void markAllRead()} disabled={marking || items.every((item) => item.status === "read")}>
               <CheckCheck className="h-3.5 w-3.5" />
-              Mark all read
+              {marking ? "Marking..." : "Mark all read"}
             </Button>
           </>
         }
@@ -78,7 +112,7 @@ export default function NotificationsPage() {
                     <p className="text-sm font-semibold text-[var(--color-foreground)]">{item.title}</p>
                     <p className="text-sm text-[var(--color-muted-foreground)]">{item.message}</p>
                     <p className="text-xs text-[var(--color-muted-foreground)]">
-                      {new Date(item.createdAt).toLocaleString()}
+                      {formatCreatedAt(item.createdAt)}
                     </p>
                   </div>
                   <StatusBadge
@@ -92,7 +126,7 @@ export default function NotificationsPage() {
                     className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-primary)] hover:underline"
                   >
                     <BellRing className="h-3.5 w-3.5" />
-                    Open source
+                    {item.href === "/inbox" ? "Review in inbox" : "Open source"}
                   </Link>
                 ) : null}
               </div>

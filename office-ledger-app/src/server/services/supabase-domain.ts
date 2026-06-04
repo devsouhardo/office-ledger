@@ -412,6 +412,42 @@ export async function managerMembershipIds(locationId: string | null | undefined
   return (data ?? []).filter((m: AnyRecord) => includeOwners || !m.is_owner).map((m: AnyRecord) => m.id)
 }
 
+export async function ownerMembershipIds(locationId: string | null | undefined) {
+  if (!locationId) return []
+  const { data, error } = await db()
+    .from("memberships")
+    .select("id")
+    .eq("location_id", locationId)
+    .eq("status", "active")
+    .eq("role", "manager")
+    .eq("is_owner", true)
+  if (error) return []
+  return (data ?? []).map((m: AnyRecord) => m.id)
+}
+
+async function markSourceNotificationsRead(sourceType: string, sourceId: string | null | undefined) {
+  if (!sourceType || !isUuid(sourceId)) return
+  await db()
+    .from("notifications")
+    .update({ read_at: new Date().toISOString() })
+    .eq("source_type", sourceType)
+    .eq("source_id", sourceId)
+    .is("read_at", null)
+}
+
+function serializeNotification(row: AnyRecord) {
+  return {
+    id: row.id,
+    title: row.title,
+    message: row.message,
+    href: row.href,
+    sourceType: row.source_type,
+    sourceId: row.source_id,
+    createdAt: row.created_at,
+    status: row.read_at ? "read" : "unread",
+  }
+}
+
 async function uniqueInviteCode() {
   const admin = db()
   for (let i = 0; i < 12; i += 1) {
@@ -772,6 +808,7 @@ export async function handleMembershipAction(req: Request, membershipId: string)
     if (["rejected", "deactivated"].includes(updated.status)) await admin.from("app_users").update({ active_membership_id: null }).eq("id", updated.user_id).eq("active_membership_id", updated.id)
 
     await audit(auth.context, { action: `membership.${action || "updated"}`, targetType: "membership", targetId: updated.id, before: target, after: updated, note: normalizedText(body.reviewNote ?? body.note) })
+    await markSourceNotificationsRead("membership", updated.id)
     const users = await getAppUsersById([updated.user_id])
     return NextResponse.json({ membership: serializeMembership(updated, users.get(updated.user_id)) })
   } catch (error) {
@@ -981,6 +1018,8 @@ export async function handleAttendance(req: NextRequest) {
       const { data, error } = await admin.from("attendance_records").update(patch).eq("id", attendanceId).select("*").single()
       if (error) throw new Error(error.message)
       await audit(auth.context, { action: `attendance.${body.action}`, targetType: "attendance_record", targetId: data.id, before: original, after: data, note: normalizedText(body.note) })
+      const sourceType = body.action === "approve_remote" || body.action === "reject_remote" ? "attendance_remote" : body.action === "excuse_late" || body.action === "keep_late" ? "attendance_late" : "attendance_missing_checkout"
+      await markSourceNotificationsRead(sourceType, data.id)
       return NextResponse.json({ attendance: serializeAttendance(data) })
     }
 
@@ -1148,6 +1187,7 @@ export async function handleLeaveRequestAction(req: Request, requestId: string) 
     const { data, error } = await admin.from(table).update(patch).eq("id", requestId).select("*").single()
     if (error) throw new Error(error.message)
     await audit(auth.context, { action: `${table}.${patch.status}`, targetType: table, targetId: data.id, before: original, after: data, note: normalizedText(body.reviewNote ?? body.note) })
+    await markSourceNotificationsRead(table === "half_day_requests" ? "half_day_request" : "leave_request", data.id)
     return NextResponse.json({ leaveRequest: data })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to review request."), 500)
@@ -1525,6 +1565,7 @@ export async function handleComplaints(req: Request) {
       const { data, error } = await admin.from("complaints").update(patch).eq("id", complaintId).select("*").single()
       if (error) throw new Error(error.message)
       await audit(auth.context, { action: "complaint.updated", targetType: "complaint", targetId: data.id, after: data })
+      await markSourceNotificationsRead("complaint", data.id)
       return NextResponse.json({ complaint: serializeComplaint(data) })
     }
 
@@ -1549,7 +1590,12 @@ export async function handleOfficeHolidays(req: NextRequest) {
   try {
     const admin = db()
     if (req.method === "GET") {
-      const { data, error } = await admin.from("office_holidays").select("*").eq("location_id", auth.context.membership?.location_id).order("holiday_date", { ascending: true })
+      const { data, error } = await admin
+        .from("office_holidays")
+        .select("*")
+        .eq("location_id", auth.context.membership?.location_id)
+        .eq("is_active", true)
+        .order("holiday_date", { ascending: true })
       if (error) throw new Error(error.message)
       return NextResponse.json({ holidays: (data ?? []).map(serializeHoliday) })
     }
@@ -1588,7 +1634,7 @@ export async function handleOfficeHolidays(req: NextRequest) {
       status: "pending",
     }).select("*").single()
     if (error) throw new Error(error.message)
-    await notifyMembers(auth.context, await managerMembershipIds(auth.context.membership?.location_id), { title: "Holiday change request", message: "A holiday request needs review.", sourceType: "holiday_change_request", sourceId: data.id, href: "/inbox" })
+    await notifyMembers(auth.context, await ownerMembershipIds(auth.context.membership?.location_id), { title: "Holiday change request", message: "A holiday request needs owner review.", sourceType: "holiday_change_request", sourceId: data.id, href: "/inbox" })
     return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to process holiday."), 500)
@@ -1627,16 +1673,20 @@ export async function handleHolidayById(req: Request, holidayId: string) {
       location_id: original.location_id,
       holiday_id: original.id,
       action,
+      requested_date: original.holiday_date,
+      requested_title: original.title,
+      requested_note: original.note,
       requested_by_membership_id: auth.context.membership?.id,
       status: "pending",
     }
     if (action === "edit") {
-      requestPayload.requested_date = normalizedText(body.date ?? body.holidayDate)
-      requestPayload.requested_title = normalizedText(body.title)
-      requestPayload.requested_note = normalizedText(body.note) || null
+      requestPayload.requested_date = normalizedText(body.date ?? body.holidayDate) || original.holiday_date
+      requestPayload.requested_title = normalizedText(body.title) || original.title
+      requestPayload.requested_note = normalizedText(body.note) || original.note
     }
     const { data, error } = await admin.from("holiday_change_requests").insert(requestPayload).select("*").single()
     if (error) throw new Error(error.message)
+    await notifyMembers(auth.context, await ownerMembershipIds(auth.context.membership?.location_id), { title: "Holiday change request", message: "A holiday request needs owner review.", sourceType: "holiday_change_request", sourceId: data.id, href: "/inbox" })
     return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to update holiday."), 500)
@@ -1648,7 +1698,9 @@ export async function handleHolidayRequests() {
   if (!auth.ok) return auth.response
 
   try {
-    const { data, error } = await db().from("holiday_change_requests").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
+    let query = db().from("holiday_change_requests").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
+    if (!isOwner(auth.context)) query = query.eq("requested_by_membership_id", auth.context.membership?.id)
+    const { data, error } = await query
     if (error) throw new Error(error.message)
     return NextResponse.json({ holidayRequests: (data ?? []).map(serializeHolidayRequest) })
   } catch (error) {
@@ -1685,6 +1737,7 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
     const { data, error } = await admin.from("holiday_change_requests").update(patch).eq("id", requestId).select("*").single()
     if (error) throw new Error(error.message)
     await audit(auth.context, { action: `holiday_request.${decision}`, targetType: "holiday_change_request", targetId: data.id, before: request, after: data })
+    await markSourceNotificationsRead("holiday_change_request", data.id)
     return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to review holiday request."), 500)
@@ -1699,11 +1752,18 @@ export async function handleNotifications(req: Request) {
     const admin = db()
     if (req.method === "PATCH") {
       const body = await req.json().catch(() => ({}))
-      if (body.markAllRead) await admin.from("notifications").update({ read_at: new Date().toISOString() }).eq("recipient_membership_id", auth.context.membership?.id).is("read_at", null)
+      if (body.markAllRead === true) {
+        const { error } = await admin
+          .from("notifications")
+          .update({ read_at: new Date().toISOString() })
+          .eq("recipient_membership_id", auth.context.membership?.id)
+          .is("read_at", null)
+        if (error) throw new Error(error.message)
+      }
     }
     const { data, error } = await admin.from("notifications").select("*").eq("recipient_membership_id", auth.context.membership?.id).order("created_at", { ascending: false }).limit(100)
     if (error) throw new Error(error.message)
-    return NextResponse.json({ notifications: data ?? [], unreadCount: (data ?? []).filter((row: AnyRecord) => !row.read_at).length })
+    return NextResponse.json({ notifications: (data ?? []).map(serializeNotification), unreadCount: (data ?? []).filter((row: AnyRecord) => !row.read_at).length })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to load notifications."), 500)
   }
@@ -1716,7 +1776,7 @@ export async function handleNotificationById(_req: Request, notificationId: stri
   try {
     const { data, error } = await db().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notificationId).eq("recipient_membership_id", auth.context.membership?.id).select("*").single()
     if (error) throw new Error(error.message)
-    return NextResponse.json({ notification: data })
+    return NextResponse.json({ notification: serializeNotification(data) })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to update notification."), 500)
   }
@@ -1729,6 +1789,10 @@ export async function handleInbox() {
   try {
     const locationId = auth.context.membership?.location_id
     const admin = db()
+    const holidayPromise = isOwner(auth.context)
+      ? admin.from("holiday_change_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50)
+      : Promise.resolve({ data: [], error: null })
+
     const [memberships, remote, late, missing, leaves, halves, holidays, complaints] = await Promise.all([
       admin.from("memberships").select("*").eq("location_id", locationId).eq("status", "pending").order("created_at", { ascending: false }).limit(50),
       admin.from("attendance_records").select("*").eq("location_id", locationId).eq("remote_approval_status", "pending").limit(50),
@@ -1736,20 +1800,46 @@ export async function handleInbox() {
       admin.from("attendance_records").select("*").eq("location_id", locationId).eq("missing_checkout_status", "pending").limit(50),
       admin.from("leave_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50),
       admin.from("half_day_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50),
-      admin.from("holiday_change_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50),
+      holidayPromise,
       admin.from("complaints").select("*").eq("location_id", locationId).in("status", ["new", "reviewing"]).limit(50),
     ])
 
-    const userMap = await getAppUsersById((memberships.data ?? []).map((m: AnyRecord) => m.user_id))
+    const queryResults = [memberships, remote, late, missing, leaves, halves, holidays, complaints]
+    const failed = queryResults.find((result) => result.error)
+    if (failed?.error) throw new Error(failed.error.message)
+
+    const membershipIds = arrayUnique([
+      ...(remote.data ?? []).map((r: AnyRecord) => r.membership_id),
+      ...(late.data ?? []).map((r: AnyRecord) => r.membership_id),
+      ...(missing.data ?? []).map((r: AnyRecord) => r.membership_id),
+      ...(leaves.data ?? []).map((r: AnyRecord) => r.requester_membership_id),
+      ...(halves.data ?? []).map((r: AnyRecord) => r.requester_membership_id),
+      ...(holidays.data ?? []).map((r: AnyRecord) => r.requested_by_membership_id),
+      ...(complaints.data ?? []).map((r: AnyRecord) => r.created_by_membership_id),
+      ...(memberships.data ?? []).map((m: AnyRecord) => m.id),
+    ])
+    const rawMembers = membershipIds.length
+      ? await admin.from("memberships").select("*").in("id", membershipIds)
+      : { data: [], error: null }
+    if (rawMembers.error) throw new Error(rawMembers.error.message)
+    const users = await getAppUsersById([...(rawMembers.data ?? []), ...(memberships.data ?? [])].map((m: AnyRecord) => m.user_id))
+    const memberMap = new Map((rawMembers.data ?? []).map((m: AnyRecord) => [m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord]))
+    for (const m of memberships.data ?? []) memberMap.set(m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord)
+    const memberSummary = (membershipId: string | null | undefined) => {
+      const member = memberMap.get(membershipId ?? "")
+      if (!member) return undefined
+      return { name: member.name, employeeId: member.employeeId, department: member.department, designation: member.designation, email: member.email }
+    }
+
     const items = [
-      ...(memberships.data ?? []).map((m: AnyRecord) => ({ id: m.id, sourceType: "membership", title: "Join request", description: `${userMap.get(m.user_id)?.full_name ?? "A user"} wants to join as ${m.designation ?? "employee"}.`, status: m.status, createdAt: m.created_at, actions: ["approve", "reject"] })),
-      ...(remote.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_remote", title: "Remote check-in", description: "Remote attendance needs approval.", status: r.remote_approval_status, createdAt: r.created_at, actions: ["approve_remote", "reject_remote"] })),
-      ...(late.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_late", title: "Late check-in", description: "Late attendance needs review.", status: r.late_review_status, createdAt: r.created_at, actions: ["excuse_late", "keep_late"] })),
-      ...(missing.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_missing_checkout", title: "Missing checkout", description: "Missing checkout needs review.", status: r.missing_checkout_status, createdAt: r.created_at, actions: ["review_missing_checkout"] })),
-      ...(leaves.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "leave_request", title: "Leave request", description: r.reason, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"] })),
-      ...(halves.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "half_day_request", title: "Half-day request", description: r.reason, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"] })),
-      ...(holidays.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "holiday_change_request", title: "Holiday request", description: r.requested_title ?? r.action, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"] })),
-      ...(complaints.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "complaint", title: r.title, description: r.description, status: r.status, createdAt: r.created_at, actions: ["review", "resolve"] })),
+      ...(memberships.data ?? []).map((m: AnyRecord) => ({ id: m.id, sourceType: "membership", title: "Join request", description: `${users.get(m.user_id)?.full_name ?? "A user"} wants to join as ${m.designation ?? "employee"}.`, status: m.status, createdAt: m.created_at, actions: ["approve", "reject"], member: memberSummary(m.id) })),
+      ...(remote.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_remote", title: "Remote check-in needs review", description: r.remote_reason ?? "Remote attendance needs approval.", status: r.remote_approval_status, createdAt: r.created_at, actions: ["approve_remote", "reject_remote"], member: memberSummary(r.membership_id) })),
+      ...(late.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_late", title: "Late check-in needs review", description: r.late_reason ?? "Late attendance needs review.", status: r.late_review_status, createdAt: r.created_at, actions: ["excuse_late", "keep_late"], member: memberSummary(r.membership_id) })),
+      ...(missing.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_missing_checkout", title: "Missing checkout needs review", description: "Missing checkout needs review.", status: r.missing_checkout_status, createdAt: r.created_at, actions: ["review_missing_checkout"], member: memberSummary(r.membership_id) })),
+      ...(leaves.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "leave_request", title: "Leave request", description: r.reason, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"], member: memberSummary(r.requester_membership_id) })),
+      ...(halves.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "half_day_request", title: "Half-day request", description: r.reason, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"], member: memberSummary(r.requester_membership_id) })),
+      ...(holidays.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "holiday_change_request", title: "Holiday change request", description: `${r.action ?? "change"}: ${r.requested_title ?? "Office holiday"}`, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"], member: memberSummary(r.requested_by_membership_id) })),
+      ...(complaints.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "complaint", title: r.title, description: r.description, status: r.status, createdAt: r.created_at, actions: ["review", "resolve"], member: r.is_anonymous ? undefined : memberSummary(r.created_by_membership_id) })),
     ].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
 
     return NextResponse.json({

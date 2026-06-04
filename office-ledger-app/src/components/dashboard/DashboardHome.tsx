@@ -75,6 +75,43 @@ function formatDateKeyInTimeZone(date: Date, timeZone: string): string {
   }).format(date);
 }
 
+type DashboardDayMetrics = {
+  expectedUnits: number;
+  present: number;
+  late: number;
+  remote: number;
+  onLeave: number;
+  absent: number;
+  workedUnits: number;
+  checkInCount: number;
+};
+
+function numeric(value: unknown) {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function metricsFromEodPayload(payload: unknown): DashboardDayMetrics | null {
+  const data = payload as { summary?: any; eod?: { current_snapshot?: any; snapshot?: any } } | null;
+  const snap = data?.eod?.current_snapshot ?? data?.summary ?? data?.eod?.snapshot;
+  const attendance = snap?.attendance;
+  if (!attendance) return null;
+  const present = numeric(attendance.present_count);
+  const late = numeric(attendance.late_count);
+  const remote = numeric(attendance.remote_count);
+  const workedUnits = numeric(attendance.worked_units) || present + late + remote;
+  return {
+    expectedUnits: numeric(attendance.expected_work_units),
+    present,
+    late,
+    remote,
+    onLeave: numeric(attendance.approved_leave_units),
+    absent: numeric(attendance.absent_units),
+    workedUnits,
+    checkInCount: present + late + remote,
+  };
+}
+
 function buildPersonalAttendanceTrend(
   myAttendance: Array<{ date: string; status: string }>,
   timeZone: string,
@@ -253,7 +290,7 @@ function AttendancePulse({
 
 function ManagerDailySummary({
   officeName,
-  presentRate,
+  workedRate,
   presentToday,
   lateToday,
   remoteToday,
@@ -265,7 +302,7 @@ function ManagerDailySummary({
   openIssues,
 }: {
   officeName: string;
-  presentRate: number;
+  workedRate: number;
   presentToday: number;
   lateToday: number;
   remoteToday: number;
@@ -309,7 +346,7 @@ Issues: ${openIssues} open`;
       <CardContent className="space-y-3">
         <MetricStrip
           metrics={[
-            { label: "Present rate", value: `${Math.round(presentRate)}%`, tone: presentRate >= 75 ? "success" : presentRate >= 50 ? "warning" : "danger" },
+            { label: "Worked rate", value: `${Math.round(workedRate)}%`, tone: workedRate >= 75 ? "success" : workedRate >= 50 ? "warning" : "danger" },
             { label: "Task load", value: pendingTasks, tone: pendingTasks > 5 ? "warning" : "muted" },
             { label: "Meetings today", value: meetingsToday, tone: meetingsToday > 0 ? "info" : "muted" },
             { label: "Open issues", value: openIssues, tone: openIssues > 0 ? "danger" : "muted" },
@@ -328,8 +365,8 @@ Issues: ${openIssues} open`;
 function ManagerOperationsPulse({
   officeName,
   todayLabel,
-  presentRate,
-  attendanceCoverage,
+  workedRate,
+  checkInCoverage,
   lateToday,
   remoteToday,
   leaveToday,
@@ -339,8 +376,8 @@ function ManagerOperationsPulse({
 }: {
   officeName: string;
   todayLabel: string;
-  presentRate: number;
-  attendanceCoverage: number;
+  workedRate: number;
+  checkInCoverage: number;
   lateToday: number;
   remoteToday: number;
   leaveToday: number;
@@ -361,7 +398,7 @@ function ManagerOperationsPulse({
               {officeName ? `${officeName}` : "Workspace"} — Operations
             </h2>
             <p className="text-sm text-[var(--color-muted-foreground)]">
-              Present rate, attendance coverage, and open workload at a glance.
+              Worked rate, check-in coverage, and open workload at a glance.
             </p>
           </div>
           <Button variant="outline" size="sm" asChild className="shrink-0">
@@ -373,20 +410,20 @@ function ManagerOperationsPulse({
         </div>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-3">
-          <StatCard label="Present rate" value={`${Math.round(presentRate)}%`} icon={Users} tone="brand" featured />
+          <StatCard label="Worked rate" value={`${Math.round(workedRate)}%`} icon={Users} tone="brand" featured />
           <StatCard label="Pending tasks" value={String(pendingTasks)} icon={ClipboardCheck} tone="amber" featured={pendingTasks > 0} />
           <StatCard label="Open issues" value={String(openIssues)} icon={ShieldAlert} tone="rose" featured={openIssues > 0} />
         </div>
 
         <div className="mt-4 space-y-2">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-xs font-medium text-[var(--color-muted-foreground)]">Attendance coverage</p>
-            <p className="text-sm font-semibold text-[var(--color-foreground)]">{Math.round(attendanceCoverage)}%</p>
+            <p className="text-xs font-medium text-[var(--color-muted-foreground)]">Check-in coverage</p>
+            <p className="text-sm font-semibold text-[var(--color-foreground)]">{Math.round(checkInCoverage)}%</p>
           </div>
           <Progress
-            value={attendanceCoverage}
+            value={checkInCoverage}
             className="h-2"
-            tone={attendanceCoverage >= 75 ? "success" : attendanceCoverage >= 50 ? "warning" : "danger"}
+            tone={checkInCoverage >= 75 ? "success" : checkInCoverage >= 50 ? "warning" : "danger"}
           />
           <MetricStrip
             metrics={[
@@ -589,6 +626,7 @@ export default function DashboardHome() {
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isEmployee = role === "employee";
   const isOrganizationOwner = Boolean(session?.user?.isSupermanager);
+  const [officialDayMetrics, setOfficialDayMetrics] = useState<DashboardDayMetrics | null>(null);
 
   const currentUserName = session?.user?.name ?? "there";
   const currentUserId = session?.user?.appUserId ?? session?.user?.id ?? "guest";
@@ -603,14 +641,31 @@ export default function DashboardHome() {
   const meetingsToday = snapshot.meetings.filter((e) => e.date === today);
   const openIssues = snapshot.complaints.filter((e) => e.status !== "resolved");
   const activeTasks = snapshot.tasks.filter((e) => e.status !== "done");
-  const presentTodayCount = attendanceToday.filter((e) => e.status === "present").length;
-  const lateTodayCount = attendanceToday.filter((e) => e.status === "late").length;
-  const remoteTodayCount = attendanceToday.filter((e) => e.status === "remote").length;
-  const leaveTodayCount = attendanceToday.filter((e) => e.status === "on_leave").length;
-  const absentTodayCount = attendanceToday.filter((e) => e.status === "absent").length;
-  const teamSize = Math.max(snapshot.joinedUserIds.length, attendanceToday.length);
-  const attendanceCoverage = teamSize > 0 ? (attendanceToday.length / teamSize) * 100 : 0;
-  const presentRate = teamSize > 0 ? ((presentTodayCount + lateTodayCount) / teamSize) * 100 : 0;
+  const fallbackPresentCount = attendanceToday.filter((e) => e.status === "present").length;
+  const fallbackLateCount = attendanceToday.filter((e) => e.status === "late").length;
+  const fallbackRemoteCount = attendanceToday.filter((e) => e.status === "remote").length;
+  const fallbackLeaveCount = attendanceToday.filter((e) => e.status === "on_leave").length;
+  const fallbackAbsentCount = attendanceToday.filter((e) => e.status === "absent").length;
+  const fallbackTeamSize = Math.max(snapshot.joinedUserIds.length, attendanceToday.length);
+  const fallbackWorkedUnits = fallbackPresentCount + fallbackLateCount + fallbackRemoteCount;
+  const dayMetrics = officialDayMetrics ?? {
+    expectedUnits: fallbackTeamSize,
+    present: fallbackPresentCount,
+    late: fallbackLateCount,
+    remote: fallbackRemoteCount,
+    onLeave: fallbackLeaveCount,
+    absent: fallbackAbsentCount,
+    workedUnits: fallbackWorkedUnits,
+    checkInCount: attendanceToday.length,
+  };
+  const presentTodayCount = dayMetrics.present;
+  const lateTodayCount = dayMetrics.late;
+  const remoteTodayCount = dayMetrics.remote;
+  const leaveTodayCount = dayMetrics.onLeave;
+  const absentTodayCount = dayMetrics.absent;
+  const teamSize = dayMetrics.expectedUnits;
+  const checkInCoverage = teamSize > 0 ? (dayMetrics.checkInCount / teamSize) * 100 : 0;
+  const workedRate = teamSize > 0 ? (dayMetrics.workedUnits / teamSize) * 100 : 0;
   const urgentTaskCount = activeTasks.filter((e) => e.priority === "urgent").length;
   const blockedTaskCount = activeTasks.filter((e) => e.status === "blocked").length;
 
@@ -632,11 +687,30 @@ export default function DashboardHome() {
     };
   });
   const operationsMix = [
-    { name: "Present", value: attendanceToday.filter((e) => e.status === "present").length, fill: "var(--color-chart-1)" },
-    { name: "Remote", value: attendanceToday.filter((e) => e.status === "remote").length, fill: "var(--color-chart-4)" },
-    { name: "Late", value: attendanceToday.filter((e) => e.status === "late").length, fill: "var(--color-chart-3)" },
-    { name: "Leave", value: attendanceToday.filter((e) => e.status === "on_leave").length, fill: "var(--color-chart-5)" },
+    { name: "Present", value: presentTodayCount, fill: "var(--color-chart-1)" },
+    { name: "Remote", value: remoteTodayCount, fill: "var(--color-chart-4)" },
+    { name: "Late", value: lateTodayCount, fill: "var(--color-chart-3)" },
+    { name: "Leave", value: leaveTodayCount, fill: "var(--color-chart-5)" },
+    { name: "Absent", value: absentTodayCount, fill: "var(--color-chart-2)" },
   ].filter((e) => e.value > 0);
+
+  useEffect(() => {
+    if (isEmployee || !role) return;
+    let cancelled = false;
+    async function loadOfficialDayMetrics() {
+      try {
+        const response = await fetch(`/api/eod-summary?date=${today}`, { cache: "no-store" });
+        if (!response.ok) { if (!cancelled) setOfficialDayMetrics(null); return; }
+        const data = await response.json();
+        const metrics = metricsFromEodPayload(data);
+        if (!cancelled) setOfficialDayMetrics(metrics);
+      } catch {
+        if (!cancelled) setOfficialDayMetrics(null);
+      }
+    }
+    void loadOfficialDayMetrics();
+    return () => { cancelled = true; };
+  }, [isEmployee, role, today]);
 
   const handleInlineCheckIn = useCallback(async (status: AttendanceStatus, note?: string) => {
     const existing = snapshot.attendance.find((r) => r.date === today && r.userId === currentUserId);
@@ -836,8 +910,8 @@ export default function DashboardHome() {
           <ManagerOperationsPulse
             officeName={snapshot.office.name}
             todayLabel={todayLabel}
-            presentRate={presentRate}
-            attendanceCoverage={attendanceCoverage}
+            workedRate={workedRate}
+            checkInCoverage={checkInCoverage}
             lateToday={lateTodayCount}
             remoteToday={remoteTodayCount}
             leaveToday={leaveTodayCount}
@@ -871,7 +945,7 @@ export default function DashboardHome() {
 
           <ManagerDailySummary
             officeName={snapshot.office.name}
-            presentRate={attendanceToday.length > 0 ? (presentTodayCount / attendanceToday.length) * 100 : 0}
+            workedRate={workedRate}
             presentToday={presentTodayCount}
             lateToday={lateTodayCount}
             remoteToday={remoteTodayCount}
