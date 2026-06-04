@@ -1,7 +1,10 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import {
+  Activity,
   ArrowRight,
   BadgeCheck,
   Bell,
@@ -9,10 +12,15 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
+  FileCheck2,
+  LayoutDashboard,
+  ListChecks,
   MapPin,
   ShieldAlert,
   Sparkles,
+  UserCheck,
   Users,
+  Workflow,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { BrandMark } from "@/components/app/brand-mark";
@@ -20,28 +28,62 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const features = [
-  { title: "Attendance", description: "Track office, remote, late, and leave statuses in real time for seamless daily planning.", icon: ClipboardCheck, color: "text-[var(--color-primary)]", bg: "bg-[var(--color-primary-muted)] border border-[var(--color-primary-border)]" },
-  { title: "Schedules", description: "Meetings and workspace events sit next to operational work in a single calendar view.", icon: CalendarDays, color: "text-[var(--color-success-text)]", bg: "bg-[var(--color-success-surface)] border border-[var(--color-success-border)]" },
-  { title: "Notices", description: "Important updates reach managers and employees in the same shared workspace instantly.", icon: Bell, color: "text-[var(--color-warning-text)]", bg: "bg-[var(--color-warning-surface)] border border-[var(--color-warning-border)]" },
-  { title: "Issues", description: "Feedback and blockers are logged, reviewed, and resolved with full context preserved.", icon: ShieldAlert, color: "text-[var(--color-danger-text)]", bg: "bg-[var(--color-danger-surface)] border border-[var(--color-danger-border)]" },
+  { title: "Attendance control", description: "Office, remote, late, leave, and missing checkout records stay visible to managers and employees.", icon: ClipboardCheck, color: "text-[var(--color-primary)]", bg: "bg-[var(--color-primary-muted)] border border-[var(--color-primary-border)]" },
+  { title: "Approval queues", description: "Remote work, late arrivals, leave, holiday requests, and complaints move through review with context.", icon: ListChecks, color: "text-[var(--color-success-text)]", bg: "bg-[var(--color-success-surface)] border border-[var(--color-success-border)]" },
+  { title: "Daily communications", description: "Notices, meetings, and announcements sit beside the actual workday record.", icon: Bell, color: "text-[var(--color-warning-text)]", bg: "bg-[var(--color-warning-surface)] border border-[var(--color-warning-border)]" },
+  { title: "Work follow-up", description: "Tasks, issues, EOD updates, and performance signals stay connected to the people responsible.", icon: ShieldAlert, color: "text-[var(--color-danger-text)]", bg: "bg-[var(--color-danger-surface)] border border-[var(--color-danger-border)]" },
 ];
 
 const managerHighlights = [
-  "Track occupancy, attendance, task risk, and open issues from one dashboard.",
-  "Publish notices and daily summaries without moving between separate tools.",
-  "Set up office workspaces, invite teams, and keep location details current.",
+  "Review attendance exceptions, leave requests, and open issues before they become follow-up work.",
+  "Publish notices, assign work, and keep the team aligned from a single management surface.",
+  "Invite employees, manage memberships, and keep office location details current.",
 ];
 
 const employeeHighlights = [
-  "Check in for the day and see your current attendance status instantly.",
-  "Review assigned work, deadlines, meetings, and office notices in one place.",
-  "Submit workplace issues before they slow down the rest of the team.",
+  "Check in, check out, request leave, and see the current status without asking a manager.",
+  "Review tasks, deadlines, meetings, and office notices before starting the day.",
+  "Raise workplace issues with enough context for managers to act quickly.",
 ];
 
 const howItWorksSteps = [
-  { title: "Invite your team", description: "Securely add employees and assign access roles from a single management panel.", icon: Users, step: "01" },
-  { title: "Set your office", description: "Define workspaces, map available desks, and set location details for your team.", icon: MapPin, step: "02" },
-  { title: "Automate daily check-ins", description: "Start tracking attendance, tasks, and issues as they happen without scattered handoffs.", icon: Sparkles, step: "03" },
+  { title: "Invite your team", description: "Add employees, approve memberships, and assign access roles from one panel.", icon: Users, step: "01" },
+  { title: "Set your office", description: "Define the organization profile, office location, workspaces, and daily operating rules.", icon: MapPin, step: "02" },
+  { title: "Run the workday", description: "Track attendance, approvals, tasks, meetings, notices, and issues as they happen.", icon: Sparkles, step: "03" },
+];
+
+const heroPillars = [
+  { title: "Attendance ledger", description: "Check-ins, late records, leave, and remote days.", icon: UserCheck },
+  { title: "Manager inbox", description: "Requests and exceptions routed for review.", icon: ListChecks },
+  { title: "Office timeline", description: "Meetings, notices, holidays, and updates.", icon: CalendarDays },
+  { title: "Accountable follow-up", description: "Tasks, issues, EOD, and audit history.", icon: Workflow },
+];
+
+const tickerItems = [
+  { value: "Attendance", label: "check-ins, late records, leave, and remote days" },
+  { value: "Approvals", label: "manager queues for requests and exceptions" },
+  { value: "Tasks", label: "assigned work, deadlines, and EOD follow-up" },
+  { value: "Notices", label: "announcements, meetings, and holidays" },
+  { value: "Issues", label: "workplace complaints with audit history" },
+  { value: "Reports", label: "daily records managers can actually review" },
+];
+
+const managerPanelRows = [
+  { title: "Attendance exception", meta: "Late review", status: "Needs decision", tone: "text-[var(--color-warning-text)]" },
+  { title: "Leave request", meta: "2 days", status: "Ready to approve", tone: "text-[var(--color-success-text)]" },
+  { title: "Workplace issue", meta: "Facilities", status: "Owner assigned", tone: "text-[var(--color-primary-text)]" },
+];
+
+const employeePanelRows = [
+  { title: "Today", meta: "Checked in at 9:12 AM", status: "Present", tone: "text-[var(--color-success-text)]" },
+  { title: "Taskboard", meta: "3 active items", status: "In progress", tone: "text-[var(--color-primary-text)]" },
+  { title: "Leave request", meta: "June 12", status: "Under review", tone: "text-[var(--color-warning-text)]" },
+];
+
+const workflowRows = [
+  { title: "Remote request", status: "Review owner assigned", icon: FileCheck2 },
+  { title: "Late arrival", status: "Exception captured", icon: ShieldAlert },
+  { title: "Team notice", status: "Published to workspace", icon: Bell },
 ];
 
 const containerVariants = {
@@ -55,17 +97,43 @@ const itemVariants = {
 };
 
 export default function LandingPage() {
+  const heroRef = useRef<HTMLElement>(null);
+  const [isHeaderGlass, setIsHeaderGlass] = useState(false);
+
+  useEffect(() => {
+    const updateHeader = () => {
+      const heroBottom = heroRef.current?.getBoundingClientRect().bottom ?? 0;
+      setIsHeaderGlass(heroBottom <= 76);
+    };
+
+    updateHeader();
+    window.addEventListener("scroll", updateHeader, { passive: true });
+    window.addEventListener("resize", updateHeader);
+
+    return () => {
+      window.removeEventListener("scroll", updateHeader);
+      window.removeEventListener("resize", updateHeader);
+    };
+  }, []);
+
   return (
-    <div className="min-h-screen bg-[var(--color-background)] text-[var(--color-foreground)]">
+    <div className="min-h-screen bg-[#dcecf5] text-[var(--color-foreground)]">
       {/* Header */}
-      <header className="sticky top-0 z-50 border-b border-[var(--color-border)] bg-[var(--color-card)]/90 backdrop-blur-sm">
+      <header
+        className={cn(
+          "fixed inset-x-0 top-0 z-50 text-white transition-all duration-300",
+          isHeaderGlass
+            ? "border-b border-white/10 bg-[#011423]/58 shadow-[0_18px_60px_rgba(1,20,35,0.18)] backdrop-blur-[12px]"
+            : "border-b border-transparent bg-transparent shadow-none backdrop-blur-0",
+        )}
+      >
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
-          <BrandMark />
+          <BrandMark className="text-white" />
           <nav className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" asChild>
+            <Button variant="ghost" size="sm" className="text-white/88 hover:bg-white/10 hover:text-white" asChild>
               <Link href="/login">Log in</Link>
             </Button>
-            <Button size="sm" asChild>
+            <Button size="sm" className="bg-[#229CBF] text-white shadow-lg shadow-[#229CBF]/24 hover:bg-[#1B84A2]" asChild>
               <Link href="/register">Sign up free</Link>
             </Button>
           </nav>
@@ -74,13 +142,25 @@ export default function LandingPage() {
 
       <main>
         {/* Hero Section */}
-        <section className="relative overflow-hidden border-b border-[var(--color-border)]">
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_60%_at_50%_-20%,var(--color-primary)/8,transparent)]" />
-          <div className="relative mx-auto max-w-5xl px-4 py-24 text-center sm:px-6 sm:py-32 lg:px-8">
-            <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-              <div className="mb-6 inline-flex items-center gap-1.5 rounded-full border border-[var(--color-primary-border)] bg-[var(--color-primary-muted)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-primary-text)]">
+        <section ref={heroRef} className="relative overflow-hidden bg-[#071015] text-white">
+          <div className="absolute inset-0">
+            <Image
+              src="/landing-sky-bg.jpg"
+              alt=""
+              fill
+              priority
+              sizes="100vw"
+              className="object-cover object-top opacity-80"
+            />
+          </div>
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(1,20,35,0.82)_0%,rgba(1,20,35,0.72)_46%,rgba(1,20,35,0.92)_100%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_72%_42%_at_50%_18%,rgba(157,198,251,0.22),transparent_68%)]" />
+          <div className="absolute inset-x-0 bottom-0 h-36 bg-[linear-gradient(180deg,transparent_0%,rgba(28,68,86,0.36)_44%,#9fc6d6_100%)]" />
+          <div className="relative mx-auto max-w-7xl px-4 pb-24 pt-20 text-center sm:px-6 sm:pb-28 sm:pt-24 lg:px-8">
+            <motion.div className="flex justify-center" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+              <div className="mb-6 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white/90 shadow-sm shadow-black/10 backdrop-blur-sm">
                 <BadgeCheck className="h-3.5 w-3.5" />
-                Office operations ledger
+                Daily operations for office teams
               </div>
             </motion.div>
 
@@ -88,36 +168,34 @@ export default function LandingPage() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.1 }}
-              className="mx-auto max-w-4xl text-4xl font-bold leading-tight tracking-tight text-[var(--color-foreground)] sm:text-5xl lg:text-6xl"
+              className="mx-auto max-w-3xl text-4xl font-bold leading-tight tracking-tight text-white sm:text-5xl lg:text-6xl"
             >
-              One workspace for{" "}
-              <span className="text-[var(--color-primary)]">managers and employees</span>{" "}
-              to stay aligned.
+              Office Ledger
             </motion.h1>
 
             <motion.p
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.2 }}
-              className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-[var(--color-muted-foreground)]"
+              className="mx-auto mt-5 max-w-3xl text-lg leading-relaxed text-white/76"
             >
-              Office Ledger keeps attendance, schedules, task progress, notices, and issue tracking in a shared flow built for daily office work.
+              Keep attendance, approvals, notices, tasks, and workplace follow-up in one auditable record, so managers know what needs action and employees know where they stand.
             </motion.p>
 
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, delay: 0.3 }}
-              className="mt-10 flex flex-wrap items-center justify-center gap-3"
+              className="mt-9 flex flex-wrap items-center justify-center gap-3"
             >
-              <Button size="lg" asChild>
+              <Button size="lg" className="bg-[#229CBF] text-white hover:bg-[#1B84A2]" asChild>
                 <Link href="/register">
-                  Get started free
+                  Start your office ledger
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
-              <Button variant="outline" size="lg" asChild>
-                <Link href="/login">Log in to workspace</Link>
+              <Button variant="outline" size="lg" className="border-white/20 bg-white/10 text-white shadow-none hover:bg-white/16 hover:text-white" asChild>
+                <Link href="/login">Manager login</Link>
               </Button>
             </motion.div>
 
@@ -125,31 +203,55 @@ export default function LandingPage() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.8, delay: 0.5 }}
-              className="mt-14 flex flex-wrap items-center justify-center gap-6 text-sm text-[var(--color-muted-foreground)]"
+              className="mx-auto mt-12 grid max-w-5xl gap-px overflow-hidden rounded-lg border border-white/12 bg-white/12 text-left shadow-2xl shadow-black/18 sm:grid-cols-2 lg:grid-cols-4"
             >
-              {["No credit card required", "Free to get started", "Role-based access"].map((item) => (
-                <span key={item} className="flex items-center gap-1.5">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[var(--color-success-text)]" />
-                  {item}
-                </span>
+              {heroPillars.map((item) => (
+                <div key={item.title} className="bg-[#071015]/58 px-4 py-4 backdrop-blur-md">
+                  <item.icon className="mb-3 h-4 w-4 text-[#83e2d8]" />
+                  <p className="text-sm font-semibold text-white">{item.title}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-white/58">{item.description}</p>
+                </div>
               ))}
             </motion.div>
           </div>
         </section>
 
+        {/* Operations Ticker */}
+        <section className="relative z-10 -mt-8 overflow-hidden border-y border-white/16 bg-[#a9ccd9]/72 py-2.5 text-[#011423] shadow-[0_-18px_50px_rgba(9,38,52,0.16)] backdrop-blur-md">
+          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-24 bg-[linear-gradient(90deg,rgba(169,204,217,0.92)_0%,transparent_100%)]" />
+          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-24 bg-[linear-gradient(270deg,rgba(169,204,217,0.92)_0%,transparent_100%)]" />
+          <motion.div
+            className="flex w-max gap-7 px-4"
+            animate={{ x: ["0%", "-50%"] }}
+            transition={{ duration: 42, ease: "linear", repeat: Infinity }}
+          >
+            {[...tickerItems, ...tickerItems].map((item, index) => (
+              <div
+                key={`${item.value}-${index}`}
+                className="flex min-w-max items-center gap-2.5"
+              >
+                <span className="text-[13px] font-semibold text-[#054394]">{item.value}</span>
+                <span className="h-1 w-1 rounded-full bg-[#0570c7]/34" />
+                <span className="text-[13px] text-[#033863]/62">{item.label}</span>
+              </div>
+            ))}
+          </motion.div>
+        </section>
+
         {/* Features Grid */}
-        <section className="border-b border-[var(--color-border)] bg-[var(--color-card)] py-20 px-4 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-7xl">
+        <section className="relative overflow-hidden border-b border-[#b9cfdd] bg-[linear-gradient(180deg,#b7d5e1_0%,#d8ecf4_40%,#e4f1f8_72%,#edf7fb_100%)] px-4 pb-18 pt-18 sm:px-6 lg:px-8">
+          <div className="absolute inset-x-0 top-0 h-24 bg-[linear-gradient(180deg,rgba(8,25,35,0.08)_0%,rgba(183,213,225,0.34)_52%,transparent_100%)]" />
+          <div className="relative mx-auto max-w-7xl">
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 0.5 }}
-              className="mb-14 text-center"
+              className="mb-12 max-w-3xl"
             >
-              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-[var(--color-primary)]">What stays connected</p>
-              <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">Daily operations without scattered handoffs.</h2>
-              <p className="mt-4 text-[var(--color-muted-foreground)]">Every piece of your office workflow lives in one place.</p>
+              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-[var(--color-primary)]">Operational coverage</p>
+              <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">One system for the office workday.</h2>
+              <p className="mt-4 text-[var(--color-muted-foreground)]">Office Ledger connects the routine records that usually live in separate chats, sheets, and inboxes.</p>
             </motion.div>
 
             <motion.div
@@ -161,7 +263,7 @@ export default function LandingPage() {
             >
               {features.map((feature) => (
                 <motion.div key={feature.title} variants={itemVariants}>
-                  <Link href="/register" className="group block h-full rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 transition-all duration-200 hover:border-[var(--color-primary-border)] hover:shadow-lg hover:-translate-y-0.5">
+                  <Link href="/register" className="group block h-full rounded-lg border border-[#b9cfdd] bg-[#f6fbff]/72 p-6 shadow-sm shadow-[var(--color-ink-black-950)]/4 backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-primary-border)] hover:bg-[#fbfdff]/88 hover:shadow-lg">
                     <div className={cn("mb-4 inline-flex h-10 w-10 items-center justify-center rounded-lg", feature.bg)}>
                       <feature.icon className={cn("h-5 w-5", feature.color)} />
                     </div>
@@ -175,7 +277,7 @@ export default function LandingPage() {
         </section>
 
         {/* For Managers Section */}
-        <section className="border-b border-[var(--color-border)] py-20 px-4 sm:px-6 lg:px-8">
+        <section className="border-b border-[#b9cfdd] bg-[#e4f1f8] px-4 py-20 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-7xl">
             <div className="grid gap-16 lg:grid-cols-2 lg:items-center">
               <motion.div
@@ -190,8 +292,11 @@ export default function LandingPage() {
                   For managers
                 </div>
                 <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">
-                  Run the office from a clear command center.
+                  Give managers the control room without the clutter.
                 </h2>
+                <p className="max-w-xl text-[var(--color-muted-foreground)]">
+                  Daily exceptions, requests, and follow-up work are grouped by decision, not scattered by channel.
+                </p>
                 <ul className="space-y-3">
                   {managerHighlights.map((item) => (
                     <li key={item} className="flex items-start gap-3">
@@ -200,9 +305,9 @@ export default function LandingPage() {
                     </li>
                   ))}
                 </ul>
-                <Button asChild>
+                <Button className="bg-[#229CBF] text-white hover:bg-[#1B84A2]" asChild>
                   <Link href="/login">
-                    Login as manager
+                    View manager workspace
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </Button>
@@ -213,15 +318,39 @@ export default function LandingPage() {
                 whileInView={{ opacity: 1, x: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.6, delay: 0.1 }}
-                className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-8 shadow-sm"
+                className="relative overflow-hidden rounded-lg border border-[#b9cfdd] bg-[#f6fbff]/70 p-6 shadow-sm backdrop-blur"
               >
-                <div className="space-y-3">
-                  {["Command center dashboard", "Team attendance overview", "Daily summary & reports", "Inbox and approvals"].map((item, i) => (
-                    <div key={item} className={cn("flex items-center gap-3 rounded-lg border border-[var(--color-border)] p-3", i === 0 && "border-[var(--color-primary)]/30 bg-[var(--color-primary)]/5")}>
-                      <div className={cn("h-2 w-2 rounded-full", i === 0 ? "bg-[var(--color-primary)]" : "bg-[var(--color-border)]")} />
-                      <span className={cn("text-sm font-medium", i === 0 ? "text-[var(--color-primary)]" : "text-[var(--color-muted-foreground)]")}>{item}</span>
+                <div className="absolute inset-0 opacity-16">
+                  <Image
+                    src="/landing-office-bg.jpg"
+                    alt=""
+                    fill
+                    sizes="(min-width: 1024px) 40vw, 100vw"
+                    className="object-cover object-center"
+                  />
+                </div>
+                <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.97),rgba(238,239,246,0.9))]" />
+                <div className="relative">
+                  <div className="mb-5 flex items-center justify-between border-b border-[var(--color-border)] pb-4">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-widest text-[var(--color-muted-foreground)]">Manager inbox</p>
+                      <h3 className="mt-1 text-lg font-semibold text-[var(--color-foreground)]">Action queue</h3>
                     </div>
-                  ))}
+                    <LayoutDashboard className="h-5 w-5 text-[var(--color-primary)]" />
+                  </div>
+                  <div className="space-y-3">
+                    {managerPanelRows.map((item) => (
+                      <div key={item.title} className="rounded-lg border border-[#b9cfdd] bg-[#fbfdff]/72 p-4">
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <p className="text-sm font-semibold text-[var(--color-foreground)]">{item.title}</p>
+                            <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">{item.meta}</p>
+                          </div>
+                          <span className={cn("shrink-0 text-xs font-semibold", item.tone)}>{item.status}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </motion.div>
             </div>
@@ -229,7 +358,7 @@ export default function LandingPage() {
         </section>
 
         {/* For Employees Section */}
-        <section className="border-b border-[var(--color-border)] bg-[var(--color-card)] py-20 px-4 sm:px-6 lg:px-8">
+        <section className="border-b border-[#b9cfdd] bg-[linear-gradient(180deg,#e4f1f8_0%,#edf7fb_100%)] px-4 py-20 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-7xl">
             <div className="grid gap-16 lg:grid-cols-2 lg:items-center">
               <motion.div
@@ -237,13 +366,25 @@ export default function LandingPage() {
                 whileInView={{ opacity: 1, x: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.6, delay: 0.1 }}
-                className="order-2 rounded-2xl border border-[var(--color-border)] bg-[var(--color-background)] p-8 shadow-sm lg:order-1"
+                className="order-2 rounded-lg border border-[#b9cfdd] bg-[#f6fbff]/66 p-6 shadow-sm backdrop-blur lg:order-1"
               >
+                <div className="mb-5 flex items-center justify-between border-b border-[var(--color-border)] pb-4">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-widest text-[var(--color-muted-foreground)]">Employee home</p>
+                    <h3 className="mt-1 text-lg font-semibold text-[var(--color-foreground)]">My workday</h3>
+                  </div>
+                  <Activity className="h-5 w-5 text-[var(--color-success-text)]" />
+                </div>
                 <div className="space-y-3">
-                  {["Personal attendance & check-in", "My tasks and deadlines", "Leave request status", "Office announcements"].map((item, i) => (
-                    <div key={item} className={cn("flex items-center gap-3 rounded-lg border border-[var(--color-border)] p-3", i === 0 && "border-[var(--color-success-border)] bg-[var(--color-success-muted)]")}>
-                      <div className={cn("h-2 w-2 rounded-full", i === 0 ? "bg-[var(--color-success-text)]" : "bg-[var(--color-border)]")} />
-                      <span className={cn("text-sm font-medium", i === 0 ? "text-[var(--color-success-text)]" : "text-[var(--color-muted-foreground)]")}>{item}</span>
+                  {employeePanelRows.map((item) => (
+                    <div key={item.title} className="rounded-lg border border-[#b9cfdd] bg-[#fbfdff]/72 p-4">
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <p className="text-sm font-semibold text-[var(--color-foreground)]">{item.title}</p>
+                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">{item.meta}</p>
+                        </div>
+                        <span className={cn("shrink-0 text-xs font-semibold", item.tone)}>{item.status}</span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -261,8 +402,11 @@ export default function LandingPage() {
                   For employees
                 </div>
                 <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">
-                  Start the day with the work that matters.
+                  Give employees one place to start and finish the day.
                 </h2>
+                <p className="max-w-xl text-[var(--color-muted-foreground)]">
+                  Employees can see what is expected, what is pending, and what has already been recorded.
+                </p>
                 <ul className="space-y-3">
                   {employeeHighlights.map((item) => (
                     <li key={item} className="flex items-start gap-3">
@@ -273,7 +417,7 @@ export default function LandingPage() {
                 </ul>
                 <Button variant="outline" asChild>
                   <Link href="/login">
-                    Login as employee
+                    View employee workspace
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </Button>
@@ -283,18 +427,18 @@ export default function LandingPage() {
         </section>
 
         {/* How It Works */}
-        <section className="border-b border-[var(--color-border)] py-20 px-4 sm:px-6 lg:px-8">
+        <section className="border-b border-[#b9cfdd] bg-[#edf7fb] px-4 py-20 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-7xl">
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 0.5 }}
-              className="mb-14 text-center"
+              className="mb-14 max-w-3xl"
             >
-              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-[var(--color-primary)]">Simple onboarding</p>
-              <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">Up and running in minutes.</h2>
-              <p className="mt-4 text-[var(--color-muted-foreground)]">Three steps to a fully operational office ledger.</p>
+              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-[var(--color-primary)]">Implementation path</p>
+              <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">Set up the office once. Run it every day.</h2>
+              <p className="mt-4 text-[var(--color-muted-foreground)]">The workflow is designed for offices: approve the team, define the workplace, then keep the daily record current.</p>
             </motion.div>
 
             <motion.div
@@ -302,16 +446,18 @@ export default function LandingPage() {
               initial="hidden"
               whileInView="visible"
               viewport={{ once: true, margin: "-50px" }}
-              className="grid gap-8 md:grid-cols-3"
+              className="grid gap-4 md:grid-cols-3"
             >
               {howItWorksSteps.map((step) => (
-                <motion.div key={step.title} variants={itemVariants} className="relative flex flex-col items-center text-center">
-                  <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-xl border border-[var(--color-primary-border)] bg-[var(--color-primary-muted)] text-[var(--color-primary)]">
-                    <step.icon className="h-6 w-6" />
+                <motion.div key={step.title} variants={itemVariants} className="relative rounded-lg border border-[#b9cfdd] bg-[#f6fbff]/72 p-6 shadow-sm backdrop-blur">
+                  <div className="mb-5 flex items-center justify-between">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-primary-border)] bg-[var(--color-primary-muted)] text-[var(--color-primary)]">
+                      <step.icon className="h-5 w-5" />
+                    </div>
+                    <div className="text-xs font-semibold uppercase tracking-widest text-[var(--color-muted-foreground)]">{step.step}</div>
                   </div>
-                  <div className="mb-1 text-xs font-semibold uppercase tracking-widest text-[var(--color-muted-foreground)]">Step {step.step}</div>
                   <h3 className="mb-2 text-lg font-semibold text-[var(--color-foreground)]">{step.title}</h3>
-                  <p className="max-w-xs text-sm leading-relaxed text-[var(--color-muted-foreground)]">{step.description}</p>
+                  <p className="text-sm leading-relaxed text-[var(--color-muted-foreground)]">{step.description}</p>
                 </motion.div>
               ))}
             </motion.div>
@@ -319,8 +465,11 @@ export default function LandingPage() {
         </section>
 
         {/* CTA Section */}
-        <section className="py-24 px-4 text-center sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-3xl">
+        <section className="relative overflow-hidden bg-[#111417] px-4 py-24 text-white sm:px-6 lg:px-8">
+          <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.055)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.055)_1px,transparent_1px)] bg-[size:34px_34px] opacity-70" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_54%_46%_at_50%_42%,rgba(9,112,246,0.18),transparent_72%)]" />
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(17,20,23,0.1)_0%,rgba(17,20,23,0.86)_100%)]" />
+          <div className="relative mx-auto grid max-w-7xl gap-12 lg:grid-cols-[1fr_420px] lg:items-center">
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -328,22 +477,42 @@ export default function LandingPage() {
               transition={{ duration: 0.5 }}
               className="space-y-6"
             >
-              <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">
-                Ready to unify your office?
+              <h2 className="max-w-3xl text-3xl font-bold tracking-tight text-white sm:text-4xl">
+                Replace scattered office updates with one accountable daily record.
               </h2>
-              <p className="text-lg text-[var(--color-muted-foreground)]">
-                Join modern teams already using Office Ledger to stay aligned every day.
+              <p className="max-w-2xl text-lg text-white/72">
+                Start with attendance and approvals, then bring notices, issues, tasks, meetings, and performance tracking into the same workspace.
               </p>
-              <div className="flex flex-col items-center justify-center gap-3 sm:flex-row">
-                <Button size="lg" asChild>
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <Button size="lg" className="bg-[#229CBF] text-white hover:bg-[#1B84A2]" asChild>
                   <Link href="/register">
-                    Get started free
+                    Create workspace
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </Button>
-                <Button variant="outline" size="lg" asChild>
+                <Button variant="outline" size="lg" className="border-white/20 bg-white/10 text-white shadow-none hover:bg-white/16 hover:text-white" asChild>
                   <Link href="mailto:contact@ledgercross.com">Contact sales</Link>
                 </Button>
+              </div>
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, x: 20 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true }}
+              transition={{ duration: 0.5, delay: 0.1 }}
+              className="border-l border-white/14 bg-white/[0.07] p-5 backdrop-blur-sm"
+            >
+              <p className="mb-4 text-xs font-semibold uppercase tracking-widest text-white/55">Today in review</p>
+              <div className="space-y-3">
+                {workflowRows.map((row) => (
+                  <div key={row.title} className="flex items-center gap-3 border border-white/12 bg-black/20 p-3">
+                    <row.icon className="h-4 w-4 text-[#8de0bf]" />
+                    <div>
+                      <p className="text-sm font-medium text-white">{row.title}</p>
+                      <p className="text-xs text-white/55">{row.status}</p>
+                    </div>
+                  </div>
+                ))}
               </div>
             </motion.div>
           </div>
@@ -351,19 +520,21 @@ export default function LandingPage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-[var(--color-border)] bg-[var(--color-card)] px-4 py-8 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-7xl">
+      <footer className="relative overflow-hidden bg-[#111417] px-4 py-8 text-white sm:px-6 lg:px-8">
+        <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.045)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.045)_1px,transparent_1px)] bg-[size:34px_34px] opacity-55" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_44%_60%_at_50%_0%,rgba(9,112,246,0.12),transparent_70%)]" />
+        <div className="relative mx-auto max-w-7xl">
           <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
-            <div className="flex items-center gap-3">
-              <img src="/ledgercross-logo.svg" alt="Ledgercross" className="h-6 w-6 opacity-60" />
-              <p className="text-sm text-[var(--color-muted-foreground)]">A product of <span className="font-medium text-[var(--color-foreground)]">Ledgercross</span></p>
-            </div>
+            <Link href="https://ledgercross.com" className="flex items-center gap-3 transition-opacity hover:opacity-85">
+              <Image src="/ledgercross-logo.svg" alt="Ledgercross" width={24} height={24} className="h-6 w-6 opacity-70" />
+              <p className="text-sm text-white/58">A product of <span className="font-medium text-white">Ledgercross</span></p>
+            </Link>
             <div className="flex items-center gap-4">
-              <Link href="/login" className="text-sm text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] transition-colors">Log in</Link>
-              <Link href="/register" className="text-sm text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] transition-colors">Sign up</Link>
+              <Link href="/login" className="text-sm text-white/58 transition-colors hover:text-white">Log in</Link>
+              <Link href="/register" className="text-sm text-white/58 transition-colors hover:text-white">Sign up</Link>
             </div>
           </div>
-          <div className="mt-6 border-t border-[var(--color-border)] pt-6 text-center text-xs text-[var(--color-muted-foreground)]">
+          <div className="mt-6 pt-6 text-center text-xs text-white/44">
             © {new Date().getFullYear()} Ledgercross. All rights reserved.
           </div>
         </div>
