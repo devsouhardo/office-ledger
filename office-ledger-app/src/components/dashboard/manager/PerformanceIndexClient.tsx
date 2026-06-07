@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, AlertTriangle, CalendarRange, Eye, Gauge, RefreshCw, Save, Search, ShieldCheck, Trophy, X } from "lucide-react";
 import {
   DataTable,
@@ -159,6 +159,9 @@ interface AppliedTimeline { startDate: string; endDate: string; }
 
 /* ── Ranking Table ─────────────────────────────────────────── */
 
+const RANK_COLUMN_WIDTH = "96px";
+const EMPLOYEE_COLUMN_WIDTH = "150px";
+
 function PerformanceIndexTable({
   rows,
   loading,
@@ -188,10 +191,28 @@ function PerformanceIndexTable({
       <div className="hidden md:block">
         <DataTable hint="Scroll horizontally to see all ranking columns." stickyHeader>
           <table className="text-left text-sm text-[var(--color-muted-foreground)]">
+            <colgroup>
+              <col style={{ width: RANK_COLUMN_WIDTH }} />
+              <col style={{ width: EMPLOYEE_COLUMN_WIDTH }} />
+              <col className="w-56" />
+              <col className="w-48" />
+              <col className="w-40" />
+              <col className="w-44" />
+            </colgroup>
             <thead className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.24em] text-[var(--color-muted-foreground)]">
               <tr>
-                <th className="sticky-col py-3 pr-4 align-middle font-semibold">Rank</th>
-                <th className="sticky-col-2 py-3 pr-4 align-middle font-semibold">Employee</th>
+                <th
+                  className="sticky-col py-3 pr-4 align-middle font-semibold"
+                  style={{ width: RANK_COLUMN_WIDTH, minWidth: RANK_COLUMN_WIDTH }}
+                >
+                  Rank
+                </th>
+                <th
+                  className="sticky-col-2 py-3 pr-4 align-middle font-semibold"
+                  style={{ left: RANK_COLUMN_WIDTH, width: EMPLOYEE_COLUMN_WIDTH, minWidth: EMPLOYEE_COLUMN_WIDTH }}
+                >
+                  Employee
+                </th>
                 <th className="py-3 pr-4 align-middle font-semibold">Designation</th>
                 <th className="py-3 pr-4 align-middle font-semibold">Department</th>
                 <th className="py-3 pr-4 align-middle font-semibold">Joining</th>
@@ -215,8 +236,16 @@ function PerformanceIndexTable({
             <tbody className="divide-y divide-[var(--color-border)]">
               {rows.map((row, index) => (
                 <tr key={row.userId} className="transition-colors hover:bg-[var(--color-primary-muted)]/50">
-                  <td className="sticky-col py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">{(page - 1) * pageSize + index + 1}</td>
-                  <td className="sticky-col-2 py-3.5 pr-4">
+                  <td
+                    className="sticky-col py-3.5 pr-4 font-semibold text-[var(--color-foreground)]"
+                    style={{ width: RANK_COLUMN_WIDTH, minWidth: RANK_COLUMN_WIDTH }}
+                  >
+                    {(page - 1) * pageSize + index + 1}
+                  </td>
+                  <td
+                    className="sticky-col-2 py-3.5 pr-4"
+                    style={{ left: RANK_COLUMN_WIDTH, width: EMPLOYEE_COLUMN_WIDTH, minWidth: EMPLOYEE_COLUMN_WIDTH }}
+                  >
                     <div className="space-y-0.5">
                       <p className="font-semibold text-[var(--color-foreground)]">{row.name}</p>
                       <p className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted-foreground)]">{row.employeeId}</p>
@@ -316,6 +345,7 @@ export default function PerformanceIndexClient() {
   const [dailyRows, setDailyRows] = useState<PerformanceDayRow[]>([]);
   const [dailyLoading, setDailyLoading] = useState(false);
   const [dailyError, setDailyError] = useState("");
+  const dailyBreakdownRef = useRef<HTMLDivElement | null>(null);
 
   /* Correction state */
   const [correctionTarget, setCorrectionTarget] = useState<PerformanceDayRow | null>(null);
@@ -400,6 +430,11 @@ export default function PerformanceIndexClient() {
     setCorrectionForm(correctionInitial(day));
     setDailyError("");
   };
+
+  useEffect(() => {
+    if (!selectedRow || !dailyBreakdownRef.current) return;
+    dailyBreakdownRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [selectedRow]);
 
   /* Submit correction */
   const submitCorrection = async () => {
@@ -602,84 +637,86 @@ export default function PerformanceIndexClient() {
 
           {/* Daily breakdown */}
           {selectedRow && (
-            <SectionCard
-              title={`Daily breakdown: ${selectedRow.name}`}
-              description="Each resolved working day for the selected period. Organization owners can create one official correction per past day."
-              action={
-                <Button variant="outline" size="sm" onClick={() => { setSelectedRow(null); setDailyRows([]); }}>
-                  <X className="h-3.5 w-3.5" />
-                  Close
-                </Button>
-              }
-            >
-              {dailyError && <InlineAlert tone="danger">{dailyError}</InlineAlert>}
+            <div ref={dailyBreakdownRef}>
+              <SectionCard
+                title={`Daily breakdown: ${selectedRow.name}`}
+                description="Each resolved working day for the selected period. Organization owners can create one official correction per past day."
+                action={
+                  <Button variant="outline" size="sm" onClick={() => { setSelectedRow(null); setDailyRows([]); }}>
+                    <X className="h-3.5 w-3.5" />
+                    Close
+                  </Button>
+                }
+              >
+                {dailyError && <InlineAlert tone="danger">{dailyError}</InlineAlert>}
 
-              {dailyLoading ? (
-                <TableSkeleton rows={6} />
-              ) : dailyRows.length === 0 ? (
-                <EmptyState title="No daily rows found" description="No resolved days were found for this employee in the selected period." />
-              ) : (
-                <DataTable hint="Scroll horizontally to see all day detail columns." stickyHeader={false}>
-                  <table className="text-left text-sm text-[var(--color-muted-foreground)]">
-                    <thead className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.22em] text-[var(--color-muted-foreground)]">
-                      <tr>
-                        <th className="py-3 pr-4 align-middle font-semibold">Date</th>
-                        <th className="py-3 pr-4 align-middle font-semibold">Status</th>
-                        <th className="py-3 pr-4 align-middle font-semibold">Expected</th>
-                        <th className="py-3 pr-4 align-middle font-semibold">Worked</th>
-                        <th className="py-3 pr-4 align-middle font-semibold">Absent</th>
-                        <th className="py-3 pr-4 align-middle font-semibold">Check-in</th>
-                        <th className="py-3 pr-4 align-middle font-semibold">Check-out</th>
-                        <th className="py-3 pr-4 align-middle font-semibold">Flags</th>
-                        {canCorrectRecords && <th className="py-3 align-middle font-semibold">Action</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--color-border)]">
-                      {dailyRows.map((day) => (
-                        <tr key={day.workDate} className="transition-colors hover:bg-[var(--color-primary-muted)]/40">
-                          <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">
-                            {formatDateLabel(`${day.workDate}T00:00:00.000Z`)}
-                          </td>
-                          <td className="py-3.5 pr-4">
-                            <div className="space-y-1">
-                              <StatusBadge label={prettyStatus(day.dayStatus)} tone={dayStatusTone(day.dayStatus)} />
-                              {day.isCorrected && (
-                                <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-primary-text)]">Corrected</p>
-                              )}
-                              {day.firstDayGrace && (
-                                <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-success-text)]">First-day grace</p>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3.5 pr-4">{day.expectedWorkFraction}</td>
-                          <td className="py-3.5 pr-4">{day.workedFraction}</td>
-                          <td className="py-3.5 pr-4">{day.absenceFraction}</td>
-                          <td className="py-3.5 pr-4">{formatDateTimeLabel(day.checkInAt)}</td>
-                          <td className="py-3.5 pr-4">{formatDateTimeLabel(day.checkOutAt)}</td>
-                          <td className="py-3.5 pr-4 text-xs leading-5">
-                            <p>Late: {day.lateByMinutes}m, {prettyStatus(day.lateReviewStatus)}</p>
-                            <p>Remote: {prettyStatus(day.remoteApprovalStatus)}</p>
-                            <p>Missing checkout: {prettyStatus(day.missingCheckoutStatus)}</p>
-                          </td>
-                          {canCorrectRecords && (
-                            <td className="py-3.5">
-                              {!day.isCorrected ? (
-                                <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => openCorrection(day)}>
-                                  <ShieldCheck className="h-3.5 w-3.5" />
-                                  Correct
-                                </Button>
-                              ) : (
-                                <span className="text-xs text-[var(--color-muted-foreground)]">—</span>
-                              )}
-                            </td>
-                          )}
+                {dailyLoading ? (
+                  <TableSkeleton rows={6} />
+                ) : dailyRows.length === 0 ? (
+                  <EmptyState title="No daily rows found" description="No resolved days were found for this employee in the selected period." />
+                ) : (
+                  <DataTable hint="Scroll horizontally to see all day detail columns." stickyHeader={false}>
+                    <table className="text-left text-sm text-[var(--color-muted-foreground)]">
+                      <thead className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.22em] text-[var(--color-muted-foreground)]">
+                        <tr>
+                          <th className="py-3 pr-4 align-middle font-semibold">Date</th>
+                          <th className="py-3 pr-4 align-middle font-semibold">Status</th>
+                          <th className="py-3 pr-4 align-middle font-semibold">Expected</th>
+                          <th className="py-3 pr-4 align-middle font-semibold">Worked</th>
+                          <th className="py-3 pr-4 align-middle font-semibold">Absent</th>
+                          <th className="py-3 pr-4 align-middle font-semibold">Check-in</th>
+                          <th className="py-3 pr-4 align-middle font-semibold">Check-out</th>
+                          <th className="py-3 pr-4 align-middle font-semibold">Flags</th>
+                          {canCorrectRecords && <th className="py-3 align-middle font-semibold">Action</th>}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </DataTable>
-              )}
-            </SectionCard>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--color-border)]">
+                        {dailyRows.map((day) => (
+                          <tr key={day.workDate} className="transition-colors hover:bg-[var(--color-primary-muted)]/40">
+                            <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">
+                              {formatDateLabel(`${day.workDate}T00:00:00.000Z`)}
+                            </td>
+                            <td className="py-3.5 pr-4">
+                              <div className="space-y-1">
+                                <StatusBadge label={prettyStatus(day.dayStatus)} tone={dayStatusTone(day.dayStatus)} />
+                                {day.isCorrected && (
+                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-primary-text)]">Corrected</p>
+                                )}
+                                {day.firstDayGrace && (
+                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-success-text)]">First-day grace</p>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3.5 pr-4">{day.expectedWorkFraction}</td>
+                            <td className="py-3.5 pr-4">{day.workedFraction}</td>
+                            <td className="py-3.5 pr-4">{day.absenceFraction}</td>
+                            <td className="py-3.5 pr-4">{formatDateTimeLabel(day.checkInAt)}</td>
+                            <td className="py-3.5 pr-4">{formatDateTimeLabel(day.checkOutAt)}</td>
+                            <td className="py-3.5 pr-4 text-xs leading-5">
+                              <p>Late: {day.lateByMinutes}m, {prettyStatus(day.lateReviewStatus)}</p>
+                              <p>Remote: {prettyStatus(day.remoteApprovalStatus)}</p>
+                              <p>Missing checkout: {prettyStatus(day.missingCheckoutStatus)}</p>
+                            </td>
+                            {canCorrectRecords && (
+                              <td className="py-3.5">
+                                {!day.isCorrected ? (
+                                  <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => openCorrection(day)}>
+                                    <ShieldCheck className="h-3.5 w-3.5" />
+                                    Correct
+                                  </Button>
+                                ) : (
+                                  <span className="text-xs text-[var(--color-muted-foreground)]">—</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </DataTable>
+                )}
+              </SectionCard>
+            </div>
           )}
         </>
       )}
