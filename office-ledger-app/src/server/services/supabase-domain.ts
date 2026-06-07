@@ -19,6 +19,7 @@ type DomainContext = {
 
 const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 
 type RequestLike = Request | NextRequest
 
@@ -40,6 +41,12 @@ export function normalizedText(value: unknown) {
 
 export function normalizeEmail(value: unknown) {
   return normalizedText(value).toLowerCase()
+}
+
+function normalizeBloodGroup(value: unknown) {
+  const group = normalizedText(value).toUpperCase()
+  if (!group) return ""
+  return BLOOD_GROUPS.includes(group) ? group : null
 }
 
 export function isUuid(value: unknown): value is string {
@@ -287,6 +294,8 @@ export function serializeMembership(row: AnyRecord | null, user?: AnyRecord | nu
     employeeId: row.employee_id ?? "",
     department: row.department ?? "",
     designation: row.designation ?? "",
+    address: row.address ?? "",
+    bloodGroup: row.blood_group ?? "",
     joiningDate: row.joining_date ?? "",
     employmentType: row.is_owner ? "owner" : "full_time",
     role: row.role,
@@ -594,6 +603,7 @@ export async function handleCurrentMembership() {
   if (!auth.ok) return auth.response
   const user = auth.context.appUser
   return NextResponse.json({
+    user: user ? { id: user.id, name: user.full_name ?? "", email: user.email ?? "", phone: user.phone ?? "" } : null,
     membership: serializeMembership(auth.context.membership, user),
     organization: auth.context.organization ? { id: auth.context.organization.id, name: auth.context.organization.name, billingEmail: auth.context.organization.billing_email } : null,
     location: auth.context.location ? serializeLocation(auth.context.location, auth.context.organization) : null,
@@ -694,6 +704,9 @@ export async function handleJoinWorkspace(req: Request) {
     const employeeId = normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "")
     const department = normalizedText(body.department)
     const designation = normalizedText(body.designation)
+    const address = normalizedText(body.address) || null
+    const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group)
+    if (bloodGroup === null) return jsonError("Select a valid blood group.")
     if (!inviteCode || !employeeId || !department || !designation) return jsonError("Invite code, employee ID, department, and designation are required.")
 
     const admin = db()
@@ -716,6 +729,8 @@ export async function handleJoinWorkspace(req: Request) {
       employee_id: employeeId,
       department,
       designation,
+      address,
+      blood_group: bloodGroup || null,
       joining_date: normalizedText(body.joiningDate) || null,
       invite_code_used: inviteCode,
       role: "employee",
@@ -793,6 +808,12 @@ export async function handleMembershipAction(req: Request, membershipId: string)
       if (body.employeeId !== undefined) patch.employee_id = normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "") || null
       if (body.department !== undefined) patch.department = normalizedText(body.department) || null
       if (body.designation !== undefined) patch.designation = normalizedText(body.designation) || null
+      if (body.address !== undefined) patch.address = normalizedText(body.address) || null
+      if (body.bloodGroup !== undefined || body.blood_group !== undefined) {
+        const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group)
+        if (bloodGroup === null) return jsonError("Select a valid blood group.")
+        patch.blood_group = bloodGroup || null
+      }
       if (body.joiningDate !== undefined) patch.joining_date = normalizedText(body.joiningDate) || null
     }
 
@@ -1823,12 +1844,12 @@ export async function handleInbox() {
       : { data: [], error: null }
     if (rawMembers.error) throw new Error(rawMembers.error.message)
     const users = await getAppUsersById([...(rawMembers.data ?? []), ...(memberships.data ?? [])].map((m: AnyRecord) => m.user_id))
-    const memberMap = new Map((rawMembers.data ?? []).map((m: AnyRecord) => [m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord]))
+    const memberMap = new Map<string, AnyRecord>((rawMembers.data ?? []).map((m: AnyRecord) => [m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord]))
     for (const m of memberships.data ?? []) memberMap.set(m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord)
     const memberSummary = (membershipId: string | null | undefined) => {
       const member = memberMap.get(membershipId ?? "")
       if (!member) return undefined
-      return { name: member.name, employeeId: member.employeeId, department: member.department, designation: member.designation, email: member.email }
+      return { name: member.name, employeeId: member.employeeId, department: member.department, designation: member.designation, email: member.email, address: member.address, bloodGroup: member.bloodGroup }
     }
 
     const items = [
@@ -1905,12 +1926,43 @@ export async function handleProfile(req: Request) {
 
   try {
     const body = await req.json()
-    const patch: AnyRecord = {}
-    if (body.fullName !== undefined || body.name !== undefined) patch.full_name = normalizedText(body.fullName ?? body.name)
-    if (body.phone !== undefined) patch.phone = normalizedText(body.phone)
-    const { data, error } = await db().from("app_users").update(patch).eq("id", auth.context.appUser.id).select("*").single()
-    if (error) throw new Error(error.message)
-    return NextResponse.json({ user: data })
+    const userPatch: AnyRecord = {}
+    const membershipPatch: AnyRecord = {}
+
+    if (body.fullName !== undefined || body.name !== undefined) userPatch.full_name = normalizedText(body.fullName ?? body.name)
+    if (body.phone !== undefined) userPatch.phone = normalizedText(body.phone)
+    if (body.address !== undefined) membershipPatch.address = normalizedText(body.address) || null
+    if (body.bloodGroup !== undefined || body.blood_group !== undefined) {
+      const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group)
+      if (bloodGroup === null) return jsonError("Select a valid blood group.")
+      membershipPatch.blood_group = bloodGroup || null
+    }
+
+    const admin = db()
+    let user = auth.context.appUser
+    let membership = auth.context.membership
+
+    if (Object.keys(userPatch).length > 0) {
+      const { data, error } = await admin.from("app_users").update(userPatch).eq("id", auth.context.appUser.id).select("*").single()
+      if (error) throw new Error(error.message)
+      user = data
+    }
+
+    if (Object.keys(membershipPatch).length > 0) {
+      if (!auth.context.membership?.id) return jsonError("Join an organization before updating employee details.", 403)
+      const { data, error } = await admin
+        .from("memberships")
+        .update(membershipPatch)
+        .eq("id", auth.context.membership.id)
+        .eq("user_id", auth.context.appUser.id)
+        .select("*")
+        .single()
+      if (error) throw new Error(error.message)
+      membership = data
+      await audit({ ...auth.context, membership }, { action: "profile.employee_details_updated", targetType: "membership", targetId: membership.id, after: membershipPatch })
+    }
+
+    return NextResponse.json({ user, membership: serializeMembership(membership, user) })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to update profile."), 500)
   }
@@ -1946,6 +1998,8 @@ export async function handleMasterchart(req: NextRequest) {
       name: m.name,
       designation: m.designation || null,
       department: m.department || null,
+      address: m.address || null,
+      bloodGroup: m.bloodGroup || null,
       joiningDate: m.joiningDate || null,
       contactNumber: m.phone || null,
       email: m.email,
@@ -1954,7 +2008,7 @@ export async function handleMasterchart(req: NextRequest) {
       isSupermanager: m.isOwner,
     }))
 
-    if (search) rows = rows.filter((row) => [row.name, row.email, row.employeeId, row.department, row.designation].some((value) => String(value ?? "").toLowerCase().includes(search)))
+    if (search) rows = rows.filter((row) => [row.name, row.email, row.employeeId, row.department, row.designation, row.address, row.bloodGroup].some((value) => String(value ?? "").toLowerCase().includes(search)))
     if (department && department !== "all") rows = rows.filter((row) => row.department === department)
     if (designation && designation !== "all") rows = rows.filter((row) => row.designation === designation)
 
@@ -2080,6 +2134,8 @@ export async function handleEmployeeProfile(userId: string) {
       contactNumber: serializedEmployee.phone || appUser?.phone || null,
       department: serializedEmployee.department || null,
       designation: serializedEmployee.designation || null,
+      address: serializedEmployee.address || null,
+      bloodGroup: serializedEmployee.bloodGroup || null,
       joiningDate: serializedEmployee.joiningDate || null,
     }
 
