@@ -605,14 +605,14 @@ export default function PerformanceIndexClient() {
             </FilterBar>
 
             <p className="mt-3 text-xs text-[var(--color-muted-foreground)]">
-              Ranking is sorted by <span className="font-semibold text-[var(--color-foreground)]">{getRankingMetricLabel(response.filters.rankingMetric)}</span>. Attendance score uses the SQL resolver: worked credit, punctuality, and tracked time.
+              Ranking is sorted by <span className="font-semibold text-[var(--color-foreground)]">{getRankingMetricLabel(response.filters.rankingMetric)}</span>. Attendance uses the point-based penalty system; productivity uses tracked hours against effective expected hours.
             </p>
           </SectionCard>
 
           {/* Ranking table */}
           <SectionCard
             title="Performance ranking table"
-            description={`${response.summary.filteredEmployees} employees in view for the selected timeline. Performance index is the average of attendance percentage and productivity index.`}
+            description={`${response.summary.filteredEmployees} employees in view for the selected timeline. Performance index is the average of point-based attendance percentage and productivity index.`}
           >
             {errorText && <InlineAlert tone="danger">{errorText}</InlineAlert>}
 

@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit --pretty false",
-    "test": "tsx --test tests/workspace-policy.test.mts"
+    "test": "tsx --test tests/*.test.mts"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.15",

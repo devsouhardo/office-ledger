@@ -61,8 +61,8 @@ export function getDurationMetrics({ checkIn, checkOut, officeEndTime }: { check
     }
   }
   if (Number.isNaN(resolvedEnd) || resolvedEnd < checkInTime) return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—" };
-  const totalMinutes = Math.floor((resolvedEnd - checkInTime) / 60000);
-  return { totalMinutes, hoursLabel: (totalMinutes / 60).toFixed(2), minutesLabel: String(totalMinutes) };
+  const totalMinutes = Number(((resolvedEnd - checkInTime) / 60000).toFixed(2));
+  return { totalMinutes, hoursLabel: (totalMinutes / 60).toFixed(2), minutesLabel: totalMinutes.toFixed(2) };
 }
 
 export function TrackerStatusBadge({ status, managerApproved, approvalRequired = status === "late" || status === "remote" }: { status: ManagerTrackerStatus; managerApproved: boolean; approvalRequired?: boolean }) {

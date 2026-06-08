@@ -1,0 +1,126 @@
+Performance Index Formulas
+
+Definitions
+
+Expected Working Days:
+Total days in the selected reporting period minus weekly holidays and defined office holidays.
+Half-days still count as full expected working days.
+
+Approved Leave Count:
+Paid leave + sick leave + casual leave.
+
+Effective Expected Days:
+Expected working days minus approved leave count.
+
+Worked Days:
+Total credited visible work days.
+Present = 1 point.
+Late but present = 1 point.
+Half-day = 0.5 point.
+Displayed worked days subtract one extra day for each no-show.
+
+Unapproved Leave Count:
+Absent or no-show days without approval.
+
+No-show Count:
+Absent days with no attendance record. Each no-show gets one extra -1 penalty in addition to the unapproved leave penalty.
+
+Late Penalty:
+1 point deducted for every 3 late days.
+
+Total Tracked Hours:
+Total credited worked time in decimal hours.
+Example: 8 hours 15 minutes = 8.25 hours.
+When check-in and check-out both exist, Performance Index uses the exact raw timestamp duration.
+Official corrections override raw duration.
+First-day grace and missing/incomplete checkout rows use the resolver's credited tracked time only when raw completed attendance duration is unavailable.
+Raw timestamp duration is read directly from attendance_records, so it matches the Attendance page worked-time source.
+
+Daily Office Hours:
+Office end time minus office start time.
+Example: 10:00 AM to 6:00 PM = 8 hours.
+
+
+Attendance Calculation
+
+lateCount = late + late pending + late excused
+
+penalizedLateCount = lateCount - lateExcusedCount
+
+latePenalty = floor(penalizedLateCount / 3)
+
+displayedWorkedDays = workedDays - latePenalty - noShowCount
+
+attendancePoints =
+presentCount + lateCount + (halfDayCount * 0.5) - latePenalty - unapprovedLeaveCount - noShowCount
+
+Equivalent if workedDays already includes present, late, and half-day credit:
+
+attendancePoints = workedDays - latePenalty - unapprovedLeaveCount - noShowCount
+
+attendancePercentage = (displayedWorkedDays / expectedWorkingDays) * 100
+
+
+Productivity Calculation
+
+effectiveExpectedDays = expectedWorkingDays - approvedLeaveCount
+
+expectedWorkHours = effectiveExpectedDays * dailyOfficeHours
+
+productivityIndex = (totalTrackedHours / expectedWorkHours) * 100
+
+Equivalent with minutes:
+
+productivityIndex = (trackedMinutes / expectedMinutes) * 100
+
+Where expectedMinutes must only include days with expected work.
+trackedMinutes should use exact check-in/check-out duration when both timestamps exist.
+
+
+Performance Calculation
+
+performanceIndex = (attendancePercentage + productivityIndex) / 2
+
+
+Rounding
+
+attendancePercentage is rounded to 2 decimal places.
+productivityIndex is rounded to 2 decimal places.
+performanceIndex is rounded to 2 decimal places.
+totalTrackedHours is shown with 2 decimal places.
+
+
+Example 1: Full Attendance
+
+expectedWorkingDays = 16
+approvedLeaveCount = 0
+effectiveExpectedDays = 16
+workedDays = 16
+lateCount = 0
+unapprovedLeaveCount = 0
+
+attendancePoints = 16 - floor(0 / 3) - 0 = 16
+attendancePercentage = (16 / 16) * 100 = 100.00%
+
+
+Example 2: Point-Based Penalty System
+
+expectedWorkingDays = 26
+dailyOfficeHours = 8
+presentCount = 18
+lateCount = 3
+halfDayCount = 2
+approvedLeaveCount = 2
+unapprovedLeaveCount = 1
+totalTrackedHours = 173.5
+
+effectiveExpectedDays = 26 - 2 = 24
+latePenalty = floor(3 / 3) = 1
+attendancePoints = 18 + 3 + (2 * 0.5) - 1 - 1 = 20
+displayedWorkedDays = 18 + 3 + (2 * 0.5) - 1 = 21
+attendancePercentage = (21 / 26) * 100 = 80.77%
+
+expectedWorkHours = 24 * 8 = 192
+productivityIndex = (173.5 / 192) * 100 = 90.36%
+
+performanceIndex = (80.77 + 90.36) / 2 = 85.57%

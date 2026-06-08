@@ -2502,11 +2502,17 @@ export async function handlePerformanceIndex(req: NextRequest) {
     let rows = rawRows.map((row) => {
       const member = mMap.get(row.membership_id)
       const expectedDays = Number(row.expected_days ?? 0)
+      const approvedLeaves = Number(row.approved_leave_days ?? 0)
+      const effectiveExpectedDays = Math.max(expectedDays - approvedLeaves, 0)
       const daily = dailyAgg.get(row.membership_id)
-      const workedDays = Number((daily?.workedDays ?? Number(row.worked_days ?? 0)).toFixed(2))
+      const workedDays = Number(row.worked_days ?? 0)
       const absenceDays = Number((daily?.absenceDays ?? Number(row.absent_days ?? 0)).toFixed(2))
       const trackedHours = Number(row.tracked_minutes ?? 0) / 60
       const expectedHours = Number(row.expected_minutes ?? 0) / 60
+      const attendanceScore = Number(row.attendance_points ?? row.attendance_score ?? 0)
+      const noShowDays = Number(daily?.actualNoShowDays ?? row.no_show_days ?? 0)
+      const attendancePercentage = expectedDays > 0 ? Number(((workedDays / expectedDays) * 100).toFixed(2)) : 0
+      const productivityIndex = Number(row.work_time_score ?? 0)
       return {
         userId: member?.appUserId ?? row.membership_id,
         membershipId: row.membership_id,
@@ -2517,22 +2523,22 @@ export async function handlePerformanceIndex(req: NextRequest) {
         joiningDate: member?.joiningDate ?? null,
         effectiveStart: member?.approvedAt?.slice?.(0, 10) ?? null,
         expectedWorkingDays: expectedDays,
-        dailyOfficeHours: expectedDays > 0 ? expectedHours / expectedDays : 0,
+        dailyOfficeHours: effectiveExpectedDays > 0 ? expectedHours / effectiveExpectedDays : 0,
         presentCount: workedDays,
         lateCount: Number(row.late_days ?? 0),
         halfDayCount: Number(row.half_days ?? 0),
         absentCount: absenceDays,
-        noShowCount: Number(daily?.actualNoShowDays ?? 0),
-        paidLeaveCount: Number(row.approved_leave_days ?? 0),
+        noShowCount: noShowDays,
+        paidLeaveCount: approvedLeaves,
         sickLeaveCount: 0,
         casualLeaveCount: 0,
         unpaidLeaveCount: Number((daily?.remoteRejectedDays ?? 0) + (daily?.remotePendingDays ?? 0)),
-        approvedLeaves: Number(row.approved_leave_days ?? 0),
+        approvedLeaves,
         totalWorkingHours: Number(trackedHours.toFixed(2)),
-        attendanceScore: Number(row.attendance_score ?? 0),
-        attendancePercentage: Number(row.attendance_score ?? (expectedDays > 0 ? Number(((workedDays / expectedDays) * 100).toFixed(2)) : 100)),
-        productivityIndex: Number(row.work_time_score ?? 0),
-        performanceIndex: Number(row.final_score ?? 0),
+        attendanceScore,
+        attendancePercentage,
+        productivityIndex,
+        performanceIndex: Number(((attendancePercentage + productivityIndex) / 2).toFixed(2)),
       }
     })
 
