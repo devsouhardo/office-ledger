@@ -190,8 +190,10 @@ export function StatCard({
   return (
     <div
       className={cn(
-        "rounded-lg border p-4 transition-all duration-150",
-        featured ? cardSurface[tone] : "border-[var(--color-border)] bg-[var(--color-card)]",
+        "rounded-xl border p-4 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] transition-all duration-150",
+        featured
+          ? cn(cardSurface[tone], "shadow-[0_10px_28px_rgb(10_31_61_/_0.09)]")
+          : "border-[var(--color-border)] bg-[linear-gradient(145deg,#FFFFFF_0%,var(--color-primary-muted)_58%,var(--color-office-lavender)_100%)]",
       )}
     >
       <div className="flex items-start justify-between gap-3">
@@ -237,7 +239,7 @@ export function SectionCard({
   if (variant === "featured") {
     return (
       <div className={cn(
-        "rounded-xl border border-[var(--color-primary-border)] bg-[var(--color-primary-muted)] overflow-hidden",
+        "overflow-hidden rounded-xl border border-[var(--color-primary-border)] bg-[linear-gradient(135deg,var(--color-primary-muted)_0%,var(--color-office-lavender)_100%)] shadow-[0_10px_28px_rgb(10_31_61_/_0.07)]",
         className,
       )}>
         <div className="flex flex-col gap-3 px-5 pt-5 pb-4 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--color-primary-border)]/60">

@@ -16,7 +16,7 @@ const CHART_TOOLTIP_STYLE = {
   borderRadius: 8,
   border: "1px solid var(--color-border)",
   background: "var(--color-card)",
-  boxShadow: "0 4px 16px oklch(0.3 0.03 264 / 0.12)",
+  boxShadow: "0 8px 24px rgb(10 31 61 / 0.10)",
   fontSize: 12,
 };
 
