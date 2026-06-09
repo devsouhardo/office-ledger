@@ -26,6 +26,8 @@ const dayOptions: Array<{ value: WeekendDay; label: string }> = [
   { value: 3, label: "Wed" }, { value: 4, label: "Thu" }, { value: 5, label: "Fri" }, { value: 6, label: "Sat" },
 ];
 
+const bloodGroupOptions = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+
 export default function SetupOfficePage() {
   const { data: session, status, update } = useSession();
   const { setSnapshot } = useWorkspaceStore();
@@ -46,7 +48,7 @@ export default function SetupOfficePage() {
     remoteWorkAllowed: true, remoteDaysPerWeek: "2", requireManagerApproval: true,
     paidLeaveEnabled: true, paidSickLeavesPerYear: "10", paidCasualLeavesPerYear: "10", capacity: "",
   });
-  const [joinForm, setJoinForm] = useState({ inviteCode: "", employeeId: "", department: "", designation: "", joiningDate: "" });
+  const [joinForm, setJoinForm] = useState({ inviteCode: "", employeeId: "", department: "", designation: "", address: "", bloodGroup: "", joiningDate: "" });
 
   const activeMembership = state?.membership?.status === "active" ? state.membership : null;
   const pendingMembership = state?.membership?.status === "pending" ? state.membership : null;
@@ -214,6 +216,23 @@ export default function SetupOfficePage() {
                       <Input id={f.id} value={f.val} placeholder={f.placeholder} onChange={(e) => setJoinForm((c) => ({ ...c, [f.key]: e.target.value }))} />
                     </div>
                   ))}
+                </div>
+                <div className="grid gap-3 md:grid-cols-[1fr_220px]">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="address">Address (optional)</Label>
+                    <Textarea id="address" value={joinForm.address} placeholder="House, road, area, city" onChange={(e) => setJoinForm((c) => ({ ...c, address: e.target.value }))} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="blood-group">Blood group (optional)</Label>
+                    <select
+                      id="blood-group"
+                      value={joinForm.bloodGroup}
+                      onChange={(e) => setJoinForm((c) => ({ ...c, bloodGroup: e.target.value }))}
+                      className="h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] shadow-sm outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
+                    >
+                      {bloodGroupOptions.map((group) => <option key={group || "empty"} value={group}>{group || "Select blood group"}</option>)}
+                    </select>
+                  </div>
                 </div>
                 <p className="text-xs text-[var(--color-muted-foreground)]">Write full department names, not abbreviations. Correct: Human Resource, not HR.</p>
                 <div className="space-y-1.5">
