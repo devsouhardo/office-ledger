@@ -102,6 +102,7 @@ function LoginPageContent() {
 
   return (
     <AuthLayout
+      variant="navy"
       title="Welcome back"
       description="Sign in to your Office Ledger account"
       footer={

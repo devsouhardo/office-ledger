@@ -21,7 +21,7 @@ export function BrandMark({
     >
       <span className="flex h-11 w-11 shrink-0 items-center justify-center">
         <Image
-          src="/office-ledger-icon.png"
+          src="/office-ledger-icon-v2.png"
           alt=""
           width={44}
           height={44}

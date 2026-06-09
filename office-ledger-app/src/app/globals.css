@@ -580,3 +580,17 @@ body {
   background: var(--color-background);
   padding: 1rem;
 }
+
+.auth-page-navy {
+  background-color: var(--color-office-navy);
+  background-image:
+    linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px),
+    radial-gradient(ellipse 72% 48% at 50% 0%, rgb(59 130 246 / 0.18), transparent 68%),
+    radial-gradient(ellipse 58% 44% at 86% 92%, rgb(124 92 203 / 0.16), transparent 72%);
+  background-size:
+    34px 34px,
+    34px 34px,
+    auto,
+    auto;
+}

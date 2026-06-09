@@ -626,27 +626,37 @@ export function AuthLayout({
   description,
   children,
   footer,
+  variant = "default",
 }: {
   title: string;
   description: string;
   children: ReactNode;
   footer?: ReactNode;
+  variant?: "default" | "navy";
 }) {
+  const isNavy = variant === "navy";
+
   return (
-    <div className="auth-page">
+    <div className={cn("auth-page", isNavy && "auth-page-navy")}>
       <div className="w-full max-w-md animate-fade-in-up">
         <div className="mb-8 flex flex-col items-center text-center">
-          <BrandMark href="/" />
-          <h1 className="mt-6 text-2xl font-semibold tracking-tight text-[var(--color-foreground)]">
+          <BrandMark href="/" className={isNavy ? "text-white" : undefined} />
+          <h1 className={cn(
+            "mt-6 text-2xl font-semibold tracking-tight",
+            isNavy ? "text-white" : "text-[var(--color-foreground)]",
+          )}>
             {title}
           </h1>
-          <p className="mt-2 text-sm text-[var(--color-muted-foreground)]">{description}</p>
+          <p className={cn("mt-2 text-sm", isNavy ? "text-white/68" : "text-[var(--color-muted-foreground)]")}>{description}</p>
         </div>
-        <Card className="shadow-lg shadow-[var(--color-primary)]/8">
+        <Card className={cn(
+          "shadow-lg shadow-[var(--color-primary)]/8",
+          isNavy && "border-white/10 !bg-white/95 shadow-[0_24px_70px_rgb(0_0_0_/_0.28)]",
+        )}>
           <CardContent className="p-6 sm:p-8">{children}</CardContent>
         </Card>
         {footer ? (
-          <div className="mt-5 text-center text-sm text-[var(--color-muted-foreground)]">{footer}</div>
+          <div className={cn("mt-5 text-center text-sm", isNavy ? "text-white/68" : "text-[var(--color-muted-foreground)]")}>{footer}</div>
         ) : null}
       </div>
     </div>
