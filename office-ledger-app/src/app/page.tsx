@@ -117,13 +117,13 @@ export default function LandingPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#dcecf5] text-[var(--color-foreground)]">
+    <div className="min-h-screen bg-[var(--color-background)] text-[var(--color-foreground)]">
       {/* Header */}
       <header
         className={cn(
           "fixed inset-x-0 top-0 z-50 text-white transition-all duration-300",
           isHeaderGlass
-            ? "border-b border-white/10 bg-[#011423]/58 shadow-[0_18px_60px_rgba(1,20,35,0.18)] backdrop-blur-[12px]"
+            ? "border-b border-white/10 bg-[var(--color-office-navy)]/86 shadow-[0_18px_60px_rgb(10_31_61_/_0.20)] backdrop-blur-[12px]"
             : "border-b border-transparent bg-transparent shadow-none backdrop-blur-0",
         )}
       >
@@ -133,7 +133,7 @@ export default function LandingPage() {
             <Button variant="ghost" size="sm" className="text-white/88 hover:bg-white/10 hover:text-white" asChild>
               <Link href="/login">Log in</Link>
             </Button>
-            <Button size="sm" className="bg-[#229CBF] text-white shadow-lg shadow-[#229CBF]/24 hover:bg-[#1B84A2]" asChild>
+            <Button size="sm" className="bg-[var(--color-primary)] text-white shadow-lg shadow-[var(--color-primary)]/24 hover:bg-[var(--color-primary-hover)]" asChild>
               <Link href="/register">Sign up free</Link>
             </Button>
           </nav>
@@ -142,7 +142,7 @@ export default function LandingPage() {
 
       <main>
         {/* Hero Section */}
-        <section ref={heroRef} className="relative overflow-hidden bg-[#071015] text-white">
+        <section ref={heroRef} className="relative overflow-hidden bg-[var(--color-office-navy)] text-white">
           <div className="absolute inset-0">
             <Image
               src="/landing-sky-bg.jpg"
@@ -153,9 +153,9 @@ export default function LandingPage() {
               className="object-cover object-top opacity-80"
             />
           </div>
-          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(1,20,35,0.82)_0%,rgba(1,20,35,0.72)_46%,rgba(1,20,35,0.92)_100%)]" />
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_72%_42%_at_50%_18%,rgba(157,198,251,0.22),transparent_68%)]" />
-          <div className="absolute inset-x-0 bottom-0 h-36 bg-[linear-gradient(180deg,transparent_0%,rgba(28,68,86,0.36)_44%,#9fc6d6_100%)]" />
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgb(10_31_61_/_0.86)_0%,rgb(10_31_61_/_0.74)_46%,rgb(10_31_61_/_0.94)_100%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_72%_42%_at_50%_18%,rgb(59_130_246_/_0.24),transparent_68%)]" />
+          <div className="absolute inset-x-0 bottom-0 h-36 bg-[linear-gradient(180deg,transparent_0%,rgb(124_92_203_/_0.18)_44%,var(--color-background)_100%)]" />
           <div className="relative mx-auto max-w-7xl px-4 pb-24 pt-20 text-center sm:px-6 sm:pb-28 sm:pt-24 lg:px-8">
             <motion.div className="flex justify-center" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
               <div className="mb-6 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white/90 shadow-sm shadow-black/10 backdrop-blur-sm">
@@ -188,7 +188,7 @@ export default function LandingPage() {
               transition={{ duration: 0.5, delay: 0.3 }}
               className="mt-9 flex flex-wrap items-center justify-center gap-3"
             >
-              <Button size="lg" className="bg-[#229CBF] text-white hover:bg-[#1B84A2]" asChild>
+              <Button size="lg" className="bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-hover)]" asChild>
                 <Link href="/register">
                   Start your office ledger
                   <ArrowRight className="h-4 w-4" />
@@ -200,26 +200,36 @@ export default function LandingPage() {
             </motion.div>
 
             <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.8, delay: 0.5 }}
-              className="mx-auto mt-12 grid max-w-5xl gap-px overflow-hidden rounded-lg border border-white/12 bg-white/12 text-left shadow-2xl shadow-black/18 sm:grid-cols-2 lg:grid-cols-4"
+              variants={containerVariants}
+              initial="hidden"
+              animate="visible"
+              className="mx-auto mt-12 grid max-w-5xl gap-px overflow-hidden rounded-xl border border-white/12 bg-white/12 text-left shadow-2xl shadow-black/18 sm:grid-cols-2 lg:grid-cols-4"
             >
               {heroPillars.map((item) => (
-                <div key={item.title} className="bg-[#071015]/58 px-4 py-4 backdrop-blur-md">
-                  <item.icon className="mb-3 h-4 w-4 text-[#83e2d8]" />
+                <motion.div
+                  key={item.title}
+                  variants={itemVariants}
+                  whileHover={{ y: -6, scale: 1.015 }}
+                  transition={{ duration: 0.22, ease: "easeOut" }}
+                  className="group relative overflow-hidden bg-[var(--color-office-navy)]/64 px-4 py-4 backdrop-blur-md transition-colors duration-200 hover:bg-[var(--color-office-navy)]/82"
+                >
+                  <div className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+                    <div className="absolute -right-8 -top-8 h-24 w-24 rounded-full bg-[var(--color-primary)]/22 blur-2xl" />
+                    <div className="absolute bottom-0 left-0 h-px w-full bg-[linear-gradient(90deg,transparent,var(--color-primary),transparent)]" />
+                  </div>
+                  <item.icon className="relative mb-3 h-4 w-4 text-[var(--color-office-lavender)] transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:scale-110 group-hover:text-white" />
                   <p className="text-sm font-semibold text-white">{item.title}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-white/58">{item.description}</p>
-                </div>
+                  <p className="mt-1 text-xs leading-relaxed text-white/58 transition-colors duration-200 group-hover:text-white/76">{item.description}</p>
+                </motion.div>
               ))}
             </motion.div>
           </div>
         </section>
 
         {/* Operations Ticker */}
-        <section className="relative z-10 -mt-8 overflow-hidden border-y border-white/16 bg-[#a9ccd9]/72 py-2.5 text-[#011423] shadow-[0_-18px_50px_rgba(9,38,52,0.16)] backdrop-blur-md">
-          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-24 bg-[linear-gradient(90deg,rgba(169,204,217,0.92)_0%,transparent_100%)]" />
-          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-24 bg-[linear-gradient(270deg,rgba(169,204,217,0.92)_0%,transparent_100%)]" />
+        <section className="relative z-10 -mt-8 overflow-hidden border-y border-white/16 bg-[var(--color-office-lavender)]/86 py-2.5 text-[var(--color-foreground)] shadow-[0_-18px_50px_rgb(10_31_61_/_0.12)] backdrop-blur-md">
+          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-24 bg-[linear-gradient(90deg,rgb(230_230_250_/_0.94)_0%,transparent_100%)]" />
+          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-24 bg-[linear-gradient(270deg,rgb(230_230_250_/_0.94)_0%,transparent_100%)]" />
           <motion.div
             className="flex w-max gap-7 px-4"
             animate={{ x: ["0%", "-50%"] }}
@@ -230,17 +240,17 @@ export default function LandingPage() {
                 key={`${item.value}-${index}`}
                 className="flex min-w-max items-center gap-2.5"
               >
-                <span className="text-[13px] font-semibold text-[#054394]">{item.value}</span>
-                <span className="h-1 w-1 rounded-full bg-[#0570c7]/34" />
-                <span className="text-[13px] text-[#033863]/62">{item.label}</span>
+                <span className="text-[13px] font-semibold text-[var(--color-office-navy)]">{item.value}</span>
+                <span className="h-1 w-1 rounded-full bg-[var(--color-primary)]/34" />
+                <span className="text-[13px] text-[var(--color-secondary-text)]">{item.label}</span>
               </div>
             ))}
           </motion.div>
         </section>
 
         {/* Features Grid */}
-        <section className="relative overflow-hidden border-b border-[#b9cfdd] bg-[linear-gradient(180deg,#b7d5e1_0%,#d8ecf4_40%,#e4f1f8_72%,#edf7fb_100%)] px-4 pb-18 pt-18 sm:px-6 lg:px-8">
-          <div className="absolute inset-x-0 top-0 h-24 bg-[linear-gradient(180deg,rgba(8,25,35,0.08)_0%,rgba(183,213,225,0.34)_52%,transparent_100%)]" />
+        <section className="relative overflow-hidden border-b border-[var(--color-border)] bg-[linear-gradient(180deg,var(--color-office-lavender)_0%,var(--color-background)_42%,#FFFFFF_100%)] px-4 pb-18 pt-18 sm:px-6 lg:px-8">
+          <div className="absolute inset-x-0 top-0 h-24 bg-[linear-gradient(180deg,rgb(10_31_61_/_0.08)_0%,rgb(230_230_250_/_0.38)_52%,transparent_100%)]" />
           <div className="relative mx-auto max-w-7xl">
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -263,7 +273,7 @@ export default function LandingPage() {
             >
               {features.map((feature) => (
                 <motion.div key={feature.title} variants={itemVariants}>
-                  <Link href="/register" className="group block h-full rounded-lg border border-[#b9cfdd] bg-[#f6fbff]/72 p-6 shadow-sm shadow-[var(--color-ink-black-950)]/4 backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-primary-border)] hover:bg-[#fbfdff]/88 hover:shadow-lg">
+                  <Link href="/register" className="group block h-full rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-primary-border)] hover:shadow-lg">
                     <div className={cn("mb-4 inline-flex h-10 w-10 items-center justify-center rounded-lg", feature.bg)}>
                       <feature.icon className={cn("h-5 w-5", feature.color)} />
                     </div>
@@ -277,7 +287,7 @@ export default function LandingPage() {
         </section>
 
         {/* For Managers Section */}
-        <section className="border-b border-[#b9cfdd] bg-[#e4f1f8] px-4 py-20 sm:px-6 lg:px-8">
+        <section className="border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 py-20 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-7xl">
             <div className="grid gap-16 lg:grid-cols-2 lg:items-center">
               <motion.div
@@ -305,7 +315,7 @@ export default function LandingPage() {
                     </li>
                   ))}
                 </ul>
-                <Button className="bg-[#229CBF] text-white hover:bg-[#1B84A2]" asChild>
+                <Button className="bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-hover)]" asChild>
                   <Link href="/login">
                     View manager workspace
                     <ArrowRight className="h-4 w-4" />
@@ -318,7 +328,7 @@ export default function LandingPage() {
                 whileInView={{ opacity: 1, x: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.6, delay: 0.1 }}
-                className="relative overflow-hidden rounded-lg border border-[#b9cfdd] bg-[#f6fbff]/70 p-6 shadow-sm backdrop-blur"
+                className="relative overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] backdrop-blur"
               >
                 <div className="absolute inset-0 opacity-16">
                   <Image
@@ -329,7 +339,7 @@ export default function LandingPage() {
                     className="object-cover object-center"
                   />
                 </div>
-                <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.97),rgba(238,239,246,0.9))]" />
+                <div className="absolute inset-0 bg-[linear-gradient(135deg,rgb(255_255_255_/_0.97),rgb(243_246_251_/_0.9))]" />
                 <div className="relative">
                   <div className="mb-5 flex items-center justify-between border-b border-[var(--color-border)] pb-4">
                     <div>
@@ -340,7 +350,7 @@ export default function LandingPage() {
                   </div>
                   <div className="space-y-3">
                     {managerPanelRows.map((item) => (
-                      <div key={item.title} className="rounded-lg border border-[#b9cfdd] bg-[#fbfdff]/72 p-4">
+                      <div key={item.title} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4">
                         <div className="flex items-start justify-between gap-4">
                           <div>
                             <p className="text-sm font-semibold text-[var(--color-foreground)]">{item.title}</p>
@@ -358,7 +368,7 @@ export default function LandingPage() {
         </section>
 
         {/* For Employees Section */}
-        <section className="border-b border-[#b9cfdd] bg-[linear-gradient(180deg,#e4f1f8_0%,#edf7fb_100%)] px-4 py-20 sm:px-6 lg:px-8">
+        <section className="border-b border-[var(--color-border)] bg-[linear-gradient(180deg,#FFFFFF_0%,var(--color-background)_100%)] px-4 py-20 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-7xl">
             <div className="grid gap-16 lg:grid-cols-2 lg:items-center">
               <motion.div
@@ -366,7 +376,7 @@ export default function LandingPage() {
                 whileInView={{ opacity: 1, x: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.6, delay: 0.1 }}
-                className="order-2 rounded-lg border border-[#b9cfdd] bg-[#f6fbff]/66 p-6 shadow-sm backdrop-blur lg:order-1"
+                className="order-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] backdrop-blur lg:order-1"
               >
                 <div className="mb-5 flex items-center justify-between border-b border-[var(--color-border)] pb-4">
                   <div>
@@ -377,7 +387,7 @@ export default function LandingPage() {
                 </div>
                 <div className="space-y-3">
                   {employeePanelRows.map((item) => (
-                    <div key={item.title} className="rounded-lg border border-[#b9cfdd] bg-[#fbfdff]/72 p-4">
+                    <div key={item.title} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4">
                       <div className="flex items-start justify-between gap-4">
                         <div>
                           <p className="text-sm font-semibold text-[var(--color-foreground)]">{item.title}</p>
@@ -427,7 +437,7 @@ export default function LandingPage() {
         </section>
 
         {/* How It Works */}
-        <section className="border-b border-[#b9cfdd] bg-[#edf7fb] px-4 py-20 sm:px-6 lg:px-8">
+        <section className="border-b border-[var(--color-border)] bg-[var(--color-background)] px-4 py-20 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-7xl">
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -449,7 +459,7 @@ export default function LandingPage() {
               className="grid gap-4 md:grid-cols-3"
             >
               {howItWorksSteps.map((step) => (
-                <motion.div key={step.title} variants={itemVariants} className="relative rounded-lg border border-[#b9cfdd] bg-[#f6fbff]/72 p-6 shadow-sm backdrop-blur">
+                <motion.div key={step.title} variants={itemVariants} className="relative rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] backdrop-blur">
                   <div className="mb-5 flex items-center justify-between">
                     <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-primary-border)] bg-[var(--color-primary-muted)] text-[var(--color-primary)]">
                       <step.icon className="h-5 w-5" />
@@ -465,10 +475,10 @@ export default function LandingPage() {
         </section>
 
         {/* CTA Section */}
-        <section className="relative overflow-hidden bg-[#111417] px-4 py-24 text-white sm:px-6 lg:px-8">
+        <section className="relative overflow-hidden bg-[var(--color-office-navy)] px-4 py-24 text-white sm:px-6 lg:px-8">
           <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.055)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.055)_1px,transparent_1px)] bg-[size:34px_34px] opacity-70" />
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_54%_46%_at_50%_42%,rgba(9,112,246,0.18),transparent_72%)]" />
-          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(17,20,23,0.1)_0%,rgba(17,20,23,0.86)_100%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_54%_46%_at_50%_42%,rgb(59_130_246_/_0.20),transparent_72%)]" />
+          <div className="absolute inset-0 bg-[linear-gradient(180deg,rgb(10_31_61_/_0.10)_0%,rgb(10_31_61_/_0.88)_100%)]" />
           <div className="relative mx-auto grid max-w-7xl gap-12 lg:grid-cols-[1fr_420px] lg:items-center">
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -484,7 +494,7 @@ export default function LandingPage() {
                 Start with attendance and approvals, then bring notices, issues, tasks, meetings, and performance tracking into the same workspace.
               </p>
               <div className="flex flex-col gap-3 sm:flex-row">
-                <Button size="lg" className="bg-[#229CBF] text-white hover:bg-[#1B84A2]" asChild>
+                <Button size="lg" className="bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-hover)]" asChild>
                   <Link href="/register">
                     Create workspace
                     <ArrowRight className="h-4 w-4" />
@@ -506,7 +516,7 @@ export default function LandingPage() {
               <div className="space-y-3">
                 {workflowRows.map((row) => (
                   <div key={row.title} className="flex items-center gap-3 border border-white/12 bg-black/20 p-3">
-                    <row.icon className="h-4 w-4 text-[#8de0bf]" />
+                    <row.icon className="h-4 w-4 text-[var(--color-office-lavender)]" />
                     <div>
                       <p className="text-sm font-medium text-white">{row.title}</p>
                       <p className="text-xs text-white/55">{row.status}</p>
@@ -520,14 +530,21 @@ export default function LandingPage() {
       </main>
 
       {/* Footer */}
-      <footer className="relative overflow-hidden bg-[#111417] px-4 py-8 text-white sm:px-6 lg:px-8">
+      <footer className="relative overflow-hidden bg-[var(--color-office-navy)] px-4 py-8 text-white sm:px-6 lg:px-8">
         <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.045)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.045)_1px,transparent_1px)] bg-[size:34px_34px] opacity-55" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_44%_60%_at_50%_0%,rgba(9,112,246,0.12),transparent_70%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_44%_60%_at_50%_0%,rgb(59_130_246_/_0.14),transparent_70%)]" />
         <div className="relative mx-auto max-w-7xl">
           <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
-            <Link href="https://ledgercross.com" className="flex items-center gap-3 transition-opacity hover:opacity-85">
-              <Image src="/ledgercross-logo.svg" alt="Ledgercross" width={24} height={24} className="h-6 w-6 opacity-70" />
-              <p className="text-sm text-white/58">A product of <span className="font-medium text-white">Ledgercross</span></p>
+            <Link href="https://ledgercross.com" className="flex items-end gap-8 transition-opacity hover:opacity-85">
+              <span className="flex flex-col items-center gap-2">
+                <Image src="/office-ledger-icon-v2.png" alt="Office Ledger" width={88} height={88} className="h-[5.5rem] w-[5.5rem] rounded-xl object-contain" />
+                <span className="text-base font-medium text-white">Office Ledger</span>
+              </span>
+              <span className="pb-8 text-sm text-white/35">by</span>
+              <span className="flex flex-col items-center gap-2">
+                <Image src="/ledgercross-logo.svg" alt="Ledgercross" width={88} height={88} className="h-[5.5rem] w-[5.5rem] object-contain opacity-90" />
+                <span className="text-base font-medium text-white">Ledgercross</span>
+              </span>
             </Link>
             <div className="flex items-center gap-4">
               <Link href="/login" className="text-sm text-white/58 transition-colors hover:text-white">Log in</Link>

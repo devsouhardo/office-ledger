@@ -576,22 +576,22 @@ function ManagerInviteCodeCard({
   };
 
   return (
-    <Card>
+    <Card className="border-[var(--color-primary-border)] bg-[linear-gradient(135deg,var(--color-primary-muted)_0%,var(--color-office-lavender)_54%,#FFFFFF_130%)] shadow-[0_14px_34px_rgb(10_31_61_/_0.10)]">
       <CardContent className="p-5 space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Joining code</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-primary-text)]">Joining code</p>
             <p className="font-semibold text-[var(--color-foreground)]">Invite employees</p>
             <p className="text-xs text-[var(--color-muted-foreground)]">
               Share this code with employees to request access.
             </p>
           </div>
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-muted)] text-[var(--color-muted-foreground)]">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-office-purple)] text-white shadow-[0_8px_18px_rgb(124_92_203_/_0.24)]">
             <KeyRound className="h-4 w-4" />
           </span>
         </div>
 
-        <div className="rounded-lg border border-dashed border-[var(--color-primary)]/30 bg-[var(--color-primary)]/5 py-3 text-center">
+        <div className="rounded-lg border border-dashed border-[var(--color-primary)]/40 bg-white/60 py-3 text-center shadow-inner">
           <p className="font-mono text-xl font-bold tracking-[0.25em] text-[var(--color-primary)]">{code}</p>
         </div>
 
@@ -606,7 +606,7 @@ function ManagerInviteCodeCard({
             {copied ? "Copied" : "Copy code"}
           </Button>
           {canRefresh && (
-            <Button variant="outline" size="sm" className="w-9 px-0" disabled={refreshing} onClick={refreshCode}>
+            <Button variant="outline" size="sm" className="w-9 border-[var(--color-primary-border)] bg-white/75 px-0 hover:bg-white" disabled={refreshing} onClick={refreshCode}>
               <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
             </Button>
           )}

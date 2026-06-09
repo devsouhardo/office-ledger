@@ -134,7 +134,7 @@ function SidebarNavItem({
         collapsed ? "justify-center px-0" : "",
         active
           ? "bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-active-foreground)] font-semibold shadow-sm"
-          : "text-[var(--color-sidebar-foreground)] hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-foreground)]",
+          : "text-[var(--color-sidebar-foreground)] hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-foreground)]",
       )}
     >
       <Icon className="h-4 w-4 shrink-0" aria-hidden />
@@ -196,7 +196,7 @@ function SidebarContent({
             <Button
               variant="ghost"
               size="icon"
-              className="hidden h-7 w-7 shrink-0 lg:flex"
+              className="hidden h-7 w-7 shrink-0 text-[var(--color-sidebar-foreground-muted)] hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-foreground)] lg:flex"
               onClick={onToggleCollapsed}
               aria-label="Collapse sidebar"
             >
@@ -208,7 +208,7 @@ function SidebarContent({
           <Button
             variant="ghost"
             size="icon"
-            className="absolute -right-3 top-3.5 hidden h-6 w-6 rounded-full border border-[var(--color-border)] bg-[var(--color-card)] shadow-sm lg:flex"
+            className="absolute -right-3 top-3.5 hidden h-6 w-6 rounded-full border border-[var(--color-sidebar-border)] bg-[var(--color-card)] text-[var(--color-office-navy)] shadow-sm lg:flex"
             onClick={onToggleCollapsed}
             aria-label="Expand sidebar"
           >
@@ -266,13 +266,13 @@ function SidebarContent({
               <AvatarFallback className="text-[9px]">{accountInitials}</AvatarFallback>
             </Avatar>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-[var(--color-foreground)]">{accountName}</p>
+              <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground)]">{accountName}</p>
               <p className="truncate text-[10px] text-[var(--color-sidebar-foreground-muted)]">{roleLabel}</p>
             </div>
             <Button
               variant="ghost"
               size="icon"
-              className="h-6 w-6 shrink-0 text-[var(--color-sidebar-foreground-muted)] hover:text-[var(--color-foreground)]"
+              className="h-6 w-6 shrink-0 text-[var(--color-sidebar-foreground-muted)] hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-foreground)]"
               onClick={onLogout}
               title="Sign out"
             >
@@ -284,7 +284,7 @@ function SidebarContent({
             <TooltipTrigger asChild>
               <button
                 onClick={onLogout}
-                className="flex h-8 w-full items-center justify-center rounded-md text-[var(--color-sidebar-foreground)] transition-colors hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-foreground)]"
+                className="flex h-8 w-full items-center justify-center rounded-md text-[var(--color-sidebar-foreground)] transition-colors hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-foreground)]"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -664,7 +664,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   if (status === "loading" || !hasAcceptedSession || (status === "authenticated" && hasActiveMembership && !role)) {
     return (
       <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
-        <aside className="fixed inset-y-0 left-0 z-30 hidden h-dvh w-[var(--sidebar-width)] border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] lg:flex lg:flex-col">
+        <aside className="fixed inset-y-0 left-0 z-30 hidden h-dvh w-[var(--sidebar-width)] border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] text-[var(--color-sidebar-foreground)] lg:flex lg:flex-col">
           <div className="p-4">
             <div className="skeleton h-7 w-32 rounded-md" />
           </div>
@@ -757,7 +757,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         {/* Desktop sidebar — fixed while page content scrolls */}
         <aside
           className={cn(
-            "fixed inset-y-0 left-0 z-30 hidden h-dvh flex-col border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] transition-[width] duration-200 ease-out lg:flex",
+            "fixed inset-y-0 left-0 z-30 hidden h-dvh flex-col border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] text-[var(--color-sidebar-foreground)] shadow-[10px_0_30px_rgb(10_31_61_/_0.12)] transition-[width] duration-200 ease-out lg:flex",
             collapsed ? "w-[var(--sidebar-width-collapsed)]" : "w-[var(--sidebar-width)]",
           )}
         >
@@ -766,8 +766,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Mobile sidebar sheet */}
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetContent side="left" className="w-[var(--sidebar-width)] p-0">
-            <SidebarContent {...sidebarProps} onItemClick={() => setMobileOpen(false)} />
+          <SheetContent
+            side="left"
+            className="w-[var(--sidebar-width)] border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] p-0 text-[var(--color-sidebar-foreground)] [&>button]:text-[var(--color-sidebar-foreground-muted)] [&>button:hover]:text-[var(--color-sidebar-foreground)]"
+          >
+            <div className="h-full bg-[var(--color-sidebar)] text-[var(--color-sidebar-foreground)]">
+              <SidebarContent {...sidebarProps} onItemClick={() => setMobileOpen(false)} />
+            </div>
           </SheetContent>
         </Sheet>
 
@@ -780,12 +785,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         >
 
           {/* Header — stays fixed above scrolling content */}
-          <header className="z-40 flex h-14 shrink-0 items-center border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 gap-3">
+          <header className="z-40 flex h-14 shrink-0 items-center gap-3 border-b border-[var(--color-navbar-border)] bg-[var(--color-navbar)] px-4 text-white shadow-[0_8px_24px_rgb(10_31_61_/_0.10)]">
             {/* Mobile menu trigger */}
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 lg:hidden"
+              className="h-8 w-8 text-white/78 hover:bg-white/10 hover:text-white lg:hidden"
               onClick={() => setMobileOpen(true)}
               aria-label="Open menu"
             >
@@ -794,7 +799,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
             {/* Page title */}
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-sm font-semibold text-[var(--color-foreground)]">
+              <h1 className="truncate text-sm font-semibold text-white">
                 {currentItem?.label ?? "Office Ledger"}
               </h1>
             </div>
@@ -811,11 +816,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                       className={cn(
                         HEADER_ICON_BUTTON_CLASS,
                         notificationDropdownOpen
-                          ? "bg-[var(--color-accent)]"
-                          : "hover:bg-[var(--color-accent)]",
+                          ? "bg-white/12"
+                          : "hover:bg-white/10",
                         unreadCount > 0
-                          ? "text-[var(--color-danger-text)] hover:text-[var(--color-danger-text)]"
-                          : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]",
+                          ? "text-[var(--color-danger-surface)] hover:text-[var(--color-danger-surface)]"
+                          : "text-white/72 hover:text-white",
                       )}
                       aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
                       aria-haspopup="dialog"
@@ -914,8 +919,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                       className={cn(
                         HEADER_ICON_BUTTON_CLASS,
                         noticeDropdownOpen
-                          ? "bg-[var(--color-accent)] text-[var(--color-foreground)]"
-                          : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-accent)] hover:text-[var(--color-foreground)]",
+                          ? "bg-white/12 text-white"
+                          : "text-white/72 hover:bg-white/10 hover:text-white",
                       )}
                       aria-label="Announcements"
                       aria-haspopup="dialog"
@@ -992,17 +997,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
-              <Separator orientation="vertical" className="mx-1 h-5" />
+              <Separator orientation="vertical" className="mx-1 h-5 bg-white/16" />
 
               {/* User avatar */}
               <Link
                 href="/my-profile"
-                className="flex items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-[var(--color-accent)]"
+                className="flex items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-white/10"
               >
                 <Avatar className="h-6 w-6">
-                  <AvatarFallback className="text-[9px]">{accountInitials}</AvatarFallback>
+                  <AvatarFallback className="bg-[var(--color-office-lavender)] text-[9px] text-[var(--color-office-navy)]">{accountInitials}</AvatarFallback>
                 </Avatar>
-                <span className="hidden text-xs font-medium text-[var(--color-foreground)] sm:block">
+                <span className="hidden text-xs font-medium text-white sm:block">
                   {accountName.split(" ")[0]}
                 </span>
               </Link>
