@@ -200,17 +200,27 @@ export default function LandingPage() {
             </motion.div>
 
             <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.8, delay: 0.5 }}
-              className="mx-auto mt-12 grid max-w-5xl gap-px overflow-hidden rounded-lg border border-white/12 bg-white/12 text-left shadow-2xl shadow-black/18 sm:grid-cols-2 lg:grid-cols-4"
+              variants={containerVariants}
+              initial="hidden"
+              animate="visible"
+              className="mx-auto mt-12 grid max-w-5xl gap-px overflow-hidden rounded-xl border border-white/12 bg-white/12 text-left shadow-2xl shadow-black/18 sm:grid-cols-2 lg:grid-cols-4"
             >
               {heroPillars.map((item) => (
-                <div key={item.title} className="bg-[var(--color-office-navy)]/64 px-4 py-4 backdrop-blur-md">
-                  <item.icon className="mb-3 h-4 w-4 text-[var(--color-office-lavender)]" />
+                <motion.div
+                  key={item.title}
+                  variants={itemVariants}
+                  whileHover={{ y: -6, scale: 1.015 }}
+                  transition={{ duration: 0.22, ease: "easeOut" }}
+                  className="group relative overflow-hidden bg-[var(--color-office-navy)]/64 px-4 py-4 backdrop-blur-md transition-colors duration-200 hover:bg-[var(--color-office-navy)]/82"
+                >
+                  <div className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+                    <div className="absolute -right-8 -top-8 h-24 w-24 rounded-full bg-[var(--color-primary)]/22 blur-2xl" />
+                    <div className="absolute bottom-0 left-0 h-px w-full bg-[linear-gradient(90deg,transparent,var(--color-primary),transparent)]" />
+                  </div>
+                  <item.icon className="relative mb-3 h-4 w-4 text-[var(--color-office-lavender)] transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:scale-110 group-hover:text-white" />
                   <p className="text-sm font-semibold text-white">{item.title}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-white/58">{item.description}</p>
-                </div>
+                  <p className="mt-1 text-xs leading-relaxed text-white/58 transition-colors duration-200 group-hover:text-white/76">{item.description}</p>
+                </motion.div>
               ))}
             </motion.div>
           </div>
@@ -525,9 +535,16 @@ export default function LandingPage() {
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_44%_60%_at_50%_0%,rgb(59_130_246_/_0.14),transparent_70%)]" />
         <div className="relative mx-auto max-w-7xl">
           <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
-            <Link href="https://ledgercross.com" className="flex items-center gap-3 transition-opacity hover:opacity-85">
-              <Image src="/ledgercross-logo.svg" alt="Ledgercross" width={24} height={24} className="h-6 w-6 opacity-70" />
-              <p className="text-sm text-white/58">A product of <span className="font-medium text-white">Ledgercross</span></p>
+            <Link href="https://ledgercross.com" className="flex items-end gap-8 transition-opacity hover:opacity-85">
+              <span className="flex flex-col items-center gap-2">
+                <Image src="/office-ledger-icon-v2.png" alt="Office Ledger" width={88} height={88} className="h-[5.5rem] w-[5.5rem] rounded-xl object-contain" />
+                <span className="text-base font-medium text-white">Office Ledger</span>
+              </span>
+              <span className="pb-8 text-sm text-white/35">by</span>
+              <span className="flex flex-col items-center gap-2">
+                <Image src="/ledgercross-logo.svg" alt="Ledgercross" width={88} height={88} className="h-[5.5rem] w-[5.5rem] object-contain opacity-90" />
+                <span className="text-base font-medium text-white">Ledgercross</span>
+              </span>
             </Link>
             <div className="flex items-center gap-4">
               <Link href="/login" className="text-sm text-white/58 transition-colors hover:text-white">Log in</Link>
