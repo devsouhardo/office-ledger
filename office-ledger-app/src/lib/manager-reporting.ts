@@ -31,6 +31,8 @@ export interface EmployeeMasterchartRow {
   designation: string | null;
   department: string | null;
   joiningDate: string | null;
+  address?: string | null;
+  bloodGroup?: string | null;
   contactNumber: string | null;
   email: string;
   role?: "employee" | "manager";
@@ -140,6 +142,8 @@ export interface EmployeeProfileIdentity {
   department: string | null;
   designation: string | null;
   joiningDate: string | null;
+  address?: string | null;
+  bloodGroup?: string | null;
 }
 
 export interface EmployeeWorkingHoursEntry {

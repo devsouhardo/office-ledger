@@ -8,14 +8,17 @@ import { EmptyState, PageHeader, PageLoadingSkeleton, SectionCard, StatCard, Pag
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   MANAGER_TRACKER_STATUS_LABELS,
   type EmployeeComplaintEntry, type EmployeeProfileResponse, type EmployeeWorkingHoursEntry,
 } from "@/lib/manager-reporting";
 import { PaginationControls, formatDateLabel, formatDateTimeLabel, formatTimeLabel, TrackerStatusBadge } from "@/components/dashboard/manager/manager-report-ui";
 
+const BLOOD_GROUP_OPTIONS = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+
 const EMPTY_RESPONSE: EmployeeProfileResponse = {
-  employee: { userId: "", membershipId: "", role: "employee", status: "active", isSupermanager: false, employeeId: "", name: "", email: "", contactNumber: null, department: null, designation: null, joiningDate: null },
+  employee: { userId: "", membershipId: "", role: "employee", status: "active", isSupermanager: false, employeeId: "", name: "", email: "", contactNumber: null, department: null, designation: null, address: null, bloodGroup: null, joiningDate: null },
   employment: { monthsSinceJoined: 0, daysSinceJoined: 0, totalAttendanceDays: 0, totalAssignedTasks: 0, totalComplaints: 0, totalMeetings: 0 },
   attendance: { counts: { present: 0, late: 0, remote: 0, on_leave: 0, absent: 0 }, records: [] },
   workingHours: { totalMinutes: 0, averageMinutesPerCompletedDay: 0, completedDays: 0, mostRecentCheckIn: null, mostRecentCheckOut: null, history: [] },
@@ -146,7 +149,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [editMode, setEditMode] = useState(false);
   const [savingAction, setSavingAction] = useState("");
-  const [editDraft, setEditDraft] = useState({ employeeId: "", department: "", designation: "", joiningDate: "" });
+  const [editDraft, setEditDraft] = useState({ employeeId: "", department: "", designation: "", address: "", bloodGroup: "", joiningDate: "" });
   const [attendancePage, setAttendancePage] = useState(1);
   const [attendancePageSize, setAttendancePageSize] = useState(10);
   const [workingHoursPage, setWorkingHoursPage] = useState(1);
@@ -164,7 +167,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
         if (!apiResponse.ok) throw new Error(data.error || "Failed to load employee profile.");
         const normalized: EmployeeProfileResponse = { ...EMPTY_RESPONSE, ...data, employee: { ...EMPTY_RESPONSE.employee, ...(data.employee ?? {}) }, employment: { ...EMPTY_RESPONSE.employment, ...(data.employment ?? {}) }, attendance: { counts: { ...EMPTY_RESPONSE.attendance.counts, ...(data.attendance?.counts ?? {}) }, records: data.attendance?.records ?? [] }, workingHours: { ...EMPTY_RESPONSE.workingHours, ...(data.workingHours ?? {}) }, tasks: { ...EMPTY_RESPONSE.tasks, ...(data.tasks ?? {}) }, complaints: { ...EMPTY_RESPONSE.complaints, ...(data.complaints ?? {}) }, meetings: { ...EMPTY_RESPONSE.meetings, ...(data.meetings ?? {}) } };
         setResponse(normalized);
-        setEditDraft({ employeeId: normalized.employee.employeeId === "—" ? "" : normalized.employee.employeeId || "", department: normalized.employee.department || "", designation: normalized.employee.designation || "", joiningDate: normalized.employee.joiningDate ? normalized.employee.joiningDate.slice(0, 10) : "" });
+        setEditDraft({ employeeId: normalized.employee.employeeId === "—" ? "" : normalized.employee.employeeId || "", department: normalized.employee.department || "", designation: normalized.employee.designation || "", address: normalized.employee.address || "", bloodGroup: normalized.employee.bloodGroup || "", joiningDate: normalized.employee.joiningDate ? normalized.employee.joiningDate.slice(0, 10) : "" });
       } catch (error: unknown) {
         if (controller.signal.aborted) return;
         setErrorText(error instanceof Error ? error.message : "Failed to load employee profile.");
@@ -233,6 +236,21 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
                     <Input id={f.id} type={f.type} value={f.val} onChange={(e) => setEditDraft((c) => ({ ...c, [f.key]: e.target.value }))} />
                   </div>
                 ))}
+                <div className="space-y-1.5 md:col-span-3">
+                  <Label htmlFor="ep-address">Address</Label>
+                  <Textarea id="ep-address" value={editDraft.address} onChange={(e) => setEditDraft((c) => ({ ...c, address: e.target.value }))} placeholder="Employee address" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ep-blood-group">Blood group</Label>
+                  <select
+                    id="ep-blood-group"
+                    value={editDraft.bloodGroup}
+                    onChange={(e) => setEditDraft((c) => ({ ...c, bloodGroup: e.target.value }))}
+                    className="h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] shadow-sm outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
+                  >
+                    {BLOOD_GROUP_OPTIONS.map((group) => <option key={group || "empty"} value={group}>{group || "Select blood group"}</option>)}
+                  </select>
+                </div>
                 <div className="md:col-span-4 flex flex-wrap justify-end gap-2">
                   <Button variant="outline" size="sm" type="button" onClick={() => setEditMode(false)}>Cancel</Button>
                   <Button size="sm" type="button" disabled={savingAction === "edit"} onClick={() => void handleMembershipAction("edit", editDraft)}>
@@ -279,6 +297,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
                 <div className="grid gap-3 sm:grid-cols-2">
                   {[
                     { label: "Contact", items: [{ icon: Mail, text: response.employee.email || "—" }, { icon: Phone, text: response.employee.contactNumber ?? "No phone number" }] },
+                    { label: "Personal", items: [{ icon: MapPinned, text: response.employee.address || "No address added" }, { icon: UserRound, text: response.employee.bloodGroup ? `Blood group ${response.employee.bloodGroup}` : "No blood group added" }] },
                     { label: "Employment", items: [{ icon: CalendarClock, text: `Joined ${formatDateLabel(response.employee.joiningDate)}` }, { icon: MapPinned, text: `${formatTenure(response.employment.monthsSinceJoined, response.employment.daysSinceJoined)} with the company` }] },
                   ].map(({ label, items }) => (
                     <div key={label} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 p-4">
