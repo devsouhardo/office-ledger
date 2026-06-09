@@ -41,7 +41,7 @@ function RegisterPageContent() {
       footer={
         <p>
           Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-[var(--color-primary)] hover:underline">
+          <Link href="/login" className="font-semibold text-[var(--color-primary-text)] hover:underline">
             Sign in
           </Link>
         </p>

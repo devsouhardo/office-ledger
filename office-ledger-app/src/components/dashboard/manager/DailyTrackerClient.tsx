@@ -22,7 +22,7 @@ const EMPTY_RESPONSE: DailyTrackerResponse = {
 };
 
 const STATUS_OPTIONS = Object.entries(MANAGER_TRACKER_STATUS_LABELS) as Array<[ManagerTrackerStatus, string]>;
-const selectClass = "h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] disabled:opacity-50";
+const selectClass = "h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm disabled:opacity-50";
 
 function normalizeDailyTrackerResponse(payload: Partial<DailyTrackerResponse> & { rows?: DailyTrackerRow[]; employees?: DailyTrackerRow[] }): DailyTrackerResponse {
   const data = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.rows) ? payload.rows : Array.isArray(payload.employees) ? payload.employees : [];

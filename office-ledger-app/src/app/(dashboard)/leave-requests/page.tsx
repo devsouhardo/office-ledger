@@ -95,7 +95,7 @@ export default function LeaveRequestsPage() {
     return <RoleLoadingState title="Loading leave requests" description="Checking your workspace role." />;
   }
 
-  const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
+  const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
 
   return (
     <PageContainer>

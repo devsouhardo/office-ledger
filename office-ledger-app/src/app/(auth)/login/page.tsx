@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
+import { AlertTriangle } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AuthLayout } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
@@ -106,7 +107,7 @@ function LoginPageContent() {
       footer={
         <p>
           Don&apos;t have an account?{" "}
-          <Link href="/register" className="font-semibold text-[var(--color-primary)] hover:underline">
+          <Link href="/register" className="font-semibold text-[var(--color-primary-text)] hover:underline">
             Create one
           </Link>
         </p>
@@ -160,7 +161,13 @@ function LoginPageContent() {
         </div>
 
         {error || callbackError ? (
-          <p className="text-sm text-[var(--color-danger-text)]">{error || callbackError}</p>
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-3 py-2 text-sm text-[var(--color-danger-text)]"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span>{error || callbackError}</span>
+          </p>
         ) : null}
 
         <Button type="submit" className="w-full" disabled={loading}>

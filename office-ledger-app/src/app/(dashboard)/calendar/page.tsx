@@ -124,7 +124,7 @@ export default function CalendarPage() {
         {TABS.map(([key, label]) => (
           <button key={key} type="button"
             className={cn("border-b-2 -mb-px px-4 py-2.5 text-sm font-medium transition",
-              tab === key ? "border-[var(--color-primary)] text-[var(--color-primary)]" : "border-transparent text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]")}
+              tab === key ? "border-[var(--color-primary)] text-[var(--color-primary-text)]" : "border-transparent text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]")}
             onClick={() => setTab(key)}>
             {label}
           </button>
@@ -181,9 +181,9 @@ export default function CalendarPage() {
           <SectionCard title="Holiday calendar" description="Click a date to mark or request an office holiday.">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-1.5">
-                <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setMonth((c) => shiftMonth(c, -1))}><ChevronLeft className="h-4 w-4" /></Button>
+                <Button variant="outline" size="icon" className="h-8 w-8" aria-label="Previous month" onClick={() => setMonth((c) => shiftMonth(c, -1))}><ChevronLeft className="h-4 w-4" /></Button>
                 <span className="min-w-[160px] text-center text-sm font-semibold text-[var(--color-foreground)]">{monthLabel(month)}</span>
-                <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setMonth((c) => shiftMonth(c, 1))}><ChevronRight className="h-4 w-4" /></Button>
+                <Button variant="outline" size="icon" className="h-8 w-8" aria-label="Next month" onClick={() => setMonth((c) => shiftMonth(c, 1))}><ChevronRight className="h-4 w-4" /></Button>
               </div>
               <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="max-w-[160px]" />
             </div>
@@ -263,7 +263,7 @@ export default function CalendarPage() {
                             <p className="text-sm font-semibold text-[var(--color-foreground)]">{request.title}</p>
                             <p className="text-xs text-[var(--color-muted-foreground)]">{request.action} · {formatDate(request.date)}</p>
                           </div>
-                          <Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-[var(--color-danger-text)]" onClick={() => void reviewHolidayRequest(request.id, "reject")} disabled={saving}>
+                          <Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-[var(--color-danger-text)]" aria-label="Reject request" onClick={() => void reviewHolidayRequest(request.id, "reject")} disabled={saving}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>

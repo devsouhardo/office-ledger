@@ -132,9 +132,10 @@ function prettyStatus(status: string | null | undefined) {
   return String(status ?? "unknown").replaceAll("_", " ");
 }
 
-function dayStatusTone(status: string): "success" | "warning" | "danger" | "info" | "muted" {
+function dayStatusTone(status: string): "success" | "warning" | "caution" | "danger" | "info" | "muted" {
   if (["present", "remote_approved", "late_excused", "half_day_present"].includes(status)) return "success";
-  if (["late", "late_pending", "remote_pending", "missing_checkout", "half_day_absent"].includes(status)) return "warning";
+  if (["late", "late_pending"].includes(status)) return "caution";
+  if (["remote_pending", "missing_checkout", "half_day_absent"].includes(status)) return "warning";
   if (["absent", "remote_rejected"].includes(status)) return "danger";
   if (["approved_leave", "holiday", "weekend"].includes(status)) return "info";
   return "muted";
@@ -257,7 +258,7 @@ function PerformanceIndexTable({
                   <td className="py-3.5 pr-4">{formatDateLabel(row.effectiveStart)}</td>
                   <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.expectedWorkingDays}</td>
                   <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.presentCount}</td>
-                  <td className="py-3.5 pr-4 font-medium text-[var(--color-warning-text)]">{row.lateCount}</td>
+                  <td className="py-3.5 pr-4 font-medium text-[var(--color-caution-text)]">{row.lateCount}</td>
                   <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.halfDayCount}</td>
                   <td className="py-3.5 pr-4">
                     <div className="space-y-0.5">
@@ -294,7 +295,7 @@ function PerformanceIndexTable({
                 <p className="font-semibold text-[var(--color-foreground)]">{row.name}</p>
                 <p className="text-xs text-[var(--color-muted-foreground)]">{row.employeeId}</p>
               </div>
-              <span className="text-sm font-semibold text-[var(--color-primary)]">#{(page - 1) * pageSize + index + 1}</span>
+              <span className="text-sm font-semibold text-[var(--color-primary-text)]">#{(page - 1) * pageSize + index + 1}</span>
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
               <p>
@@ -582,21 +583,21 @@ export default function PerformanceIndexClient() {
               </FilterField>
 
               <FilterField label="Department" shrink minWidth="10rem">
-                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]" value={department} onChange={(e) => setDepartment(e.target.value)}>
+                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm" value={department} onChange={(e) => setDepartment(e.target.value)}>
                   <option value="all">All departments</option>
                   {response.filters.departments.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
                 </select>
               </FilterField>
 
               <FilterField label="Designation" shrink minWidth="10rem">
-                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]" value={designation} onChange={(e) => setDesignation(e.target.value)}>
+                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm" value={designation} onChange={(e) => setDesignation(e.target.value)}>
                   <option value="all">All designations</option>
                   {response.filters.designations.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
                 </select>
               </FilterField>
 
               <FilterField label="Rank by" shrink minWidth="10rem">
-                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]" value={rankingMetric} onChange={(e) => setRankingMetric(e.target.value as PerformanceRankingMetric)}>
+                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm" value={rankingMetric} onChange={(e) => setRankingMetric(e.target.value as PerformanceRankingMetric)}>
                   <option value="performanceIndex">Performance index</option>
                   <option value="attendancePercentage">Attendance percentage</option>
                   <option value="productivityIndex">Productivity index</option>
@@ -763,7 +764,7 @@ export default function PerformanceIndexClient() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-status">Corrected status</Label>
-                  <select id="corr-status" className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]" value={correctionForm.dayStatus} onChange={(e) => setCorrectionForm({ ...correctionForm, dayStatus: e.target.value })}>
+                  <select id="corr-status" className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm" value={correctionForm.dayStatus} onChange={(e) => setCorrectionForm({ ...correctionForm, dayStatus: e.target.value })}>
                     {CORRECTABLE_STATUSES.map((s) => <option key={s} value={s}>{prettyStatus(s)}</option>)}
                   </select>
                 </div>

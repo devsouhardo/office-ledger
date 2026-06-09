@@ -246,7 +246,7 @@ export default function SuperadminManagerConsole() {
                   className={cn(
                     "rounded-lg border px-4 py-3 text-left text-sm transition",
                     provisionForm.organizationMode === mode
-                      ? "border-[var(--color-primary)] bg-[var(--color-primary)]/8 text-[var(--color-primary)] ring-2 ring-[var(--color-primary)]/20"
+                      ? "border-[var(--color-primary)] bg-[var(--color-primary)]/8 text-[var(--color-primary-text)] ring-2 ring-[var(--color-primary)]/20"
                       : "border-[var(--color-border)] hover:bg-[var(--color-accent)]",
                   )}
                   onClick={() => setProvisionForm((c) => ({
@@ -272,7 +272,7 @@ export default function SuperadminManagerConsole() {
               <Label htmlFor="provision-org">Organization</Label>
               <select
                 id="provision-org"
-                className="flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
+                className="flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
                 value={provisionForm.organizationId}
                 onChange={(e) => setProvisionForm((c) => ({ ...c, organizationId: e.target.value }))}
                 required
@@ -384,7 +384,7 @@ export default function SuperadminManagerConsole() {
                       <FieldGroup>
                         <Label>Organization</Label>
                         <select
-                          className="flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
+                          className="flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
                           value={draft.organizationId}
                           onChange={(e) => setManagerDrafts((c) => ({ ...c, [manager.id]: { ...c[manager.id], organizationId: e.target.value } }))}
                         >
@@ -439,7 +439,7 @@ export default function SuperadminManagerConsole() {
                       <FieldGroup>
                         <Label>Manager</Label>
                         <select
-                          className="flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
+                          className="flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
                           value={draft.managerId}
                           onChange={(e) => setOfficeDrafts((c) => ({ ...c, [office.id]: { ...c[office.id], managerId: e.target.value } }))}
                         >

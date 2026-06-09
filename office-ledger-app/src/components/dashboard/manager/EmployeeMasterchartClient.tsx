@@ -17,7 +17,7 @@ const EMPTY_RESPONSE: EmployeeMasterchartResponse = {
   summary: { totalEmployees: 0, filteredEmployees: 0 },
 };
 
-const selectClass = "h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] disabled:opacity-50";
+const selectClass = "h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm disabled:opacity-50";
 
 function MasterchartTable({ rows, loading, onOpenEmployee }: { rows: EmployeeMasterchartRow[]; loading: boolean; onOpenEmployee: (userId: string) => void }) {
   if (loading) return <TableSkeleton rows={6} />;
@@ -45,7 +45,7 @@ function MasterchartTable({ rows, loading, onOpenEmployee }: { rows: EmployeeMas
               className="cursor-pointer transition-colors hover:bg-[var(--color-primary-muted)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-inset"
             >
               <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">{row.employeeId}</td>
-              <td className="py-3.5 pr-4 font-medium text-[var(--color-primary)] underline decoration-[var(--color-primary)]/40 underline-offset-4">{row.name}</td>
+              <td className="py-3.5 pr-4 font-medium text-[var(--color-primary-text)] underline decoration-[var(--color-primary)]/40 underline-offset-4">{row.name}</td>
               <td className="py-3.5 pr-4">{row.designation ?? "Not assigned"}</td>
               <td className="py-3.5 pr-4">{row.department ?? "Unassigned"}</td>
               <td className="py-3.5 pr-4 text-[var(--color-foreground)]">{formatDateLabel(row.joiningDate)}</td>

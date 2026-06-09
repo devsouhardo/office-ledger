@@ -14,7 +14,7 @@ import { useWorkspaceStore, type AttendanceRecord } from "@/lib/workspace-store"
 
 type CheckInType = "office" | "remote";
 const STATUS_LABEL: Record<string, string> = { present: "Present", late: "Late", absent: "Absent", remote: "Remote", on_leave: "On leave" };
-const STATUS_TONE: Record<string, "success" | "warning" | "info" | "muted" | "danger"> = { present: "success", late: "warning", remote: "info", on_leave: "muted", absent: "danger" };
+const STATUS_TONE: Record<string, "success" | "warning" | "caution" | "info" | "muted" | "danger"> = { present: "success", late: "caution", remote: "info", on_leave: "muted", absent: "danger" };
 
 function formatTime(iso?: string) {
   if (!iso) return "—";
@@ -297,7 +297,7 @@ export default function AttendancePage() {
                           <p className="text-sm text-[var(--color-muted-foreground)]">{record.note || record.lateReason || "No reason provided."}</p>
                         </div>
                       </div>
-                      <StatusBadge label={record.status === "remote" ? "Remote" : "Late"} tone={record.status === "remote" ? "info" : "warning"} />
+                      <StatusBadge label={record.status === "remote" ? "Remote" : "Late"} tone={record.status === "remote" ? "info" : "caution"} />
                     </div>
                     <div className="flex flex-wrap gap-2 pl-7">
                       {record.status === "remote" ? (

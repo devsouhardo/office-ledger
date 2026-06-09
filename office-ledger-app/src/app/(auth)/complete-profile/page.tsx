@@ -67,7 +67,7 @@ function CompleteProfileContent() {
       footer={
         <p>
           Signed in with the wrong account?{" "}
-          <Link href="/login" className="font-semibold text-[var(--color-primary)] hover:underline">
+          <Link href="/login" className="font-semibold text-[var(--color-primary-text)] hover:underline">
             Go back
           </Link>
         </p>

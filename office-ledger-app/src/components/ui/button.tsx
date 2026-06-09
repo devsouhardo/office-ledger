@@ -4,12 +4,12 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-background)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease-out-quart)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-background)] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         default:
-          "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] shadow-sm hover:bg-[var(--color-primary-hover)]",
+          "bg-[var(--color-primary-solid)] text-[var(--color-primary-foreground)] shadow-sm hover:bg-[var(--color-primary-solid-hover)]",
         destructive:
           "bg-[var(--color-danger)] text-[var(--color-danger-foreground)] shadow-sm hover:bg-[var(--color-danger)]/90",
         outline:
@@ -19,13 +19,16 @@ const buttonVariants = cva(
         ghost:
           "hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-foreground)]",
         link:
-          "text-[var(--color-primary)] underline-offset-4 hover:underline",
+          "text-[var(--color-primary-text)] underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-9 px-4 py-2",
-        sm: "h-8 rounded-md px-3 text-xs",
-        lg: "h-10 rounded-md px-6",
-        icon: "h-9 w-9",
+        // `tap-target` expands the hit area to a 44px minimum on coarse
+        // pointers (globals.css) without changing the rendered size, so
+        // every button meets the touch-target mandate on phones/tablets.
+        default: "h-9 px-4 py-2 tap-target",
+        sm: "h-8 rounded-md px-3 text-xs tap-target",
+        lg: "h-10 rounded-md px-6 tap-target",
+        icon: "h-9 w-9 tap-target",
       },
     },
     defaultVariants: {

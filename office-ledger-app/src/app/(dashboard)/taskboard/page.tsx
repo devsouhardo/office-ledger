@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Archive, ArrowRight, CalendarDays, CircleDot, Flag, GitBranchPlus, Plus, UserRound, X } from "lucide-react";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { ConfirmDialog, PageContainer, PageHeader } from "@/components/app/ui";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -27,7 +28,7 @@ const PRIORITY_CONFIG: Record<TaskPriority, { badgeClass: string; dotClass: stri
 };
 
 const EMPTY_FORM = { title: "", description: "", priority: "medium" as TaskPriority, deadline: "", status: "backlog" as TaskStatus, assignedToName: "Workspace team" };
-const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] disabled:cursor-not-allowed disabled:opacity-50";
+const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
 function formatDeadline(date: string) { return new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }); }
 function getDaysUntilDeadline(deadline: string) { const today = new Date(); today.setHours(0, 0, 0, 0); return Math.ceil((new Date(`${deadline}T00:00:00`).getTime() - today.getTime()) / 86400000); }
@@ -49,7 +50,11 @@ export default function TaskboardPage() {
   const [saving, setSaving] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  // Pointer-based drag (works for mouse, pen, and touch alike).
+  const [drag, setDrag] = useState<{ taskId: string; title: string; x: number; y: number; over: TaskStatus | null } | null>(null);
+  const dragRef = useRef<{ taskId: string; from: TaskStatus; startX: number; startY: number; pointerId: number; active: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
+  const [retainedTask, setRetainedTask] = useState<TaskRecord | null>(null);
   const [issueDraft, setIssueDraft] = useState(EMPTY_FORM);
   const [composer, setComposer] = useState(EMPTY_FORM);
   const [errorText, setErrorText] = useState("");
@@ -69,6 +74,8 @@ export default function TaskboardPage() {
   }), [tasks]);
 
   const selectedTask = orderedTasks.find((t) => t.id === selectedTaskId) ?? null;
+  // `retainedTask` (set in the effect below) keeps the Sheet's content during its close animation.
+  const drawerTask = selectedTask ?? retainedTask;
 
   useEffect(() => {
     let cancelled = false;
@@ -90,6 +97,7 @@ export default function TaskboardPage() {
 
   useEffect(() => {
     if (!selectedTask) return;
+    setRetainedTask(selectedTask);
     setIssueDraft({ title: selectedTask.title, description: selectedTask.description, priority: selectedTask.priority, deadline: selectedTask.deadline, status: selectedTask.status, assignedToName: selectedTask.assignedToName });
   }, [selectedTask]);
 
@@ -133,10 +141,7 @@ export default function TaskboardPage() {
     finally { setBusyTaskId(null); }
   };
 
-  const handleDropTask = async (event: React.DragEvent, targetStatus: TaskStatus) => {
-    event.preventDefault();
-    const taskId = event.dataTransfer.getData("text/plain");
-    if (!taskId) return;
+  const moveTask = async (taskId: string, targetStatus: TaskStatus) => {
     const taskToMove = snapshot.tasks.find((t) => t.id === taskId);
     if (!taskToMove || taskToMove.status === targetStatus) return;
     const originalTasks = [...snapshot.tasks];
@@ -147,6 +152,45 @@ export default function TaskboardPage() {
       if (!response.ok) { setErrorText(data.error || "Failed to move task."); setSnapshot((c) => ({ ...c, tasks: originalTasks })); }
     } catch { setErrorText("Failed to move task."); setSnapshot((c) => ({ ...c, tasks: originalTasks })); }
   };
+
+  // Resolve which lane sits under a screen point (works for any pointer type).
+  const laneUnderPoint = (x: number, y: number): TaskStatus | null => {
+    const lane = document.elementFromPoint(x, y)?.closest("[data-lane]");
+    const key = lane?.getAttribute("data-lane");
+    return (COLUMNS.some((c) => c.key === key) ? key : null) as TaskStatus | null;
+  };
+
+  const onCardPointerDown = (task: TaskRecord) => (e: React.PointerEvent) => {
+    suppressClickRef.current = false;
+    if (archiveView !== "active") return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    dragRef.current = { taskId: task.id, from: task.status, startX: e.clientX, startY: e.clientY, pointerId: e.pointerId, active: false };
+  };
+
+  const onCardPointerMove = (e: React.PointerEvent) => {
+    const d = dragRef.current;
+    if (!d) return;
+    if (!d.active) {
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 6) return;
+      d.active = true;
+      try { (e.currentTarget as HTMLElement).setPointerCapture(d.pointerId); } catch { /* ignore */ }
+    }
+    const task = snapshot.tasks.find((t) => t.id === d.taskId);
+    setDrag({ taskId: d.taskId, title: task?.title ?? "", x: e.clientX, y: e.clientY, over: laneUnderPoint(e.clientX, e.clientY) });
+  };
+
+  const onCardPointerUp = (e: React.PointerEvent) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (d?.active) {
+      suppressClickRef.current = true;
+      const over = laneUnderPoint(e.clientX, e.clientY);
+      setDrag(null);
+      if (over && over !== d.from) void moveTask(d.taskId, over);
+    }
+  };
+
+  const onCardPointerCancel = () => { dragRef.current = null; setDrag(null); };
 
   return (
     <PageContainer variant="wide">
@@ -174,7 +218,7 @@ export default function TaskboardPage() {
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-primary)]/10 text-[var(--color-primary)]">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-primary)]/10 text-[var(--color-primary-text)]">
                   <GitBranchPlus className="h-4 w-4" />
                 </div>
                 <CardTitle className="text-base">Create new task</CardTitle>
@@ -249,9 +293,12 @@ export default function TaskboardPage() {
                 const laneTasks = orderedTasks.filter((t) => t.status === col.key);
                 return (
                   <div key={col.key}
-                    className={cn("rounded-lg border p-3 transition-colors md:min-w-[min(100%,270px)] md:shrink-0 md:snap-start xl:min-w-0", col.panelClass)}
-                    onDragOver={(e) => { if (archiveView === "active") { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }}
-                    onDrop={(e) => { if (archiveView === "active") void handleDropTask(e, col.key); }}
+                    data-lane={col.key}
+                    className={cn(
+                      "rounded-lg border p-3 transition-colors md:min-w-[min(100%,270px)] md:shrink-0 md:snap-start xl:min-w-0",
+                      col.panelClass,
+                      drag && drag.over === col.key && "ring-2 ring-[var(--color-primary)]/45 ring-offset-1 ring-offset-[var(--color-background)]",
+                    )}
                   >
                     <div className="mb-2.5 flex items-center justify-between px-0.5">
                       <div className="flex items-center gap-1.5">
@@ -270,18 +317,24 @@ export default function TaskboardPage() {
                         laneTasks.map((task) => {
                           const deadlineTone = getDeadlineTone(task.deadline, task.status === "done");
                           const selected = selectedTaskId === task.id;
-                          const isDragging = draggedTaskId === task.id;
+                          const isDragging = drag?.taskId === task.id;
                           return (
                             <button
                               key={task.id}
                               type="button"
-                              draggable={archiveView === "active"}
-                              onDragStart={(e) => { setDraggedTaskId(task.id); e.dataTransfer.setData("text/plain", task.id); e.dataTransfer.effectAllowed = "move"; }}
-                              onDragEnd={() => setDraggedTaskId(null)}
-                              onClick={() => setSelectedTaskId(task.id)}
+                              aria-label={`${getIssueNumber(task.id)}: ${task.title} — open details`}
+                              onPointerDown={onCardPointerDown(task)}
+                              onPointerMove={onCardPointerMove}
+                              onPointerUp={onCardPointerUp}
+                              onPointerCancel={onCardPointerCancel}
+                              onClick={() => {
+                                if (suppressClickRef.current) { suppressClickRef.current = false; return; }
+                                setSelectedTaskId(task.id);
+                              }}
                               className={cn(
-                                "w-full rounded-lg border bg-[var(--color-card)] p-3.5 text-left shadow-sm transition",
-                                selected ? "border-[var(--color-primary)] shadow-md" : "border-[var(--color-border)] hover:-translate-y-0.5 hover:shadow-md",
+                                "w-full select-none rounded-lg border bg-[var(--color-card)] p-3.5 text-left shadow-sm transition-[transform,box-shadow,border-color] duration-150 ease-[var(--ease-out-quart)]",
+                                archiveView === "active" && "touch-none",
+                                selected ? "border-[var(--color-primary)] shadow-md" : "border-[var(--color-border)] [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:shadow-md",
                                 isDragging ? "opacity-40 ring-2 ring-[var(--color-primary)]/30 cursor-grabbing" : archiveView === "active" ? "cursor-grab" : "cursor-pointer",
                               )}
                             >
@@ -290,7 +343,7 @@ export default function TaskboardPage() {
                                   <p className="text-[10px] font-mono font-semibold text-[var(--color-muted-foreground)]">{getIssueNumber(task.id)}</p>
                                   <h4 className="mt-1 line-clamp-2 text-sm font-semibold leading-5 text-[var(--color-foreground)]">{task.title}</h4>
                                 </div>
-                                <ArrowRight className={cn("h-3.5 w-3.5 shrink-0 text-[var(--color-muted-foreground)] transition", selected && "text-[var(--color-primary)] translate-x-0.5")} />
+                                <ArrowRight className={cn("h-3.5 w-3.5 shrink-0 text-[var(--color-muted-foreground)] transition", selected && "text-[var(--color-primary-text)] translate-x-0.5")} />
                               </div>
                               {task.description && <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-[var(--color-muted-foreground)]">{task.description}</p>}
                               <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -323,100 +376,100 @@ export default function TaskboardPage() {
         </CardContent>
       </Card>
 
-      {selectedTask && (
-        <>
-          <div className="fixed inset-0 z-40 bg-[var(--color-foreground)]/20 backdrop-blur-[2px]" onClick={() => setSelectedTaskId(null)} aria-hidden />
-          <aside
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-[var(--color-border)] bg-[var(--color-card)] shadow-xl"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="task-drawer-title"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] p-5">
-              <div className="min-w-0">
-                <p className="font-mono text-xs font-semibold text-[var(--color-muted-foreground)]">{getIssueNumber(selectedTask.id)}</p>
-                <h2 id="task-drawer-title" className="mt-0.5 text-lg font-semibold text-[var(--color-foreground)]">{selectedTask.title}</h2>
+      <Sheet open={!!selectedTask} onOpenChange={(open) => { if (!open) setSelectedTaskId(null); }}>
+        <SheetContent side="right" className="flex w-full max-w-md flex-col gap-0 p-0">
+          {drawerTask && (
+            <>
+              <div className="border-b border-[var(--color-border)] p-5 pr-12">
+                <p className="font-mono text-xs font-semibold text-[var(--color-muted-foreground)]">{getIssueNumber(drawerTask.id)}</p>
+                <SheetTitle className="mt-0.5 truncate">{drawerTask.title}</SheetTitle>
+                <SheetDescription className="sr-only">
+                  {`Task ${getIssueNumber(drawerTask.id)} in the ${COLUMNS.find((c) => c.key === drawerTask.status)?.label ?? ""} lane`}
+                </SheetDescription>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {canManageTasks && archiveView === "active" && (
-                  <Button type="button" variant="outline" size="icon" className="h-8 w-8 border-[var(--color-danger-border)] text-[var(--color-danger-text)] hover:bg-[var(--color-danger-muted)]"
-                    onClick={() => setArchiveConfirmId(selectedTask.id)} disabled={busyTaskId === selectedTask.id}>
+
+              <div className="flex-1 space-y-4 overflow-y-auto p-5">
+                <div className="space-y-1.5">
+                  <Label>Task title</Label>
+                  <Input disabled={!canEditSelectedTask} value={issueDraft.title} onChange={(e) => setIssueDraft((c) => ({ ...c, title: e.target.value }))} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Description</Label>
+                  <Textarea disabled={!canEditSelectedTask} value={issueDraft.description} onChange={(e) => setIssueDraft((c) => ({ ...c, description: e.target.value }))} className="min-h-[6rem] resize-y" />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="d-status">Status</Label>
+                    <select id="d-status" className={selectClass} disabled={archiveView === "archived"} value={issueDraft.status} onChange={(e) => setIssueDraft((c) => ({ ...c, status: e.target.value as TaskStatus }))}>
+                      {COLUMNS.map((col) => <option key={col.key} value={col.key}>{col.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="d-priority">Priority</Label>
+                    <select id="d-priority" className={selectClass} disabled={!canEditSelectedTask} value={issueDraft.priority} onChange={(e) => setIssueDraft((c) => ({ ...c, priority: e.target.value as TaskPriority }))}>
+                      {Object.entries(PRIORITY_CONFIG).map(([key, val]) => <option key={key} value={key}>{val.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Assignee</Label>
+                    <Input disabled={!canEditSelectedTask} value={issueDraft.assignedToName} onChange={(e) => setIssueDraft((c) => ({ ...c, assignedToName: e.target.value }))} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Deadline</Label>
+                    <Input type="date" disabled={!canEditSelectedTask} value={issueDraft.deadline} onChange={(e) => setIssueDraft((c) => ({ ...c, deadline: e.target.value }))} />
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3.5">
+                  <div className="flex items-center gap-1.5 mb-2.5">
+                    <Flag className="h-3.5 w-3.5 text-[var(--color-muted-foreground)]" />
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Task metadata</p>
+                  </div>
+                  <div className="space-y-1.5 text-sm">
+                    {[
+                      { label: "Created by", value: drawerTask.assignedByName },
+                      { label: "Current lane", value: COLUMNS.find((c) => c.key === drawerTask.status)?.label },
+                      { label: "Deadline", value: formatDeadline(drawerTask.deadline) },
+                    ].map(({ label, value }) => (
+                      <p key={label} className="flex items-center justify-between gap-3">
+                        <span className="text-[var(--color-muted-foreground)]">{label}</span>
+                        <span className="font-medium text-[var(--color-foreground)]">{value}</span>
+                      </p>
+                    ))}
+                  </div>
+                </div>
+
+                {errorText && <p className="rounded-lg border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-3 py-2 text-sm text-[var(--color-danger-text)]">{errorText}</p>}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] p-4">
+                {canManageTasks && archiveView === "active" ? (
+                  <Button type="button" variant="outline" size="sm" className="border-[var(--color-danger-border)] text-[var(--color-danger-text)] hover:bg-[var(--color-danger-muted)]" onClick={() => setArchiveConfirmId(drawerTask.id)} disabled={busyTaskId === drawerTask.id}>
                     <Archive className="h-3.5 w-3.5" />
+                    Archive
                   </Button>
-                )}
-                <Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={() => setSelectedTaskId(null)}>
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-5">
-              <div className="space-y-1.5">
-                <Label>Task title</Label>
-                <Input disabled={!canEditSelectedTask} value={issueDraft.title} onChange={(e) => setIssueDraft((c) => ({ ...c, title: e.target.value }))} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Description</Label>
-                <Textarea disabled={!canEditSelectedTask} value={issueDraft.description} onChange={(e) => setIssueDraft((c) => ({ ...c, description: e.target.value }))} className="min-h-[6rem] resize-y" />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="d-status">Status</Label>
-                  <select id="d-status" className={selectClass} disabled={archiveView === "archived"} value={issueDraft.status} onChange={(e) => setIssueDraft((c) => ({ ...c, status: e.target.value as TaskStatus }))}>
-                    {COLUMNS.map((col) => <option key={col.key} value={col.key}>{col.label}</option>)}
-                  </select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="d-priority">Priority</Label>
-                  <select id="d-priority" className={selectClass} disabled={!canEditSelectedTask} value={issueDraft.priority} onChange={(e) => setIssueDraft((c) => ({ ...c, priority: e.target.value as TaskPriority }))}>
-                    {Object.entries(PRIORITY_CONFIG).map(([key, val]) => <option key={key} value={key}>{val.label}</option>)}
-                  </select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Assignee</Label>
-                  <Input disabled={!canEditSelectedTask} value={issueDraft.assignedToName} onChange={(e) => setIssueDraft((c) => ({ ...c, assignedToName: e.target.value }))} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Deadline</Label>
-                  <Input type="date" disabled={!canEditSelectedTask} value={issueDraft.deadline} onChange={(e) => setIssueDraft((c) => ({ ...c, deadline: e.target.value }))} />
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3.5">
-                <div className="flex items-center gap-1.5 mb-2.5">
-                  <Flag className="h-3.5 w-3.5 text-[var(--color-muted-foreground)]" />
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Task metadata</p>
-                </div>
-                <div className="space-y-1.5 text-sm">
-                  {[
-                    { label: "Created by", value: selectedTask.assignedByName },
-                    { label: "Current lane", value: COLUMNS.find((c) => c.key === selectedTask.status)?.label },
-                    { label: "Deadline", value: formatDeadline(selectedTask.deadline) },
-                  ].map(({ label, value }) => (
-                    <p key={label} className="flex items-center justify-between gap-3">
-                      <span className="text-[var(--color-muted-foreground)]">{label}</span>
-                      <span className="font-medium text-[var(--color-foreground)]">{value}</span>
-                    </p>
-                  ))}
-                </div>
-              </div>
-
-              {errorText && <p className="rounded-lg border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-3 py-2 text-sm text-[var(--color-danger-text)]">{errorText}</p>}
-            </div>
-
-            <div className="border-t border-[var(--color-border)] p-4">
-              <div className="flex justify-end">
+                ) : <span />}
                 {archiveView === "active" ? (
-                  <Button size="sm" onClick={() => void handleSaveIssue()} disabled={busyTaskId === selectedTask.id}>
-                    {busyTaskId === selectedTask.id ? "Saving..." : "Save changes"}
+                  <Button size="sm" onClick={() => void handleSaveIssue()} disabled={busyTaskId === drawerTask.id}>
+                    {busyTaskId === drawerTask.id ? "Saving..." : "Save changes"}
                   </Button>
                 ) : (
                   <span className="rounded-full bg-[var(--color-muted)] px-3 py-1 text-xs font-semibold text-[var(--color-muted-foreground)]">Archived record</span>
                 )}
               </div>
-            </div>
-          </aside>
-        </>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
+
+      {drag && (
+        <div
+          className="pointer-events-none fixed z-[60] max-w-[16rem] -translate-x-1/2 -translate-y-1/2 truncate rounded-lg border border-[var(--color-primary)] bg-[var(--color-card)] px-3 py-2 text-xs font-semibold text-[var(--color-foreground)] shadow-lg"
+          style={{ left: drag.x, top: drag.y }}
+          aria-hidden
+        >
+          {drag.title}
+        </div>
       )}
 
       <ConfirmDialog

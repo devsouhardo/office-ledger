@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import {
+  AlertTriangle,
   Bell,
   BellRing,
   ChevronLeft,
@@ -13,6 +14,7 @@ import {
   LogOut,
   Menu,
   Megaphone,
+  RefreshCw,
 } from "lucide-react";
 import { getDashboardNavForRole, getDashboardPathForRole, getNavigationItem, PUBLIC_ROUTES } from "@/lib/navigation";
 import { clearSeenNoticeIds, getUnseenNoticeIds, markNoticesSeen } from "@/lib/notice-read-state";
@@ -71,7 +73,7 @@ type HeaderNotificationItem = {
 };
 
 const HEADER_ICON_BUTTON_CLASS =
-  "relative flex h-8 w-8 items-center justify-center rounded-md transition-all duration-150";
+  "tap-target relative flex h-8 w-8 items-center justify-center rounded-md transition-all duration-150";
 const HEADER_DROPDOWN_PANEL_CLASS =
   "animate-fade-in-down absolute right-0 top-10 z-50 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] shadow-[0_18px_45px_rgba(1,20,35,0.16)]";
 const HEADER_DROPDOWN_HEAD_CLASS =
@@ -129,6 +131,7 @@ function SidebarNavItem({
       href={item.href}
       onClick={onClick}
       aria-current={active ? "page" : undefined}
+      aria-label={collapsed ? item.label : undefined}
       className={cn(
         "flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm transition-all duration-150",
         collapsed ? "justify-center px-0" : "",
@@ -284,6 +287,7 @@ function SidebarContent({
             <TooltipTrigger asChild>
               <button
                 onClick={onLogout}
+                aria-label="Sign out"
                 className="flex h-8 w-full items-center justify-center rounded-md text-[var(--color-sidebar-foreground)] transition-colors hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-foreground)]"
               >
                 <LogOut className="h-4 w-4" />
@@ -295,6 +299,77 @@ function SidebarContent({
       </div>
     </div>
   );
+}
+
+/**
+ * Accessibility for the header popovers: dismiss on outside-click, close on
+ * Escape and return focus to the trigger, move focus into the panel on open,
+ * and trap Tab within the panel so keyboard users can't tab out behind it.
+ */
+function useHeaderDropdownA11y(
+  open: boolean,
+  setOpen: (open: boolean) => void,
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  panelRef: React.RefObject<HTMLDivElement | null>,
+  triggerRef: React.RefObject<HTMLButtonElement | null>,
+) {
+  useEffect(() => {
+    if (!open) return;
+
+    const focusables = () =>
+      Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), textarea, select, [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      );
+
+    // Move focus into the panel once it has rendered.
+    const focusTimer = window.setTimeout(() => {
+      (focusables()[0] ?? panelRef.current)?.focus();
+    }, 0);
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      const active = document.activeElement as HTMLElement | null;
+      if (items.length === 0) {
+        event.preventDefault();
+        panelRef.current?.focus();
+        return;
+      }
+      if (!panelRef.current?.contains(active)) {
+        event.preventDefault();
+        items[0].focus();
+        return;
+      }
+      const index = items.indexOf(active as HTMLElement);
+      if (event.shiftKey && index <= 0) {
+        event.preventDefault();
+        items[items.length - 1].focus();
+      } else if (!event.shiftKey && index === items.length - 1) {
+        event.preventDefault();
+        items[0].focus();
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [open, setOpen, containerRef, panelRef, triggerRef]);
 }
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
@@ -312,10 +387,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [headerNotifications, setHeaderNotifications] = useState<HeaderNotificationItem[]>([]);
   const [headerNotificationsLoading, setHeaderNotificationsLoading] = useState(false);
+  const [headerNotificationsError, setHeaderNotificationsError] = useState(false);
   const [noticeDropdownOpen, setNoticeDropdownOpen] = useState(false);
   const [sessionLifecycleAccepted, setSessionLifecycleAccepted] = useState(false);
+  const [syncError, setSyncError] = useState(false);
   const notificationDropdownRef = useRef<HTMLDivElement>(null);
   const noticeDropdownRef = useRef<HTMLDivElement>(null);
+  const notificationTriggerRef = useRef<HTMLButtonElement>(null);
+  const noticeTriggerRef = useRef<HTMLButtonElement>(null);
+  const notificationPanelRef = useRef<HTMLDivElement>(null);
+  const noticePanelRef = useRef<HTMLDivElement>(null);
+  const syncWorkspaceRef = useRef<((force?: boolean) => void) | null>(null);
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
@@ -438,21 +520,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const loadHeaderNotifications = useCallback(async () => {
     setHeaderNotificationsLoading(true);
+    setHeaderNotificationsError(false);
     try {
       const res = await fetch("/api/notifications", { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) { setHeaderNotificationsError(true); return; }
       const data = await res.json();
+      // Opening the panel does NOT mark anything read; the unread state is
+      // cleared only by the explicit "Mark all read" action or by opening an item.
       setHeaderNotifications(Array.isArray(data.notifications) ? data.notifications : []);
       setUnreadCount(Number(data.unreadCount ?? 0));
-      if (Number(data.unreadCount ?? 0) > 0) {
-        void markAllNotificationsRead();
-      }
     } catch {
-      return;
+      setHeaderNotificationsError(true);
     } finally {
       setHeaderNotificationsLoading(false);
     }
-  }, [markAllNotificationsRead]);
+  }, []);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -504,7 +586,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             fetch("/api/tasks", { cache: "no-store" }),
             fetch("/api/meetings", { cache: "no-store" }),
           ]);
-          if (!workspaceRes.ok) return;
+          if (!workspaceRes.ok) { if (!cancelled) setSyncError(true); return; }
           const data = await workspaceRes.json();
           const attendanceData = attendanceRes.ok ? await attendanceRes.json() : { attendance: [] };
           const noticesData = noticesRes.ok ? await noticesRes.json() : { notices: [] };
@@ -538,12 +620,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             notices: Array.isArray(noticesData.notices) ? noticesData.notices : current.notices,
           }));
           lastWorkspaceSyncAt = Date.now();
-        } catch { return; }
+          if (!cancelled) setSyncError(false);
+        } catch { if (!cancelled) setSyncError(true); }
       })();
 
       try { await workspaceSyncInFlight; } finally { workspaceSyncInFlight = null; }
     };
 
+    syncWorkspaceRef.current = syncWorkspace;
     void syncWorkspace(true);
     const interval = window.setInterval(() => { void syncWorkspace(); }, WORKSPACE_SYNC_INTERVAL_MS);
     return () => { cancelled = true; window.clearInterval(interval); };
@@ -595,51 +679,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     markNoticesSeen(snapshot.notices.map((notice) => notice.id), currentUserId);
   }, [currentUserId, isPublicRoute, pathname, snapshot.notices]);
 
-  useEffect(() => {
-    if (!notificationDropdownOpen) return;
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!notificationDropdownRef.current?.contains(event.target as Node)) {
-        setNotificationDropdownOpen(false);
-      }
-    };
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setNotificationDropdownOpen(false);
-      }
-    };
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [notificationDropdownOpen]);
-
-  useEffect(() => {
-    if (!noticeDropdownOpen) return;
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!noticeDropdownRef.current?.contains(event.target as Node)) {
-        setNoticeDropdownOpen(false);
-      }
-    };
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setNoticeDropdownOpen(false);
-      }
-    };
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [noticeDropdownOpen]);
+  useHeaderDropdownA11y(notificationDropdownOpen, setNotificationDropdownOpen, notificationDropdownRef, notificationPanelRef, notificationTriggerRef);
+  useHeaderDropdownA11y(noticeDropdownOpen, setNoticeDropdownOpen, noticeDropdownRef, noticePanelRef, noticeTriggerRef);
 
   useEffect(() => {
     setNotificationDropdownOpen(false);
@@ -752,6 +793,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <TooltipProvider>
+      <a
+        href="#main-content"
+        className="sr-only rounded-md bg-[var(--color-card)] px-3 py-2 text-sm font-medium text-[var(--color-foreground)] shadow-lg outline-none focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:ring-2 focus:ring-[var(--color-ring)]"
+      >
+        Skip to main content
+      </a>
       <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
 
         {/* Desktop sidebar — fixed while page content scrolls */}
@@ -797,12 +844,26 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-4 w-4" />
             </Button>
 
-            {/* Page title */}
+            {/* Page title — toolbar label, not the document heading (the page's PageHeader owns <h1>) */}
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-sm font-semibold text-white">
+              <p className="truncate text-base font-semibold tracking-tight text-white">
                 {currentItem?.label ?? "Office Ledger"}
-              </h1>
+              </p>
             </div>
+
+            {/* Stale-data indicator — surfaces a failed background sync with a manual retry */}
+            {syncError ? (
+              <button
+                type="button"
+                onClick={() => { setSyncError(false); syncWorkspaceRef.current?.(true); }}
+                className="tap-target inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--color-warning-muted)] px-2.5 py-1 text-xs font-medium text-[var(--color-warning-text)] transition-colors hover:bg-[var(--color-warning-surface)]"
+                aria-label="Workspace data is out of date. Retry sync."
+              >
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+                <span className="hidden sm:inline">Sync failed</span>
+                <span className="font-semibold underline underline-offset-2">Retry</span>
+              </button>
+            ) : null}
 
             {/* Right actions */}
             <div className="flex shrink-0 items-center gap-1">
@@ -811,6 +872,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <Tooltip delayDuration={300}>
                   <TooltipTrigger asChild>
                     <button
+                      ref={notificationTriggerRef}
                       type="button"
                       onClick={handleToggleNotificationDropdown}
                       className={cn(
@@ -838,7 +900,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 </Tooltip>
 
                 {notificationDropdownOpen && (
-                  <div className={HEADER_DROPDOWN_PANEL_CLASS}>
+                  <div className={HEADER_DROPDOWN_PANEL_CLASS} ref={notificationPanelRef} tabIndex={-1} role="dialog" aria-label="Notifications">
                     <div className={HEADER_DROPDOWN_HEAD_CLASS}>
                       <div>
                         <p className="text-sm font-semibold text-[var(--color-foreground)]">Notifications</p>
@@ -846,12 +908,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                           {unreadCount > 0 ? `${unreadCount} unread update${unreadCount === 1 ? "" : "s"}` : "You are caught up"}
                         </p>
                       </div>
-                      <Button variant="outline" size="sm" asChild>
-                        <Link href="/notifications" onClick={() => setNotificationDropdownOpen(false)}>
-                          <Expand className="h-3.5 w-3.5" />
-                          Expand
-                        </Link>
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {unreadCount > 0 ? (
+                          <Button variant="ghost" size="sm" onClick={() => void markAllNotificationsRead()}>
+                            Mark all read
+                          </Button>
+                        ) : null}
+                        <Button variant="outline" size="sm" asChild>
+                          <Link href="/notifications" onClick={() => setNotificationDropdownOpen(false)}>
+                            <Expand className="h-3.5 w-3.5" />
+                            Expand
+                          </Link>
+                        </Button>
+                      </div>
                     </div>
 
                     <div className={HEADER_DROPDOWN_BODY_CLASS}>
@@ -860,6 +929,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                           {Array.from({ length: 3 }, (_, index) => (
                             <div key={index} className="h-20 animate-pulse rounded-lg bg-[var(--color-muted)]/40" />
                           ))}
+                        </div>
+                      ) : headerNotificationsError ? (
+                        <div className={HEADER_DROPDOWN_EMPTY_CLASS} role="alert">
+                          <p className="text-sm font-medium text-[var(--color-foreground)]">Couldn&apos;t load notifications</p>
+                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Check your connection and try again.</p>
+                          <Button variant="outline" size="sm" className="mt-3" onClick={() => void loadHeaderNotifications()}>
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            Try again
+                          </Button>
                         </div>
                       ) : headerNotifications.length === 0 ? (
                         <div className={HEADER_DROPDOWN_EMPTY_CLASS}>
@@ -893,7 +971,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                                   <Link
                                     href={item.href}
                                     onClick={() => setNotificationDropdownOpen(false)}
-                                    className="inline-flex shrink-0 items-center gap-1 text-[var(--color-primary)] hover:underline"
+                                    className="inline-flex shrink-0 items-center gap-1 text-[var(--color-primary-text)] hover:underline"
                                   >
                                     <BellRing className="h-3 w-3" />
                                     Open
@@ -914,6 +992,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <Tooltip delayDuration={300}>
                   <TooltipTrigger asChild>
                     <button
+                      ref={noticeTriggerRef}
                       type="button"
                       onClick={handleToggleNoticeDropdown}
                       className={cn(
@@ -936,7 +1015,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 </Tooltip>
 
                 {noticeDropdownOpen && (
-                  <div className={HEADER_DROPDOWN_PANEL_CLASS}>
+                  <div className={HEADER_DROPDOWN_PANEL_CLASS} ref={noticePanelRef} tabIndex={-1} role="dialog" aria-label="Announcements">
                     <div className={HEADER_DROPDOWN_HEAD_CLASS}>
                       <div>
                         <p className="text-sm font-semibold text-[var(--color-foreground)]">Announcements</p>
@@ -1002,7 +1081,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               {/* User avatar */}
               <Link
                 href="/my-profile"
-                className="flex items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-white/10"
+                className="tap-target relative flex items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-white/10"
               >
                 <Avatar className="h-6 w-6">
                   <AvatarFallback className="bg-[var(--color-office-lavender)] text-[9px] text-[var(--color-office-navy)]">{accountInitials}</AvatarFallback>
@@ -1016,8 +1095,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Page content */}
           <main
+            id="main-content"
             ref={mainRef}
-            className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-20 sm:px-6 lg:pb-6"
+            tabIndex={-1}
+            className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-20 outline-none sm:px-6 lg:pb-6"
           >
             {children}
           </main>

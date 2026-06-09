@@ -262,7 +262,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
             <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
               <div className="space-y-5">
                 <div className="flex min-w-0 items-start gap-4">
-                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-primary)]/8 text-[var(--color-primary)]">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-primary)]/8 text-[var(--color-primary-text)]">
                     <UserRound className="h-6 w-6" />
                   </div>
                   <div className="min-w-0 space-y-2">

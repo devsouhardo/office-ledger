@@ -26,7 +26,7 @@ function createScheduleId(prefix: string) {
     : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] disabled:cursor-not-allowed disabled:opacity-50";
+const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function SettingsPage() {
   const { data: session, status: sessionStatus } = useSession();
@@ -138,7 +138,7 @@ export default function SettingsPage() {
                 <p className="text-sm font-semibold text-[var(--color-foreground)]">Settings edit mode</p>
                 <p className="text-sm text-[var(--color-muted-foreground)]">Settings are locked. Click Edit to make changes.</p>
               </div>
-              <div className="flex gap-2">
+              <div className={cn("flex gap-2 rounded-md", saveStatus === "success" && "animate-success-flash")}>
                 {isEditing ? (
                   <>
                     <Button type="button" variant="outline" size="sm" onClick={handleCancelEdit}>Cancel</Button>
@@ -232,7 +232,7 @@ export default function SettingsPage() {
                           className={cn(
                             "rounded-full border px-4 py-1.5 text-sm font-medium transition",
                             selected
-                              ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
+                              ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary-text)]"
                               : "border-[var(--color-border)] text-[var(--color-muted-foreground)] hover:border-[var(--color-primary)]/30 hover:text-[var(--color-foreground)]",
                             fieldsLocked && "cursor-default opacity-60",
                           )}
@@ -290,7 +290,7 @@ export default function SettingsPage() {
                         </div>
                         {isManager && isEditing && (
                           <div className="md:col-span-1 flex items-end">
-                            <Button type="button" variant="ghost" size="icon" className="h-9 w-full" onClick={() => removeSchedule(index)}>
+                            <Button type="button" variant="ghost" size="icon" className="h-9 w-full" aria-label="Remove break" onClick={() => removeSchedule(index)}>
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>
@@ -343,7 +343,7 @@ export default function SettingsPage() {
                         </div>
                         {isManager && isEditing && (
                           <div className="md:col-span-1 flex items-end">
-                            <Button type="button" variant="ghost" size="icon" className="h-9 w-full" onClick={() => removeSchedule(index)}>
+                            <Button type="button" variant="ghost" size="icon" className="h-9 w-full" aria-label="Remove break" onClick={() => removeSchedule(index)}>
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           </div>

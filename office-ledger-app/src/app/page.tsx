@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const features = [
-  { title: "Attendance control", description: "Office, remote, late, leave, and missing checkout records stay visible to managers and employees.", icon: ClipboardCheck, color: "text-[var(--color-primary)]", bg: "bg-[var(--color-primary-muted)] border border-[var(--color-primary-border)]" },
+  { title: "Attendance control", description: "Office, remote, late, leave, and missing checkout records stay visible to managers and employees.", icon: ClipboardCheck, color: "text-[var(--color-primary-text)]", bg: "bg-[var(--color-primary-muted)] border border-[var(--color-primary-border)]" },
   { title: "Approval queues", description: "Remote work, late arrivals, leave, holiday requests, and complaints move through review with context.", icon: ListChecks, color: "text-[var(--color-success-text)]", bg: "bg-[var(--color-success-surface)] border border-[var(--color-success-border)]" },
   { title: "Daily communications", description: "Notices, meetings, and announcements sit beside the actual workday record.", icon: Bell, color: "text-[var(--color-warning-text)]", bg: "bg-[var(--color-warning-surface)] border border-[var(--color-warning-border)]" },
   { title: "Work follow-up", description: "Tasks, issues, EOD updates, and performance signals stay connected to the people responsible.", icon: ShieldAlert, color: "text-[var(--color-danger-text)]", bg: "bg-[var(--color-danger-surface)] border border-[var(--color-danger-border)]" },
@@ -133,7 +133,7 @@ export default function LandingPage() {
             <Button variant="ghost" size="sm" className="text-white/88 hover:bg-white/10 hover:text-white" asChild>
               <Link href="/login">Log in</Link>
             </Button>
-            <Button size="sm" className="bg-[var(--color-primary)] text-white shadow-lg shadow-[var(--color-primary)]/24 hover:bg-[var(--color-primary-hover)]" asChild>
+            <Button size="sm" className="bg-[var(--color-primary-solid)] text-white shadow-lg shadow-[var(--color-primary)]/24 hover:bg-[var(--color-primary-solid-hover)]" asChild>
               <Link href="/register">Sign up free</Link>
             </Button>
           </nav>
@@ -154,8 +154,8 @@ export default function LandingPage() {
             />
           </div>
           <div className="absolute inset-0 bg-[linear-gradient(180deg,rgb(10_31_61_/_0.86)_0%,rgb(10_31_61_/_0.74)_46%,rgb(10_31_61_/_0.94)_100%)]" />
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_72%_42%_at_50%_18%,rgb(59_130_246_/_0.24),transparent_68%)]" />
-          <div className="absolute inset-x-0 bottom-0 h-36 bg-[linear-gradient(180deg,transparent_0%,rgb(124_92_203_/_0.18)_44%,var(--color-background)_100%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_72%_42%_at_50%_18%,rgb(75_134_228_/_0.24),transparent_68%)]" />
+          <div className="absolute inset-x-0 bottom-0 h-36 bg-[linear-gradient(180deg,transparent_0%,rgb(134_97_193_/_0.18)_44%,var(--color-background)_100%)]" />
           <div className="relative mx-auto max-w-7xl px-4 pb-24 pt-20 text-center sm:px-6 sm:pb-28 sm:pt-24 lg:px-8">
             <motion.div className="flex justify-center" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
               <div className="mb-6 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white/90 shadow-sm shadow-black/10 backdrop-blur-sm">
@@ -188,7 +188,7 @@ export default function LandingPage() {
               transition={{ duration: 0.5, delay: 0.3 }}
               className="mt-9 flex flex-wrap items-center justify-center gap-3"
             >
-              <Button size="lg" className="bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-hover)]" asChild>
+              <Button size="lg" className="bg-[var(--color-primary-solid)] text-white hover:bg-[var(--color-primary-solid-hover)]" asChild>
                 <Link href="/register">
                   Start your office ledger
                   <ArrowRight className="h-4 w-4" />
@@ -206,7 +206,7 @@ export default function LandingPage() {
               className="mx-auto mt-12 grid max-w-5xl gap-px overflow-hidden rounded-lg border border-white/12 bg-white/12 text-left shadow-2xl shadow-black/18 sm:grid-cols-2 lg:grid-cols-4"
             >
               {heroPillars.map((item) => (
-                <div key={item.title} className="bg-[var(--color-office-navy)]/64 px-4 py-4 backdrop-blur-md">
+                <div key={item.title} className="bg-[var(--color-office-navy)]/88 px-4 py-4">
                   <item.icon className="mb-3 h-4 w-4 text-[var(--color-office-lavender)]" />
                   <p className="text-sm font-semibold text-white">{item.title}</p>
                   <p className="mt-1 text-xs leading-relaxed text-white/58">{item.description}</p>
@@ -217,7 +217,7 @@ export default function LandingPage() {
         </section>
 
         {/* Operations Ticker */}
-        <section className="relative z-10 -mt-8 overflow-hidden border-y border-white/16 bg-[var(--color-office-lavender)]/86 py-2.5 text-[var(--color-foreground)] shadow-[0_-18px_50px_rgb(10_31_61_/_0.12)] backdrop-blur-md">
+        <section className="relative z-10 -mt-8 overflow-hidden border-y border-white/16 bg-[var(--color-office-lavender)]/95 py-2.5 text-[var(--color-foreground)] shadow-[0_-18px_50px_rgb(10_31_61_/_0.12)]">
           <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-24 bg-[linear-gradient(90deg,rgb(230_230_250_/_0.94)_0%,transparent_100%)]" />
           <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-24 bg-[linear-gradient(270deg,rgb(230_230_250_/_0.94)_0%,transparent_100%)]" />
           <motion.div
@@ -249,7 +249,7 @@ export default function LandingPage() {
               transition={{ duration: 0.5 }}
               className="mb-12 max-w-3xl"
             >
-              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-[var(--color-primary)]">Operational coverage</p>
+              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-[var(--color-primary-text)]">Operational coverage</p>
               <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">One system for the office workday.</h2>
               <p className="mt-4 text-[var(--color-muted-foreground)]">Office Ledger connects the routine records that usually live in separate chats, sheets, and inboxes.</p>
             </motion.div>
@@ -263,11 +263,11 @@ export default function LandingPage() {
             >
               {features.map((feature) => (
                 <motion.div key={feature.title} variants={itemVariants}>
-                  <Link href="/register" className="group block h-full rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] backdrop-blur transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-primary-border)] hover:shadow-lg">
+                  <Link href="/register" className="group block h-full rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-primary-border)] hover:shadow-lg">
                     <div className={cn("mb-4 inline-flex h-10 w-10 items-center justify-center rounded-lg", feature.bg)}>
                       <feature.icon className={cn("h-5 w-5", feature.color)} />
                     </div>
-                    <h3 className="font-semibold text-[var(--color-foreground)] transition-colors group-hover:text-[var(--color-primary)]">{feature.title}</h3>
+                    <h3 className="font-semibold text-[var(--color-foreground)] transition-colors group-hover:text-[var(--color-primary-text)]">{feature.title}</h3>
                     <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted-foreground)]">{feature.description}</p>
                   </Link>
                 </motion.div>
@@ -305,7 +305,7 @@ export default function LandingPage() {
                     </li>
                   ))}
                 </ul>
-                <Button className="bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-hover)]" asChild>
+                <Button className="bg-[var(--color-primary-solid)] text-white hover:bg-[var(--color-primary-solid-hover)]" asChild>
                   <Link href="/login">
                     View manager workspace
                     <ArrowRight className="h-4 w-4" />
@@ -318,7 +318,7 @@ export default function LandingPage() {
                 whileInView={{ opacity: 1, x: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.6, delay: 0.1 }}
-                className="relative overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] backdrop-blur"
+                className="relative overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)]"
               >
                 <div className="absolute inset-0 opacity-16">
                   <Image
@@ -336,7 +336,7 @@ export default function LandingPage() {
                       <p className="text-xs font-semibold uppercase tracking-widest text-[var(--color-muted-foreground)]">Manager inbox</p>
                       <h3 className="mt-1 text-lg font-semibold text-[var(--color-foreground)]">Action queue</h3>
                     </div>
-                    <LayoutDashboard className="h-5 w-5 text-[var(--color-primary)]" />
+                    <LayoutDashboard className="h-5 w-5 text-[var(--color-primary-text)]" />
                   </div>
                   <div className="space-y-3">
                     {managerPanelRows.map((item) => (
@@ -366,7 +366,7 @@ export default function LandingPage() {
                 whileInView={{ opacity: 1, x: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.6, delay: 0.1 }}
-                className="order-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] backdrop-blur lg:order-1"
+                className="order-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] lg:order-1"
               >
                 <div className="mb-5 flex items-center justify-between border-b border-[var(--color-border)] pb-4">
                   <div>
@@ -436,7 +436,7 @@ export default function LandingPage() {
               transition={{ duration: 0.5 }}
               className="mb-14 max-w-3xl"
             >
-              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-[var(--color-primary)]">Implementation path</p>
+              <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-[var(--color-primary-text)]">Implementation path</p>
               <h2 className="text-3xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-4xl">Set up the office once. Run it every day.</h2>
               <p className="mt-4 text-[var(--color-muted-foreground)]">The workflow is designed for offices: approve the team, define the workplace, then keep the daily record current.</p>
             </motion.div>
@@ -449,9 +449,9 @@ export default function LandingPage() {
               className="grid gap-4 md:grid-cols-3"
             >
               {howItWorksSteps.map((step) => (
-                <motion.div key={step.title} variants={itemVariants} className="relative rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] backdrop-blur">
+                <motion.div key={step.title} variants={itemVariants} className="relative rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)]">
                   <div className="mb-5 flex items-center justify-between">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-primary-border)] bg-[var(--color-primary-muted)] text-[var(--color-primary)]">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-primary-border)] bg-[var(--color-primary-muted)] text-[var(--color-primary-text)]">
                       <step.icon className="h-5 w-5" />
                     </div>
                     <div className="text-xs font-semibold uppercase tracking-widest text-[var(--color-muted-foreground)]">{step.step}</div>
@@ -467,7 +467,7 @@ export default function LandingPage() {
         {/* CTA Section */}
         <section className="relative overflow-hidden bg-[var(--color-office-navy)] px-4 py-24 text-white sm:px-6 lg:px-8">
           <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.055)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.055)_1px,transparent_1px)] bg-[size:34px_34px] opacity-70" />
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_54%_46%_at_50%_42%,rgb(59_130_246_/_0.20),transparent_72%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_54%_46%_at_50%_42%,rgb(75_134_228_/_0.20),transparent_72%)]" />
           <div className="absolute inset-0 bg-[linear-gradient(180deg,rgb(10_31_61_/_0.10)_0%,rgb(10_31_61_/_0.88)_100%)]" />
           <div className="relative mx-auto grid max-w-7xl gap-12 lg:grid-cols-[1fr_420px] lg:items-center">
             <motion.div
@@ -484,7 +484,7 @@ export default function LandingPage() {
                 Start with attendance and approvals, then bring notices, issues, tasks, meetings, and performance tracking into the same workspace.
               </p>
               <div className="flex flex-col gap-3 sm:flex-row">
-                <Button size="lg" className="bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-hover)]" asChild>
+                <Button size="lg" className="bg-[var(--color-primary-solid)] text-white hover:bg-[var(--color-primary-solid-hover)]" asChild>
                   <Link href="/register">
                     Create workspace
                     <ArrowRight className="h-4 w-4" />
@@ -522,7 +522,7 @@ export default function LandingPage() {
       {/* Footer */}
       <footer className="relative overflow-hidden bg-[var(--color-office-navy)] px-4 py-8 text-white sm:px-6 lg:px-8">
         <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.045)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.045)_1px,transparent_1px)] bg-[size:34px_34px] opacity-55" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_44%_60%_at_50%_0%,rgb(59_130_246_/_0.14),transparent_70%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_44%_60%_at_50%_0%,rgb(75_134_228_/_0.14),transparent_70%)]" />
         <div className="relative mx-auto max-w-7xl">
           <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
             <Link href="https://ledgercross.com" className="flex items-center gap-3 transition-opacity hover:opacity-85">

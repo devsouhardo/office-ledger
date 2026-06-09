@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useAppSession as useSession } from "@/lib/use-app-session";
@@ -17,10 +17,9 @@ import {
   MessageSquareShare,
   RefreshCw,
   ShieldAlert,
-  Users,
   Zap,
 } from "lucide-react";
-import { CalloutCard, MetricStrip, PageContainer, PageHeader, PageLoadingSkeleton, SectionCard, StatCard } from "@/components/app/ui";
+import { MetricStrip, PageContainer, PageHeader, PageLoadingSkeleton, SectionCard, StatCard } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -131,6 +130,59 @@ function buildPersonalAttendanceTrend(
   });
 }
 
+/* ── Count-up for headline metrics ───────────────────────── */
+// Eases a number from its previous value to the target (ease-out-quart).
+// Honors prefers-reduced-motion by jumping straight to the target.
+function useCountUp(target: number, durationMs = 700) {
+  // Start at 0 so the first mount actually eases up to the target; fromRef
+  // then tracks the last settled value so later updates ease prev → new.
+  const [display, setDisplay] = useState(0);
+  const fromRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") { setDisplay(target); return; }
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const from = fromRef.current;
+    if (reduce || from === target) { fromRef.current = target; setDisplay(target); return; }
+
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 4);
+      const value = Math.round(from + (target - from) * eased);
+      setDisplay(value);
+      if (t < 1) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        fromRef.current = target;
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, durationMs]);
+
+  return display;
+}
+
+/* ── Drawn check — quiet completion mark ─────────────────── */
+function DrawnCheck({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <path d="M5 12.5l4.5 4.5L19 7" pathLength={1} className="animate-draw-check" />
+    </svg>
+  );
+}
+
 /* ── Attendance check-in widget ──────────────────────────── */
 
 function AttendancePulse({
@@ -193,7 +245,7 @@ function AttendancePulse({
 
         {checkedIn ? (
           <div className="mt-4 flex items-center gap-2.5 rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] px-3 py-2.5 text-sm text-[var(--color-success-text)]">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <DrawnCheck className="h-4 w-4 shrink-0" />
             <span>
               {STATUS_LABEL[myAttendanceToday!.status] ?? "Checked in"}
               {myAttendanceToday?.checkIn
@@ -221,7 +273,7 @@ function AttendancePulse({
                         className={cn(
                           "flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left text-xs transition-all",
                           selectedStatus === opt.status
-                            ? "border-[var(--color-primary)] bg-[var(--color-primary)]/5 text-[var(--color-primary)] ring-2 ring-[var(--color-primary)]/20"
+                            ? "border-[var(--color-primary)] bg-[var(--color-primary)]/5 text-[var(--color-primary-text)] ring-2 ring-[var(--color-primary)]/20"
                             : "border-[var(--color-border)] hover:border-[var(--color-primary)]/40 hover:bg-[var(--color-accent)]",
                         )}
                       >
@@ -276,7 +328,7 @@ function AttendancePulse({
 
         <Link
           href="/attendance"
-          className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary)] hover:underline"
+          className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary-text)] hover:underline"
         >
           Full history
           <ArrowRight className="h-3 w-3" />
@@ -290,7 +342,6 @@ function AttendancePulse({
 
 function ManagerDailySummary({
   officeName,
-  workedRate,
   presentToday,
   lateToday,
   remoteToday,
@@ -302,7 +353,6 @@ function ManagerDailySummary({
   openIssues,
 }: {
   officeName: string;
-  workedRate: number;
   presentToday: number;
   lateToday: number;
   remoteToday: number;
@@ -314,7 +364,7 @@ function ManagerDailySummary({
   openIssues: number;
 }) {
   const [copied, setCopied] = useState(false);
-  const reportText = `Daily Summary — ${new Date().toLocaleDateString("en-GB")}
+  const reportText = `Daily Summary: ${new Date().toLocaleDateString("en-GB")}
 Office: ${officeName || "Workspace"}
 Attendance: ${presentToday} present, ${lateToday} late, ${remoteToday} remote, ${absentToday} absent
 Tasks: ${pendingTasks} pending, ${urgentTasks} urgent, ${blockedTasks} blocked
@@ -344,17 +394,17 @@ Issues: ${openIssues} open`;
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
+        {/* Only what isn't already shown in the Operations card above. */}
         <MetricStrip
           metrics={[
-            { label: "Worked rate", value: `${Math.round(workedRate)}%`, tone: workedRate >= 75 ? "success" : workedRate >= 50 ? "warning" : "danger" },
-            { label: "Task load", value: pendingTasks, tone: pendingTasks > 5 ? "warning" : "muted" },
-            { label: "Meetings today", value: meetingsToday, tone: meetingsToday > 0 ? "info" : "muted" },
-            { label: "Open issues", value: openIssues, tone: openIssues > 0 ? "danger" : "muted" },
+            { label: "Meetings", value: meetingsToday, tone: meetingsToday > 0 ? "info" : "muted" },
+            { label: "Urgent tasks", value: urgentTasks, tone: urgentTasks > 0 ? "danger" : "muted" },
+            { label: "Blocked", value: blockedTasks, tone: blockedTasks > 0 ? "warning" : "muted" },
           ]}
         />
-        <CalloutCard tone="muted" mono>
-          {reportText}
-        </CalloutCard>
+        <p className="text-xs leading-relaxed text-[var(--color-muted-foreground)]">
+          Copy a plain-text summary of today (attendance, tasks, meetings, issues) to paste into chat or email.
+        </p>
       </CardContent>
     </Card>
   );
@@ -363,8 +413,6 @@ Issues: ${openIssues} open`;
 /* ── Operations pulse ────────────────────────────────────── */
 
 function ManagerOperationsPulse({
-  officeName,
-  todayLabel,
   workedRate,
   checkInCoverage,
   lateToday,
@@ -374,8 +422,6 @@ function ManagerOperationsPulse({
   pendingTasks,
   openIssues,
 }: {
-  officeName: string;
-  todayLabel: string;
   workedRate: number;
   checkInCoverage: number;
   lateToday: number;
@@ -385,54 +431,48 @@ function ManagerOperationsPulse({
   pendingTasks: number;
   openIssues: number;
 }) {
+  const coverageTone = checkInCoverage >= 75 ? "success" : checkInCoverage >= 50 ? "warning" : "danger";
+  const animatedCoverage = useCountUp(Math.round(checkInCoverage));
+  const animatedWorked = useCountUp(Math.round(workedRate));
   return (
     <Card>
       <CardContent className="p-5 sm:p-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-muted)] px-2.5 py-1 text-xs font-medium text-[var(--color-muted-foreground)]">
-              <CalendarClock className="h-3 w-3" />
-              {todayLabel}
-            </div>
-            <h2 className="text-xl font-semibold tracking-tight text-[var(--color-foreground)]">
-              {officeName ? `${officeName}` : "Workspace"} — Operations
-            </h2>
-            <p className="text-sm text-[var(--color-muted-foreground)]">
-              Worked rate, check-in coverage, and open workload at a glance.
+        {/* Primary — the two numbers a manager checks first */}
+        <div className="flex items-end justify-between gap-6">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-[var(--color-muted-foreground)]">Check-in coverage</p>
+            <p className="mt-1 text-4xl font-bold leading-none tracking-tight tabular-nums text-[var(--color-foreground)]">
+              {animatedCoverage}<span className="text-2xl font-semibold text-[var(--color-muted-foreground)]">%</span>
             </p>
           </div>
-          <Button variant="outline" size="sm" asChild className="shrink-0">
-            <Link href="/eod-summary">
-              Daily brief
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </Button>
+          <div className="text-right">
+            <p className="text-xs font-medium text-[var(--color-muted-foreground)]">Worked rate</p>
+            <p className="mt-1 text-4xl font-bold leading-none tracking-tight tabular-nums text-[var(--color-primary-text)]">
+              {animatedWorked}<span className="text-2xl font-semibold text-[var(--color-primary-text)]">%</span>
+            </p>
+          </div>
         </div>
+        <Progress
+          value={checkInCoverage}
+          className="mt-4 h-2"
+          tone={coverageTone}
+        />
 
-        <div className="mt-5 grid gap-3 sm:grid-cols-3">
-          <StatCard label="Worked rate" value={`${Math.round(workedRate)}%`} icon={Users} tone="brand" featured />
+        {/* Secondary — today's attendance breakdown */}
+        <MetricStrip
+          className="mt-4"
+          metrics={[
+            { label: "Late", value: lateToday, tone: lateToday > 0 ? "caution" : "muted" },
+            { label: "Remote", value: remoteToday, tone: remoteToday > 0 ? "info" : "muted" },
+            { label: "On leave", value: leaveToday, tone: "muted" },
+            { label: "Absent", value: absentToday, tone: absentToday > 0 ? "danger" : "muted" },
+          ]}
+        />
+
+        {/* Tertiary — open workload, set apart from the attendance read */}
+        <div className="mt-5 grid gap-3 border-t border-[var(--color-border)] pt-5 sm:grid-cols-2">
           <StatCard label="Pending tasks" value={String(pendingTasks)} icon={ClipboardCheck} tone="amber" featured={pendingTasks > 0} />
           <StatCard label="Open issues" value={String(openIssues)} icon={ShieldAlert} tone="rose" featured={openIssues > 0} />
-        </div>
-
-        <div className="mt-4 space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs font-medium text-[var(--color-muted-foreground)]">Check-in coverage</p>
-            <p className="text-sm font-semibold text-[var(--color-foreground)]">{Math.round(checkInCoverage)}%</p>
-          </div>
-          <Progress
-            value={checkInCoverage}
-            className="h-2"
-            tone={checkInCoverage >= 75 ? "success" : checkInCoverage >= 50 ? "warning" : "danger"}
-          />
-          <MetricStrip
-            metrics={[
-              { label: "Late", value: lateToday, tone: lateToday > 0 ? "warning" : "muted" },
-              { label: "Remote", value: remoteToday, tone: remoteToday > 0 ? "info" : "muted" },
-              { label: "On leave", value: leaveToday, tone: "muted" },
-              { label: "Absent", value: absentToday, tone: absentToday > 0 ? "danger" : "muted" },
-            ]}
-          />
         </div>
       </CardContent>
     </Card>
@@ -467,15 +507,26 @@ function ManagerInboxCard() {
   }, []);
 
   const hasItems = !loading && count > 0;
+  const isClear = !loading && count === 0;
   return (
     <Link href="/inbox">
       <Card className={cn(
         "card-interactive",
         hasItems && "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]",
       )}>
-        <CardContent className="p-5">
-          <div className="flex items-start justify-between gap-4">
-            <div className="space-y-1.5">
+        <CardContent className="flex items-center justify-between gap-4 p-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={cn(
+              "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
+              hasItems
+                ? "bg-[var(--color-warning)] text-[var(--color-warning-foreground)]"
+                : isClear
+                ? "bg-[var(--color-success-muted)] text-[var(--color-success-text)]"
+                : "bg-[var(--color-muted)] text-[var(--color-muted-foreground)]",
+            )}>
+              {isClear ? <DrawnCheck className="h-5 w-5" /> : <Inbox className="h-4 w-4" />}
+            </span>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <p className={cn(
                   "text-xs font-semibold uppercase tracking-wider",
@@ -491,30 +542,24 @@ function ManagerInboxCard() {
                 )}
               </div>
               <p className={cn(
-                "text-lg font-semibold",
+                "truncate text-base font-semibold",
                 hasItems ? "text-[var(--color-warning-text)]" : "text-[var(--color-foreground)]",
               )}>
                 {loading
                   ? "Checking inbox..."
                   : count === 0
-                  ? "Inbox clear"
+                  ? "All caught up"
                   : `${count} update${count === 1 ? "" : "s"} need attention`}
               </p>
               <p className="text-sm text-[var(--color-muted-foreground)]">
                 Review joins, leave, attendance, and complaints.
               </p>
             </div>
-            <span className={cn(
-              "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
-              hasItems ? "bg-[var(--color-warning)] text-[var(--color-warning-foreground)]" : "bg-[var(--color-muted)] text-[var(--color-muted-foreground)]",
-            )}>
-              <Inbox className="h-4 w-4" />
-            </span>
           </div>
-          <div className="mt-3 flex items-center gap-1 text-xs font-semibold text-[var(--color-primary)]">
+          <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--color-primary-text)]">
             Open inbox
             <ArrowRight className="h-3.5 w-3.5" />
-          </div>
+          </span>
         </CardContent>
       </Card>
     </Link>
@@ -576,7 +621,7 @@ function ManagerInviteCodeCard({
   };
 
   return (
-    <Card className="border-[var(--color-primary-border)] bg-[linear-gradient(135deg,var(--color-primary-muted)_0%,var(--color-office-lavender)_54%,#FFFFFF_130%)] shadow-[0_14px_34px_rgb(10_31_61_/_0.10)]">
+    <Card className="border-[var(--color-primary-border)]">
       <CardContent className="p-5 space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
@@ -586,13 +631,13 @@ function ManagerInviteCodeCard({
               Share this code with employees to request access.
             </p>
           </div>
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-office-purple)] text-white shadow-[0_8px_18px_rgb(124_92_203_/_0.24)]">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-office-purple)] text-white shadow-sm">
             <KeyRound className="h-4 w-4" />
           </span>
         </div>
 
         <div className="rounded-lg border border-dashed border-[var(--color-primary)]/40 bg-white/60 py-3 text-center shadow-inner">
-          <p className="font-mono text-xl font-bold tracking-[0.25em] text-[var(--color-primary)]">{code}</p>
+          <p className="font-mono text-xl font-bold tracking-[0.25em] text-[var(--color-primary-text)]">{code}</p>
         </div>
 
         <div className="flex gap-2">
@@ -686,12 +731,15 @@ export default function DashboardHome() {
       target: Math.max(8, Math.round(snapshot.office.capacity * 0.6)),
     };
   });
+  // Fills mirror the app's status semantics so a color means the same thing
+  // here as on the status badges: present=success, remote=info, late=caution,
+  // leave=neutral, absent=danger.
   const operationsMix = [
-    { name: "Present", value: presentTodayCount, fill: "var(--color-chart-1)" },
-    { name: "Remote", value: remoteTodayCount, fill: "var(--color-chart-4)" },
-    { name: "Late", value: lateTodayCount, fill: "var(--color-chart-3)" },
-    { name: "Leave", value: leaveTodayCount, fill: "var(--color-chart-5)" },
-    { name: "Absent", value: absentTodayCount, fill: "var(--color-chart-2)" },
+    { name: "Present", value: presentTodayCount, fill: "var(--color-success)" },
+    { name: "Remote", value: remoteTodayCount, fill: "var(--color-info)" },
+    { name: "Late", value: lateTodayCount, fill: "var(--color-caution)" },
+    { name: "Leave", value: leaveTodayCount, fill: "var(--color-muted-foreground)" },
+    { name: "Absent", value: absentTodayCount, fill: "var(--color-danger)" },
   ].filter((e) => e.value > 0);
 
   useEffect(() => {
@@ -775,7 +823,7 @@ export default function DashboardHome() {
     };
 
     return (
-      <PageContainer className="animate-fade-in-up">
+      <PageContainer>
         <PageHeader
           title={`${greeting}, ${currentUserName.split(" ")[0]}`}
           description={
@@ -904,12 +952,23 @@ export default function DashboardHome() {
   /* ── Manager / default view ──────────────────────────────── */
 
   return (
-    <PageContainer className="animate-fade-in-up">
+    <PageContainer>
+      <PageHeader
+        eyebrow={todayLabel}
+        title={`${snapshot.office.name || "Workspace"} operations`}
+        description="Today's attendance and the workload that needs a manager."
+        actions={
+          <Button variant="outline" size="sm" asChild>
+            <Link href="/eod-summary">
+              Daily brief
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </Button>
+        }
+      />
       <div className="grid items-start gap-5 xl:grid-cols-3">
         <div className="flex flex-col gap-5 xl:col-span-2">
           <ManagerOperationsPulse
-            officeName={snapshot.office.name}
-            todayLabel={todayLabel}
             workedRate={workedRate}
             checkInCoverage={checkInCoverage}
             lateToday={lateTodayCount}
@@ -945,7 +1004,6 @@ export default function DashboardHome() {
 
           <ManagerDailySummary
             officeName={snapshot.office.name}
-            workedRate={workedRate}
             presentToday={presentTodayCount}
             lateToday={lateTodayCount}
             remoteToday={remoteTodayCount}

@@ -17,7 +17,7 @@ const STATUS_TONE: Record<string, string> = {
   resolved: "badge-success",
 };
 
-const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
+const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
 
 export default function ComplaintsPage() {
   const { data: session } = useSession();
@@ -27,6 +27,7 @@ export default function ComplaintsPage() {
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const [updatingComplaintId, setUpdatingComplaintId] = useState<string | null>(null);
+  const [flashComplaintId, setFlashComplaintId] = useState<string | null>(null);
   const [form, setForm] = useState({ title: "", description: "", category: "office_issue", isAnonymous: true });
 
   const loadComplaints = useCallback(async () => {
@@ -76,6 +77,8 @@ export default function ComplaintsPage() {
       if (!response.ok) throw new Error(data?.error || "Failed to update issue.");
       setSnapshot((current) => ({ ...current, complaints: current.complaints.map((c) => c.id === complaintId ? data.complaint : c) }));
       setFeedback("Issue status updated.");
+      setFlashComplaintId(complaintId);
+      setTimeout(() => setFlashComplaintId((id) => (id === complaintId ? null : id)), 800);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update issue.");
     } finally { setUpdatingComplaintId(null); }
@@ -115,7 +118,7 @@ export default function ComplaintsPage() {
                     {openIssues.map((complaint) => {
                       const cardClass = { new: "border-[var(--color-danger-border)] bg-[var(--color-danger-surface)]", reviewing: "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]", resolved: "border-[var(--color-success-border)] bg-[var(--color-success-surface)]" }[complaint.status] ?? "border-[var(--color-border)] bg-[var(--color-card)]";
                       return (
-                        <div key={complaint.id} className={cn("rounded-lg border p-4 transition-all duration-150", cardClass)}>
+                        <div key={complaint.id} className={cn("rounded-lg border p-4 transition-all duration-150", cardClass, flashComplaintId === complaint.id && "animate-success-flash")}>
                           <div className="mb-2 flex items-start justify-between gap-3">
                             <h4 className="text-sm font-semibold text-[var(--color-foreground)]">{complaint.title}</h4>
                             <select
@@ -149,7 +152,7 @@ export default function ComplaintsPage() {
                     {resolvedIssues.slice(0, 5).map((complaint) => (
                       <div key={complaint.id} className="rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] p-3">
                         <p className="text-sm font-medium text-[var(--color-success-text)]">{complaint.title}</p>
-                        <span className="text-xs text-[var(--color-success-text)]/70">Resolved</span>
+                        <span className="text-xs font-medium text-[var(--color-success-text)]">Resolved</span>
                       </div>
                     ))}
                   </div>
@@ -235,7 +238,7 @@ export default function ComplaintsPage() {
                 {resolvedIssues.slice(0, 5).map((complaint) => (
                   <div key={complaint.id} className="rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] p-3">
                     <p className="text-sm font-medium text-[var(--color-success-text)]">{complaint.title}</p>
-                    <span className="text-xs text-[var(--color-success-text)]/70">Resolved</span>
+                    <span className="text-xs font-medium text-[var(--color-success-text)]">Resolved</span>
                   </div>
                 ))}
               </div>

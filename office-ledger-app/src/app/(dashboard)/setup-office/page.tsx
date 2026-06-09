@@ -242,7 +242,7 @@ export default function SetupOfficePage() {
                   onClick={() => setCreateStep(index)}
                   className={cn(
                     "rounded-lg border py-2 text-center text-[10px] font-semibold uppercase tracking-wider transition",
-                    index === createStep ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary)]" :
+                    index === createStep ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary-text)]" :
                     index < createStep ? "border-[var(--color-success-border)] bg-[var(--color-success-muted)] text-[var(--color-success-text)]" :
                     "border-[var(--color-border)] bg-[var(--color-muted)]/30 text-[var(--color-muted-foreground)]",
                   )}
@@ -297,7 +297,7 @@ export default function SetupOfficePage() {
                     <button key={day.value} type="button" onClick={() => toggleWeekendDay(day.value)}
                       className={cn("rounded-full border px-3.5 py-1.5 text-sm font-medium transition",
                         createForm.weekendDays.includes(day.value)
-                          ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
+                          ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary-text)]"
                           : "border-[var(--color-border)] text-[var(--color-muted-foreground)] hover:border-[var(--color-primary)]/30"
                       )}>
                       {day.label}

@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { BrandMark } from "@/components/app/brand-mark";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
@@ -30,7 +30,7 @@ export function PageContainer({
   return (
     <div
       className={cn(
-        "page-container animate-fade-in-up",
+        "page-container",
         variant === "wide" && "page-container-wide",
         className,
       )}
@@ -111,23 +111,25 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-4 pb-1 lg:flex-row lg:items-start lg:justify-between">
-      <div className="max-w-2xl space-y-1.5">
-        {eyebrow ? (
-          <p className="text-xs font-semibold uppercase tracking-widest text-[var(--color-primary-text)]">
-            {eyebrow}
+    <div className="rounded-2xl border border-[var(--color-navbar-border)] bg-[var(--color-office-navy)] px-5 py-5 sm:px-6 sm:py-6">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="max-w-2xl space-y-1.5">
+          {eyebrow ? (
+            <p className="text-xs font-medium text-[#9BC1FF]">
+              {eyebrow}
+            </p>
+          ) : null}
+          <h1 className="text-2xl font-semibold tracking-tight text-white text-balance">
+            {title}
+          </h1>
+          <p className="text-sm leading-relaxed text-white/80">
+            {description}
           </p>
+        </div>
+        {actions ? (
+          <div className="flex flex-wrap items-center gap-2 lg:shrink-0">{actions}</div>
         ) : null}
-        <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-foreground)]">
-          {title}
-        </h1>
-        <p className="text-sm text-[var(--color-muted-foreground)] leading-relaxed">
-          {description}
-        </p>
       </div>
-      {actions ? (
-        <div className="flex flex-wrap items-center gap-2 lg:shrink-0">{actions}</div>
-      ) : null}
     </div>
   );
 }
@@ -160,24 +162,18 @@ export function StatCard({
   tone?: StatTone;
   featured?: boolean;
 }) {
+  // Solid colored icon chips for visible color presence.
   const iconStyles: Record<StatTone, string> = {
-    brand:   "bg-[var(--color-primary-muted)] text-[var(--color-primary)]",
-    success: "bg-[var(--color-success-surface)] text-[var(--color-success-text)]",
-    amber:   "bg-[var(--color-warning-surface)] text-[var(--color-warning-text)]",
-    rose:    "bg-[var(--color-danger-surface)] text-[var(--color-danger-text)]",
-    sky:     "bg-[var(--color-info-surface)] text-[var(--color-info-text)]",
-    slate:   "bg-[var(--color-muted)] text-[var(--color-muted-foreground)]",
+    brand:   "bg-[var(--color-primary)] text-white",
+    success: "bg-[var(--color-success)] text-white",
+    amber:   "bg-[var(--color-warning)] text-white",
+    rose:    "bg-[var(--color-danger)] text-white",
+    sky:     "bg-[var(--color-info)] text-white",
+    slate:   "bg-[var(--color-office-navy)] text-white",
   };
 
-  const cardSurface: Record<StatTone, string> = {
-    brand:   "bg-[var(--color-primary-muted)] border-[var(--color-primary-border)]",
-    success: "bg-[var(--color-success-surface)] border-[var(--color-success-border)]",
-    amber:   "bg-[var(--color-warning-surface)] border-[var(--color-warning-border)]",
-    rose:    "bg-[var(--color-danger-surface)] border-[var(--color-danger-border)]",
-    sky:     "bg-[var(--color-info-surface)] border-[var(--color-info-border)]",
-    slate:   "bg-[var(--color-muted)] border-[var(--color-border)]",
-  };
-
+  // Flat white surface for every tone; color is carried only by the
+  // icon chip and the value, so the card reads as data, not decoration.
   const valueColor: Record<StatTone, string> = {
     brand:   "text-[var(--color-primary-text)]",
     success: "text-[var(--color-success-text)]",
@@ -187,27 +183,33 @@ export function StatCard({
     slate:   "text-[var(--color-foreground)]",
   };
 
+  // `featured` cards earn a restrained tone-colored ring so exceptions
+  // (e.g. a non-zero "Absent" count) stand out against the quiet zeros.
+  const featuredRing: Record<StatTone, string> = {
+    brand:   "ring-1 ring-[var(--color-primary-border)] border-[var(--color-primary-border)]",
+    success: "ring-1 ring-[var(--color-success-border)] border-[var(--color-success-border)]",
+    amber:   "ring-1 ring-[var(--color-warning-border)] border-[var(--color-warning-border)]",
+    rose:    "ring-1 ring-[var(--color-danger-border)] border-[var(--color-danger-border)]",
+    sky:     "ring-1 ring-[var(--color-info-border)] border-[var(--color-info-border)]",
+    slate:   "ring-1 ring-[var(--color-border)] border-[var(--color-border)]",
+  };
+
   return (
     <div
       className={cn(
-        "rounded-xl border p-4 shadow-[0_8px_24px_rgb(10_31_61_/_0.06)] transition-all duration-150",
-        featured
-          ? cn(cardSurface[tone], "shadow-[0_10px_28px_rgb(10_31_61_/_0.09)]")
-          : "border-[var(--color-border)] bg-[linear-gradient(145deg,#FFFFFF_0%,var(--color-primary-muted)_58%,var(--color-office-lavender)_100%)]",
+        "rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4 transition-all duration-150",
+        featured ? cn("shadow-[0_1px_2px_rgb(10_31_61_/_0.05)]", featuredRing[tone]) : "shadow-none",
       )}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1.5">
-          <p className="text-xs font-medium text-[var(--color-muted-foreground)]">{label}</p>
-          <p className={cn(
-            "text-2xl font-semibold tracking-tight",
-            featured ? valueColor[tone] : "text-[var(--color-foreground)]",
-          )}>
+          <p className="text-xs font-semibold text-[var(--color-muted-foreground)]">{label}</p>
+          <p className={cn("text-2xl font-bold tracking-tight tabular-nums", valueColor[tone])}>
             {value}
           </p>
         </div>
         <span className={cn(
-          "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
+          "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg shadow-sm",
           iconStyles[tone],
         )}>
           <Icon className="h-4 w-4" aria-hidden />
@@ -239,10 +241,10 @@ export function SectionCard({
   if (variant === "featured") {
     return (
       <div className={cn(
-        "overflow-hidden rounded-xl border border-[var(--color-primary-border)] bg-[linear-gradient(135deg,var(--color-primary-muted)_0%,var(--color-office-lavender)_100%)] shadow-[0_10px_28px_rgb(10_31_61_/_0.07)]",
+        "overflow-hidden rounded-xl border border-[var(--color-primary-border)] bg-[var(--color-card)] shadow-[0_1px_2px_rgb(10_31_61_/_0.04)]",
         className,
       )}>
-        <div className="flex flex-col gap-3 px-5 pt-5 pb-4 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--color-primary-border)]/60">
+        <div className="flex flex-col gap-3 px-5 pt-5 pb-4 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--color-border)]">
           <div className="flex items-center gap-2.5 min-w-0">
             {Icon ? (
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--color-primary)] text-[var(--color-primary-foreground)]">
@@ -250,7 +252,7 @@ export function SectionCard({
               </span>
             ) : null}
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-[var(--color-primary-text)]">{title}</h3>
+              <h2 className="text-sm font-semibold text-[var(--color-primary-text)]">{title}</h2>
               {description ? (
                 <p className="text-xs text-[var(--color-muted-foreground)]">{description}</p>
               ) : null}
@@ -269,12 +271,12 @@ export function SectionCard({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2.5 min-w-0">
             {Icon ? (
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--color-muted)] text-[var(--color-muted-foreground)]">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--color-office-purple)] text-white shadow-sm">
                 <Icon className="h-3.5 w-3.5" aria-hidden />
               </span>
             ) : null}
             <div className="min-w-0">
-              <CardTitle className="text-base">{title}</CardTitle>
+              <h2 className="text-base font-semibold leading-none tracking-tight text-balance text-[var(--color-foreground)]">{title}</h2>
               {description ? <CardDescription>{description}</CardDescription> : null}
             </div>
           </div>
@@ -288,15 +290,27 @@ export function SectionCard({
 
 /* ─── Metric Strip ────────────────────────────────────────── */
 
-type MetricTone = "success" | "warning" | "danger" | "info" | "primary" | "muted";
+type MetricTone = "success" | "warning" | "caution" | "danger" | "info" | "primary" | "muted";
 
 const METRIC_STYLES: Record<MetricTone, { bg: string; border: string; label: string; value: string }> = {
-  success: { bg: "bg-[var(--color-success-surface)]", border: "border-[var(--color-success-border)]", label: "text-[var(--color-success-text)]/70", value: "text-[var(--color-success-text)]" },
-  warning: { bg: "bg-[var(--color-warning-surface)]", border: "border-[var(--color-warning-border)]", label: "text-[var(--color-warning-text)]/70", value: "text-[var(--color-warning-text)]" },
-  danger:  { bg: "bg-[var(--color-danger-surface)]",  border: "border-[var(--color-danger-border)]",  label: "text-[var(--color-danger-text)]/70",  value: "text-[var(--color-danger-text)]" },
-  info:    { bg: "bg-[var(--color-info-surface)]",    border: "border-[var(--color-info-border)]",    label: "text-[var(--color-info-text)]/70",    value: "text-[var(--color-info-text)]" },
-  primary: { bg: "bg-[var(--color-primary-muted)]",   border: "border-[var(--color-primary-border)]", label: "text-[var(--color-primary-text)]/70", value: "text-[var(--color-primary-text)]" },
+  success: { bg: "bg-[var(--color-success-surface)]", border: "border-[var(--color-success-border)]", label: "text-[var(--color-success-text)]", value: "text-[var(--color-success-text)]" },
+  warning: { bg: "bg-[var(--color-warning-surface)]", border: "border-[var(--color-warning-border)]", label: "text-[var(--color-warning-text)]", value: "text-[var(--color-warning-text)]" },
+  caution: { bg: "bg-[var(--color-caution-surface)]", border: "border-[var(--color-caution-border)]", label: "text-[var(--color-caution-text)]", value: "text-[var(--color-caution-text)]" },
+  danger:  { bg: "bg-[var(--color-danger-surface)]",  border: "border-[var(--color-danger-border)]",  label: "text-[var(--color-danger-text)]",  value: "text-[var(--color-danger-text)]" },
+  info:    { bg: "bg-[var(--color-info-surface)]",    border: "border-[var(--color-info-border)]",    label: "text-[var(--color-info-text)]",    value: "text-[var(--color-info-text)]" },
+  primary: { bg: "bg-[var(--color-primary-muted)]",   border: "border-[var(--color-primary-border)]", label: "text-[var(--color-primary-text)]", value: "text-[var(--color-primary-text)]" },
   muted:   { bg: "bg-[var(--color-muted)]",           border: "border-[var(--color-border)]",         label: "text-[var(--color-muted-foreground)]", value: "text-[var(--color-foreground)]" },
+};
+
+// Static column classes so Tailwind v4 always generates them (dynamic
+// `grid-cols-${n}` template strings are not reliably scanned).
+const METRIC_GRID_COLS: Record<number, string> = {
+  1: "grid-cols-1 sm:grid-cols-1",
+  2: "grid-cols-2 sm:grid-cols-2",
+  3: "grid-cols-3 sm:grid-cols-3",
+  4: "grid-cols-2 sm:grid-cols-4",
+  5: "grid-cols-2 sm:grid-cols-5",
+  6: "grid-cols-3 sm:grid-cols-6",
 };
 
 export function MetricStrip({
@@ -311,16 +325,17 @@ export function MetricStrip({
   }>;
   className?: string;
 }) {
+  const cols = METRIC_GRID_COLS[Math.min(Math.max(metrics.length, 1), 6)] ?? "grid-cols-2 sm:grid-cols-4";
   return (
-    <div className={cn("grid gap-2", `grid-cols-${Math.min(metrics.length, 4)} sm:grid-cols-${metrics.length}`, className)}>
+    <div className={cn("grid gap-2", cols, className)}>
       {metrics.map((m) => {
         const tone = m.tone ?? "muted";
         const s = METRIC_STYLES[tone];
         const Icon = m.icon;
         return (
-          <div key={m.label} className={cn("rounded-lg border px-3 py-2.5 stagger-1", s.bg, s.border)}>
+          <div key={m.label} className={cn("rounded-lg border px-3 py-2.5", s.bg, s.border)}>
             <div className="flex items-center justify-between gap-2">
-              <p className={cn("text-[10px] font-semibold uppercase tracking-wider", s.label)}>{m.label}</p>
+              <p className={cn("text-[11px] font-semibold uppercase tracking-wide", s.label)}>{m.label}</p>
               {Icon ? <Icon className={cn("h-3 w-3 shrink-0", s.value)} aria-hidden /> : null}
             </div>
             <p className={cn("mt-1 text-xl font-bold tabular-nums", s.value)}>{m.value}</p>
@@ -410,7 +425,7 @@ export function EmptyState({
     <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--color-primary-border)] bg-[var(--color-primary-muted)]/40 px-6 py-12 text-center">
       {Icon ? (
         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-primary-muted)] border border-[var(--color-primary-border)]">
-          <Icon className="h-5 w-5 text-[var(--color-primary)]" />
+          <Icon className="h-5 w-5 text-[var(--color-primary-text)]" />
         </div>
       ) : null}
       <p className="text-sm font-medium text-[var(--color-foreground)]">{title}</p>
@@ -546,7 +561,7 @@ export function MobileTableCard({ children, className = "" }: { children: ReactN
 
 /* ─── Status Badge ────────────────────────────────────────── */
 
-export type StatusTone = "success" | "warning" | "danger" | "info" | "muted";
+export type StatusTone = "success" | "warning" | "caution" | "danger" | "info" | "muted";
 
 export function StatusBadge({ label, tone = "muted" }: { label: string; tone?: StatusTone }) {
   return <Badge variant={tone}>{label}</Badge>;
@@ -555,7 +570,8 @@ export function StatusBadge({ label, tone = "muted" }: { label: string; tone?: S
 export function statusToneForLabel(label: string): StatusTone {
   const n = label.toLowerCase();
   if (["approved", "present", "active", "done", "finalized", "resolved", "checked in"].some((k) => n.includes(k))) return "success";
-  if (["pending", "late", "review", "open", "needs"].some((k) => n.includes(k))) return "warning";
+  if (n.includes("late")) return "caution";
+  if (["pending", "review", "open", "needs"].some((k) => n.includes(k))) return "warning";
   if (["rejected", "absent", "blocked", "urgent", "high", "critical"].some((k) => n.includes(k))) return "danger";
   if (["remote", "in progress", "half", "info"].some((k) => n.includes(k))) return "info";
   return "muted";

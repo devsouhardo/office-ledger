@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 const TRACKER_STATUS_STYLES: Record<ManagerTrackerStatus, string> = {
   present: "bg-[var(--color-success-muted)] text-[var(--color-success-text)]",
-  late: "bg-[var(--color-warning-muted)] text-[var(--color-warning-text)]",
+  late: "bg-[var(--color-caution-muted)] text-[var(--color-caution-text)]",
   remote: "bg-[var(--color-info-muted)] text-[var(--color-info-text)]",
   on_leave: "bg-[var(--color-muted)] text-[var(--color-muted-foreground)]",
   absent: "bg-[var(--color-danger-muted)] text-[var(--color-danger-text)]",

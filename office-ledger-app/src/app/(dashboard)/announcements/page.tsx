@@ -36,7 +36,7 @@ function formatWhen(value?: string) {
   return new Date(value).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
+const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
 
 export default function AnnouncementsPage() {
   const { data: session, status: sessionStatus } = useSession();
@@ -189,7 +189,7 @@ export default function AnnouncementsPage() {
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Megaphone className="h-4 w-4 text-[var(--color-primary)]" />
+                        <Megaphone className="h-4 w-4 text-[var(--color-primary-text)]" />
                         <h3 className="text-sm font-semibold text-[var(--color-foreground)]">{notice.title}</h3>
                         {unread ? <StatusBadge label="Unread" tone="info" /> : null}
                       </div>

@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Clipboard, Clock, FileText, Home, Lock, RefreshCw, ShieldCheck, UserX, Users } from "lucide-react";
+import { CheckCircle2, Clipboard, Clock, FileText, Lock, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import {
   CalloutCard,
+  EmptyState,
   InlineAlert,
   ListSkeleton,
+  MetricStrip,
   PageContainer,
   PageHeader,
   SectionCard,
@@ -72,11 +74,11 @@ function buildReportText(date: string, data: EodApiResponse | null, note: string
   const hol = (snap.holidays ?? {}) as JsonObject;
   const corr = (snap.corrections ?? {}) as JsonObject;
   return [
-    `EOD Summary — ${date}`,
+    `EOD Summary: ${date}`,
     `Mode: ${data?.eod?.is_locked ? "Locked snapshot" : "Live preview"}`,
     "",
-    `Expected units: ${fmt(att.expected_work_units)}`,
-    `Worked units:   ${fmt(att.worked_units)}`,
+    `Expected: ${fmt(att.expected_work_units)}`,
+    `Worked:   ${fmt(att.worked_units)}`,
     `Present: ${fmt(att.present_count)}  Late: ${fmt(att.late_count)}  Remote: ${fmt(att.remote_count)}`,
     `On leave: ${fmt(att.approved_leave_units)}  Half-day: ${fmt(att.half_day_units)}  Absent: ${fmt(att.absent_units)}`,
     `Missing checkout: ${fmt(att.missing_checkout_count)}  Pending reviews: ${fmt(att.pending_review_count)}`,
@@ -207,43 +209,55 @@ export default function EODSummaryPage() {
 
       {loading ? <ListSkeleton rows={4} /> : null}
 
+      {!loading && !snap && !error ? (
+        <EmptyState
+          icon={FileText}
+          title="No summary for this date yet"
+          description="Pick a date with recorded attendance, or check back once the day has activity."
+        />
+      ) : null}
+
       {!loading && snap ? (
         <>
-          {/* Primary attendance grid */}
-          <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <StatCard label="Expected units" value={fmt(att.expected_work_units)} icon={Users} tone="slate" />
-            <StatCard label="Present" value={fmt(att.present_count)} icon={Clipboard} tone="success" featured />
-            <StatCard label="Late" value={fmt(att.late_count)} icon={Clock} tone="amber" featured={numeric(att.late_count) > 0} />
-            <StatCard label="Remote" value={fmt(att.remote_count)} icon={Home} tone="sky" featured={numeric(att.remote_count) > 0} />
-            <StatCard label="On leave" value={fmt(att.approved_leave_units)} icon={Clipboard} tone="slate" />
-            <StatCard label="Absent" value={fmt(att.absent_units)} icon={UserX} tone="rose" featured={numeric(att.absent_units) > 0} />
-          </div>
+          {/* Attendance — one cohesive breakdown; non-zero exceptions tint, zeros stay quiet */}
+          <SectionCard title="Attendance" description="Today's breakdown. Late, remote, and absent highlight only when there's something to notice.">
+            <MetricStrip
+              metrics={[
+                { label: "Expected", value: fmt(att.expected_work_units), tone: "muted" },
+                { label: "Present", value: fmt(att.present_count), tone: "success" },
+                { label: "Late", value: fmt(att.late_count), tone: numeric(att.late_count) > 0 ? "warning" : "muted" },
+                { label: "Remote", value: fmt(att.remote_count), tone: numeric(att.remote_count) > 0 ? "info" : "muted" },
+                { label: "On leave", value: fmt(att.approved_leave_units), tone: "muted" },
+                { label: "Absent", value: fmt(att.absent_units), tone: numeric(att.absent_units) > 0 ? "danger" : "muted" },
+              ]}
+            />
+          </SectionCard>
 
-          {/* Secondary metrics */}
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Pending reviews" value={fmt(att.pending_review_count)} icon={FileText} tone={numeric(att.pending_review_count) > 0 ? "amber" : "slate"} />
+          {/* Needs a decision — the few numbers that carry an action */}
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard label="Pending reviews" value={fmt(att.pending_review_count)} icon={FileText} tone="amber" featured={numeric(att.pending_review_count) > 0} />
             <StatCard label="Open tasks" value={fmt(tasks.open_tasks)} icon={FileText} tone="slate" />
-            <StatCard label="Open complaints" value={fmt(comp.open_complaints)} icon={FileText} tone={numeric(comp.open_complaints) > 0 ? "rose" : "slate"} />
-            <StatCard label="Corrections" value={fmt(corr.correction_count)} icon={ShieldCheck} tone={numeric(corr.correction_count) > 0 ? "brand" : "slate"} />
+            <StatCard label="Open complaints" value={fmt(comp.open_complaints)} icon={FileText} tone="rose" featured={numeric(comp.open_complaints) > 0} />
+            <StatCard label="Corrections" value={fmt(corr.correction_count)} icon={ShieldCheck} tone="brand" featured={numeric(corr.correction_count) > 0} />
           </div>
 
-          {/* Operational details */}
+          {/* Operational details — a definition list, not another card grid */}
           <SectionCard title="Operational details" description="These values come from the same SQL resolver used by the Performance Index.">
-            <div className="grid gap-3 text-sm md:grid-cols-2 xl:grid-cols-3">
+            <dl className="divide-y divide-[var(--color-border)] text-sm">
               {[
-                { label: "Worked units", value: fmt(att.worked_units) },
-                { label: "Half-day units", value: fmt(att.half_day_units) },
+                { label: "Worked", value: fmt(att.worked_units) },
+                { label: "Half-days", value: fmt(att.half_day_units) },
                 { label: "Missing checkout", value: `${fmt(att.missing_checkout_count)} records` },
                 { label: "Meetings", value: `${fmt(meet.scheduled_meetings)} scheduled` },
                 { label: "Holidays", value: `${fmt(hol.holiday_count)} active` },
                 { label: "Post-lock corrections", value: `${postLockCorrections.length} after lock` },
               ].map(({ label, value }) => (
-                <div key={label} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">{label}</p>
-                  <p className="mt-1 font-semibold text-[var(--color-foreground)]">{value}</p>
+                <div key={label} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                  <dt className="text-[var(--color-muted-foreground)]">{label}</dt>
+                  <dd className="font-medium tabular-nums text-[var(--color-foreground)]">{value}</dd>
                 </div>
               ))}
-            </div>
+            </dl>
           </SectionCard>
 
           {/* Manager note + report */}
@@ -271,7 +285,7 @@ export default function EODSummaryPage() {
                 </Button>
                 {!isLocked ? (
                   <Button variant="outline" size="sm" onClick={() => void saveNote()} disabled={savingNote}>
-                    <Lock className="h-3.5 w-3.5" />
+                    <Save className="h-3.5 w-3.5" />
                     {savingNote ? "Saving…" : "Save note"}
                   </Button>
                 ) : null}
