@@ -413,12 +413,14 @@ body {
   animation: draw-check 0.45s var(--ease-out-quart) 0.08s both;
 }
 
-/* Ambient grid drift — a slow diagonal crawl of the hero/CTA grid pattern.
- * Subtle enough to read as "live surface", not decoration. Background-position
- * only, so it never triggers layout. Motion-safe gated below. */
+/* Ambient grid drift — a slow diagonal crawl of the hero grid pattern.
+ * Transform (not background-position) so the grid layer composites without a
+ * per-frame repaint; one full tile (38px) of travel loops seamlessly under the
+ * static mask wrapper. Subtle enough to read as "live surface". Motion-safe
+ * gated below. */
 @keyframes grid-drift {
-  from { background-position: 0 0, 0 0; }
-  to   { background-position: 38px 0, 0 38px; }
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(38px, 38px, 0); }
 }
 
 /* Live tick — a metric tile briefly lifts and rings when its value updates,
@@ -515,6 +517,22 @@ body {
   .glass, .glass-strong { background: color-mix(in srgb, #ffffff 94%, transparent); }
   .glass-dark { background: color-mix(in srgb, var(--color-office-navy) 88%, transparent); }
 }
+
+/* While scrolling, suspend backdrop-filter. A backdrop-filtered panel moving
+ * through the viewport makes the compositor re-rasterize its blurred backdrop
+ * every frame — the dominant cost behind the hero's scroll jank. We swap to a
+ * near-opaque background for the duration of the scroll (contrast holds), then
+ * the blur returns at rest. Set by <html data-scrolling> in scroll-engine.tsx. */
+html[data-scrolling] .glass,
+html[data-scrolling] .glass-strong,
+html[data-scrolling] .glass-dark,
+html[data-scrolling] .scroll-deblur {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-scrolling] .glass        { background: color-mix(in srgb, #ffffff 90%, transparent); }
+html[data-scrolling] .glass-strong { background: color-mix(in srgb, #ffffff 93%, transparent); }
+html[data-scrolling] .glass-dark   { background: color-mix(in srgb, var(--color-office-navy) 86%, transparent); }
 
 /* Stagger helpers — up to 8 children */
 .stagger-1 { animation-delay: 0.04s; }

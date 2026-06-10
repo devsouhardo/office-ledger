@@ -27,8 +27,24 @@ export function AutoCursor({ steps, active = true }: { steps: CursorStep[]; acti
   useEffect(() => {
     if (reduce || !active || steps.length === 0) return;
     let cancelled = false;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    const sleep = (ms: number) => new Promise<void>((res) => timers.push(setTimeout(res, ms)));
+    // Track only in-flight timers/animations. This is an infinite loop, so a
+    // plain push-array would grow without bound (a slow leak); a Set that drops
+    // each timer as it fires keeps it to the one or two pending at any moment.
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const anims = new Set<{ stop: () => void }>();
+    const sleep = (ms: number) =>
+      new Promise<void>((res) => {
+        const t = setTimeout(() => {
+          timers.delete(t);
+          res();
+        }, ms);
+        timers.add(t);
+      });
+    const move = (mv: typeof x, to: number, dur: number) => {
+      const a = animate(mv, to, { duration: dur, ease: EASE_EXPO });
+      anims.add(a);
+      return a.finished.finally(() => anims.delete(a));
+    };
 
     (async () => {
       // small settle before the first move
@@ -36,9 +52,8 @@ export function AutoCursor({ steps, active = true }: { steps: CursorStep[]; acti
       let i = 0;
       while (!cancelled) {
         const step = steps[i % steps.length];
-        const ax = animate(x, step.x, { duration: (step.travel ?? 900) / 1000, ease: EASE_EXPO });
-        const ay = animate(y, step.y, { duration: (step.travel ?? 900) / 1000, ease: EASE_EXPO });
-        await Promise.all([ax.finished, ay.finished]).catch(() => {});
+        const dur = (step.travel ?? 900) / 1000;
+        await Promise.all([move(x, step.x, dur), move(y, step.y, dur)]).catch(() => {});
         if (cancelled) break;
         setClicking(true);
         step.onClick?.();
@@ -53,6 +68,9 @@ export function AutoCursor({ steps, active = true }: { steps: CursorStep[]; acti
     return () => {
       cancelled = true;
       timers.forEach(clearTimeout);
+      // Stop any in-flight glides so they don't keep driving motion values
+      // (and holding a reference to this unmounted component) until they finish.
+      anims.forEach((a) => a.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reduce, active, steps.length]);

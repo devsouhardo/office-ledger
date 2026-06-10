@@ -148,13 +148,17 @@ export function ShaderBg({ className }: { className?: string }) {
       // imperceptible but cost real GPU time on every device.
       const frameInterval = 1000 / 40;
       let lastRender = 0;
+      const root = document.documentElement;
       const loop = (now: number) => {
         raf = requestAnimationFrame(loop);
         if (!visible) return;
-        // Freeze the aurora during fast scroll: a moving gradient is
-        // imperceptible mid-scroll, and pausing it frees the GPU (and the
-        // glass backdrop-filter that samples it) for smooth scrolling.
-        if (Math.abs(scrollVelocity.get()) > 0.05) return;
+        // Freeze the aurora while scrolling: a moving gradient is imperceptible
+        // mid-scroll, and a single full-screen shader render is one of the most
+        // expensive things we can do on a frame. We bail on the data-scrolling
+        // flag (set for the whole scroll, so no render slips through between
+        // wheel ticks) as well as on raw velocity for momentum/programmatic
+        // scrolls that don't set it.
+        if (root.dataset.scrolling || Math.abs(scrollVelocity.get()) > 0.05) return;
         if (now - lastRender < frameInterval) return;
         lastRender = now;
         mouse.x += (mouse.tx - mouse.x) * 0.08;

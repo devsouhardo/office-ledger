@@ -25,15 +25,36 @@ export function ScrollEngine() {
   const reduce = useReducedMotion();
 
   useEffect(() => {
+    // While the page is actively scrolling, flag <html data-scrolling>. CSS uses
+    // it to drop backdrop-filter on glass surfaces for the duration of the
+    // scroll: a moving backdrop-filtered panel forces the compositor to
+    // re-rasterize its blurred backdrop every single frame (the real hero scroll
+    // jank). The blur returns ~140ms after motion settles, so it's only ever
+    // absent mid-scroll where it's imperceptible.
+    const root = document.documentElement;
+    let idle: ReturnType<typeof setTimeout>;
+    const markScrolling = () => {
+      if (root.dataset.scrolling !== "1") root.dataset.scrolling = "1";
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        delete root.dataset.scrolling;
+      }, 140);
+    };
+
     if (reduce) {
       const onScroll = () => {
+        markScrolling();
         const el = document.documentElement;
         const max = el.scrollHeight - el.clientHeight;
         scrollProgress.set(max > 0 ? el.scrollTop / max : 0);
       };
       onScroll();
       window.addEventListener("scroll", onScroll, { passive: true });
-      return () => window.removeEventListener("scroll", onScroll);
+      return () => {
+        clearTimeout(idle);
+        delete root.dataset.scrolling;
+        window.removeEventListener("scroll", onScroll);
+      };
     }
 
     const lenis = new Lenis({
@@ -42,6 +63,7 @@ export function ScrollEngine() {
     });
 
     const onScroll = (e: { progress: number; velocity: number }) => {
+      markScrolling();
       scrollProgress.set(e.progress);
       scrollVelocity.set(Math.max(-1, Math.min(1, e.velocity / 22)));
     };
@@ -53,6 +75,8 @@ export function ScrollEngine() {
     });
 
     return () => {
+      clearTimeout(idle);
+      delete root.dataset.scrolling;
       cancelAnimationFrame(raf);
       lenis.off("scroll", onScroll);
       lenis.destroy();

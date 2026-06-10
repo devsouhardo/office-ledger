@@ -28,7 +28,13 @@ export function CommandCenter({ booted }: { booted: boolean }) {
   const [role, setRole] = useState<Role>("manager");
 
   return (
-    <div className="glass-strong overflow-hidden rounded-2xl">
+    // Opaque window (not glass): a faithful app-window recreation reads as
+    // opaque, and — critically — an opaque surface can never reveal the navy
+    // hero behind it. A backdrop-filter panel flashes its filter region black
+    // for one frame when a child layer is promoted (the role swap below), which
+    // showed through the entering view's opacity:0 frame as a black flicker.
+    // Opaque kills that at the source and drops a wasted full-time blur layer.
+    <div className="relative overflow-hidden rounded-2xl border border-[color-mix(in_srgb,#ffffff_70%,transparent)] bg-[var(--color-card)] shadow-[0_18px_50px_rgb(10_31_61_/_0.12),inset_0_1px_0_rgb(255_255_255_/_0.85)]">
       {/* Window chrome */}
       <div className="flex items-center gap-3 bg-[var(--color-office-navy)] px-4 py-2.5">
         <div className="flex items-center gap-1.5" aria-hidden="true">
@@ -71,10 +77,10 @@ export function CommandCenter({ booted }: { booted: boolean }) {
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={role}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.26, ease: EASE_EXPO }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: EASE_EXPO }}
           >
             {role === "manager" ? <ManagerView booted={booted} /> : <EmployeeView booted={booted} />}
           </motion.div>

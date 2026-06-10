@@ -61,11 +61,11 @@ export default function LandingPage() {
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });
   const titleY = useTransform(scrollYProgress, [0, 1], [0, -40]);
   const titleOpacity = useTransform(scrollYProgress, [0, 0.55], [1, 0]);
-  // NOTE: the dashboard is intentionally NOT scroll-parallaxed. It's a
-  // backdrop-filter glass panel over the animated shader; moving it at a
-  // different rate than the shader forces a full re-blur of that region every
-  // scroll frame (the hero's scroll jank). Letting it scroll in lockstep with
-  // the shader keeps the blurred region stable and the scroll smooth.
+  // NOTE: the dashboard is intentionally NOT scroll-parallaxed — a calmer first
+  // scroll, and one less scroll-linked transform driving the glass panel. The
+  // backdrop-filter scroll cost itself is handled globally: <html data-scrolling>
+  // suspends the blur on glass surfaces (and pauses the shader) for the duration
+  // of any scroll, so the panel never re-rasterizes its blurred backdrop mid-scroll.
 
   useEffect(() => {
     let ticking = false;
@@ -100,7 +100,7 @@ export default function LandingPage() {
       {/* ── Header ─────────────────────────────────────────── */}
       <header
         className={cn(
-          "fixed inset-x-0 top-0 z-40 text-white transition-all duration-300",
+          "scroll-deblur fixed inset-x-0 top-0 z-40 text-white transition-all duration-300",
           scrolled
             ? "border-b border-white/10 bg-[var(--color-office-navy)]/90 shadow-[0_12px_40px_rgb(10_31_61_/_0.28)] backdrop-blur-md"
             : "border-b border-transparent bg-transparent",
@@ -129,7 +129,14 @@ export default function LandingPage() {
           {/* WebGL aurora (falls back to the CSS glows below under reduced
               motion or no-WebGL). Then a drifting grid for structure. */}
           <ShaderBg className="pointer-events-none absolute inset-0" />
-          <div className="animate-grid-drift pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.045)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.045)_1px,transparent_1px)] bg-[size:38px_38px] [mask-image:radial-gradient(ellipse_100%_60%_at_50%_0%,black,transparent_82%)]" />
+          {/* Drifting structural grid. The mask sits on this static, clipped
+              wrapper; the grid itself is an oversized child translated on the
+              compositor (transform, not background-position, so it never
+              repaints mid-scroll). One-tile (38px) travel keeps the loop
+              seamless under the fixed mask. */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden [mask-image:radial-gradient(ellipse_100%_60%_at_50%_0%,black,transparent_82%)]">
+            <div className="animate-grid-drift absolute -inset-10 bg-[linear-gradient(rgba(255,255,255,0.045)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.045)_1px,transparent_1px)] bg-[size:38px_38px]" />
+          </div>
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_90%_46%_at_50%_-6%,rgb(75_134_228_/_0.32),transparent_60%)]" />
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_46%_40%_at_16%_44%,rgb(134_97_193_/_0.20),transparent_64%)]" />
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_46%_40%_at_84%_40%,rgb(75_134_228_/_0.16),transparent_64%)]" />
@@ -403,6 +410,10 @@ function CreateWorkspaceDemo() {
     let i = 0;
 
     const run = () => {
+      // The loop restarts every ~4.2s; the prior cycle's timeouts have all
+      // fired by now, so drop their stale ids instead of letting the array
+      // grow unbounded for the life of the mount.
+      timers.length = 0;
       setPhase("typing");
       setN(0);
       i = 0;
