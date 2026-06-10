@@ -339,6 +339,7 @@ export function serializeLocation(location: AnyRecord | null, organization?: Any
     requireRemoteApproval: Boolean(location.require_remote_approval),
     requireRemoteReason: Boolean(location.require_remote_reason),
     requireLateReason: Boolean(location.require_late_reason),
+    officeNetworkCheckinEnabled: Boolean(location.office_network_checkin_enabled),
     paidSickLeavesPerYear: location.paid_sick_leaves_per_year ?? 0,
     paidCasualLeavesPerYear: location.paid_casual_leaves_per_year ?? 0,
   }
@@ -1007,8 +1008,12 @@ export async function handleAttendance(req: NextRequest) {
       const lateByMinutes = checkInMode === "office" ? calculateLateMinutes(auth.context.location, now) : 0
       const remoteNeedsApproval = checkInMode === "remote" && auth.context.location?.require_remote_approval !== false
       const lateNeedsReview = lateByMinutes > 0
-      const networkVerificationStatus = checkInMode === "office" ? "approved_office_network" : "remote_allowed"
-      const networkVerificationMessage = checkInMode === "office" ? officeNetworkStatus?.message ?? "Approved office network." : "Remote check-in policy allowed."
+      const networkVerificationStatus = checkInMode === "office"
+        ? officeNetworkStatus?.officeNetworkCheckinEnabled ? "approved_office_network" : "protection_disabled"
+        : "remote_allowed"
+      const networkVerificationMessage = checkInMode === "office"
+        ? officeNetworkStatus?.message ?? "Office network protection is turned off. Office check-in is currently allowed from any internet connection."
+        : "Remote check-in policy allowed."
 
       const row = {
         organization_id: auth.context.membership?.organization_id,
@@ -1836,6 +1841,22 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
   }
 }
 
+function officeNetworkPolicyPinnedNotification(context: DomainContext) {
+  if (!isOwner(context)) return null
+  if (!context.location || context.location.office_network_checkin_enabled) return null
+  const now = new Date().toISOString()
+  return {
+    id: "office-network-protection-off",
+    title: "Office network protection is off",
+    message: "Employees can currently check in from any internet connection. Turn on office network protection to restrict office check-ins to approved office networks.",
+    href: "/settings?tab=office-network",
+    sourceType: "office_network_policy",
+    sourceId: context.location.id ?? null,
+    createdAt: now,
+    status: "read",
+  }
+}
+
 export async function handleNotifications(req: Request) {
   const auth = await requireActiveContext()
   if (!auth.ok) return auth.response
@@ -1855,7 +1876,9 @@ export async function handleNotifications(req: Request) {
     }
     const { data, error } = await admin.from("notifications").select("*").eq("recipient_membership_id", auth.context.membership?.id).order("created_at", { ascending: false }).limit(100)
     if (error) throw new Error(error.message)
-    return NextResponse.json({ notifications: (data ?? []).map(serializeNotification), unreadCount: (data ?? []).filter((row: AnyRecord) => !row.read_at).length })
+    const pinned = officeNetworkPolicyPinnedNotification(auth.context)
+    const notifications = (data ?? []).map(serializeNotification)
+    return NextResponse.json({ notifications: pinned ? [pinned, ...notifications] : notifications, unreadCount: (data ?? []).filter((row: AnyRecord) => !row.read_at).length })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to load notifications."), 500)
   }

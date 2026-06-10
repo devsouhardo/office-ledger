@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { CalendarDays, Clock3, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { PageHeader, RoleLoadingState, SectionCard, StatCard, PageContainer } from "@/components/app/ui";
@@ -30,6 +31,7 @@ function createScheduleId(prefix: string) {
 const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function SettingsPage() {
+  const searchParams = useSearchParams();
   const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [form, setForm] = useState(snapshot.settings);
@@ -112,6 +114,13 @@ export default function SettingsPage() {
   const officeWindowLabel = `${form.officeStartTime} – ${form.officeEndTime}`;
   const weekendLabels = WEEKDAY_OPTIONS.filter((day) => form.weekendDays.includes(day.value)).map((day) => day.label);
   const settingsRole = session?.user?.effectiveRole ?? session?.user?.role;
+  const requestedTab = searchParams.get("tab");
+  const defaultTab = requestedTab === "office-network" && isOwner ? "office-network" : "policy";
+  const [activeTab, setActiveTab] = useState(defaultTab);
+
+  useEffect(() => {
+    if (requestedTab === "office-network" && isOwner) setActiveTab("office-network");
+  }, [isOwner, requestedTab]);
 
   if (sessionStatus === "loading" || !settingsRole) {
     return <RoleLoadingState title="Loading settings" description="Checking your workspace role." />;
@@ -163,7 +172,7 @@ export default function SettingsPage() {
         <StatCard label="Approval" value={form.requireManagerApproval ? "Required" : "Open"} icon={ShieldCheck} tone="slate" />
       </div>
 
-      <Tabs defaultValue="policy">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="policy">Policy</TabsTrigger>
           <TabsTrigger value="schedule">Schedule</TabsTrigger>
