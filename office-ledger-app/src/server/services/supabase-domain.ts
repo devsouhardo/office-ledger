@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import type { AppSession } from "@/lib/use-app-session"
+import { ensureOfficeNetworkForCheckIn, getOfficeNetworkStatus, logCheckInAttempt } from "@/server/services/office-network"
+import { resolveRequestIp, maskIp } from "@/server/services/request-ip"
 
 export type AnyRecord = Record<string, any>
 
@@ -888,6 +890,17 @@ export function serializeAttendance(row: AnyRecord, user?: AnyRecord | null, mem
   }
 }
 
+function weekRangeForDateKey(dateKey: string) {
+  const current = new Date(`${dateKey}T00:00:00Z`)
+  const day = current.getUTCDay()
+  const mondayOffset = day === 0 ? -6 : 1 - day
+  const start = new Date(current)
+  start.setUTCDate(current.getUTCDate() + mondayOffset)
+  const end = new Date(start)
+  end.setUTCDate(start.getUTCDate() + 6)
+  return { start: todayKey(start), end: todayKey(end) }
+}
+
 function calculateLateMinutes(location: AnyRecord | null, now = new Date()) {
   if (!location?.office_start_time) return 0
   const [hh, mm] = String(location.office_start_time).split(":").map((value) => Number(value))
@@ -922,13 +935,13 @@ export async function handleAttendance(req: NextRequest) {
       const body = await req.json()
       const checkInMode = normalizedText(body.checkInType ?? body.check_in_mode).toLowerCase()
       if (!["office", "remote"].includes(checkInMode)) return jsonError("Choose Office check-in or Remote check-in.")
-      if (checkInMode === "remote" && auth.context.location?.remote_work_allowed === false) return jsonError("Remote check-in is not enabled for this office.")
 
       const now = new Date()
       const attendanceDate = dateKeyInTimeZone(now, auth.context.location?.timezone)
-      const lateByMinutes = checkInMode === "office" ? calculateLateMinutes(auth.context.location, now) : 0
-      const remoteNeedsApproval = checkInMode === "remote" && auth.context.location?.require_remote_approval !== false
-      const lateNeedsReview = lateByMinutes > 0
+      const requestIp = resolveRequestIp(req)
+      const remoteReason = normalizedText(body.remoteReason ?? body.note)
+      const lateReason = normalizedText(body.lateReason ?? body.note)
+      let officeNetworkStatus: Awaited<ReturnType<typeof getOfficeNetworkStatus>> | null = null
 
       const existingQuery = admin
         .from("attendance_records")
@@ -945,6 +958,58 @@ export async function handleAttendance(req: NextRequest) {
         })
       }
 
+      if (checkInMode === "office") {
+        const networkCheck = await ensureOfficeNetworkForCheckIn(auth.context, req)
+        officeNetworkStatus = networkCheck.status
+        if (!networkCheck.ok) {
+          return NextResponse.json({
+            error: networkCheck.status.message || "You are not connected to an approved office network.",
+            code: "OFFICE_NETWORK_REQUIRED",
+            remoteWorkAllowed: networkCheck.status.remoteWorkAllowed,
+            remoteCheckInAvailable: networkCheck.status.remoteCheckInAvailable,
+            currentIpMasked: networkCheck.status.currentIpMasked,
+          }, { status: 403 })
+        }
+      }
+
+      if (checkInMode === "remote") {
+        const remoteAllowed = Boolean(auth.context.location?.remote_work_allowed)
+        if (!remoteAllowed) {
+          await logCheckInAttempt(auth.context, req, "remote", false, "REMOTE_CHECKIN_DISABLED", "Remote check-in is not enabled for this office.")
+          return NextResponse.json({ error: "Remote check-in is not enabled for this office.", code: "REMOTE_CHECKIN_DISABLED" }, { status: 403 })
+        }
+
+        if (auth.context.location?.require_remote_reason && !remoteReason) {
+          await logCheckInAttempt(auth.context, req, "remote", false, "REMOTE_REASON_REQUIRED", "Remote check-in requires a reason.")
+          return NextResponse.json({ error: "Remote check-in requires a reason.", code: "REMOTE_REASON_REQUIRED" }, { status: 400 })
+        }
+
+        const weeklyLimit = numberValue(auth.context.location?.remote_days_per_week, 0)
+        if (weeklyLimit > 0) {
+          const { start, end } = weekRangeForDateKey(attendanceDate)
+          const { count, error: countError } = await admin
+            .from("attendance_records")
+            .select("id", { count: "exact", head: true })
+            .eq("membership_id", auth.context.membership?.id)
+            .eq("check_in_mode", "remote")
+            .neq("remote_approval_status", "rejected")
+            .gte("attendance_date", start)
+            .lte("attendance_date", end)
+
+          if (countError) throw new Error(countError.message)
+          if ((count ?? 0) >= weeklyLimit) {
+            await logCheckInAttempt(auth.context, req, "remote", false, "REMOTE_WEEKLY_LIMIT_REACHED", "You have reached this week's remote check-in limit.")
+            return NextResponse.json({ error: "You have reached this week's remote check-in limit.", code: "REMOTE_WEEKLY_LIMIT_REACHED" }, { status: 403 })
+          }
+        }
+      }
+
+      const lateByMinutes = checkInMode === "office" ? calculateLateMinutes(auth.context.location, now) : 0
+      const remoteNeedsApproval = checkInMode === "remote" && auth.context.location?.require_remote_approval !== false
+      const lateNeedsReview = lateByMinutes > 0
+      const networkVerificationStatus = checkInMode === "office" ? "approved_office_network" : "remote_allowed"
+      const networkVerificationMessage = checkInMode === "office" ? officeNetworkStatus?.message ?? "Approved office network." : "Remote check-in policy allowed."
+
       const row = {
         organization_id: auth.context.membership?.organization_id,
         location_id: auth.context.membership?.location_id,
@@ -953,11 +1018,17 @@ export async function handleAttendance(req: NextRequest) {
         check_in_mode: checkInMode,
         check_in_at: now.toISOString(),
         late_by_minutes: lateByMinutes,
-        late_reason: lateNeedsReview ? normalizedText(body.lateReason ?? body.note) || null : null,
+        late_reason: lateNeedsReview ? lateReason || null : null,
         late_review_status: lateNeedsReview ? "pending" : "not_required",
-        remote_reason: checkInMode === "remote" ? normalizedText(body.remoteReason ?? body.note) || null : null,
+        remote_reason: checkInMode === "remote" ? remoteReason || null : null,
         remote_approval_status: remoteNeedsApproval ? "pending" : "not_required",
         missing_checkout_status: "not_required",
+        check_in_ip: requestIp.usable ? requestIp.ip : null,
+        check_in_ip_masked: maskIp(requestIp.ip),
+        office_network_id: checkInMode === "office" ? officeNetworkStatus?.matchedNetworkId ?? null : null,
+        network_verification_status: networkVerificationStatus,
+        network_verification_message: networkVerificationMessage,
+        check_in_user_agent: req.headers.get("user-agent"),
       }
 
       const { data, error } = await admin.from("attendance_records").insert(row).select("*").single()

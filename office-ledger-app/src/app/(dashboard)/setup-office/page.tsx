@@ -379,6 +379,9 @@ export default function SetupOfficePage() {
                     <span className="text-[var(--color-muted-foreground)]">{value}</span>
                   </p>
                 ))}
+                <div className="mt-4 rounded-lg border border-[var(--color-info-border)] bg-[var(--color-info-surface)] px-4 py-3 text-[var(--color-info-text)]">
+                  After creating the workspace, open Settings → Office Network while connected to the physical office WiFi and add the approved office network.
+                </div>
               </div>
             )}
 

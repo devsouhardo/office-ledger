@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 import { cn } from "@/lib/utils";
+import { OfficeNetworkSettings } from "@/components/settings/OfficeNetworkSettings";
 
 type AuditItem = { id: string; action: string; targetType: string; note?: string; createdAt: string };
 
@@ -166,6 +167,7 @@ export default function SettingsPage() {
         <TabsList>
           <TabsTrigger value="policy">Policy</TabsTrigger>
           <TabsTrigger value="schedule">Schedule</TabsTrigger>
+          {isOwner && <TabsTrigger value="office-network">Office Network</TabsTrigger>}
           {isOwner && <TabsTrigger value="audit">Audit</TabsTrigger>}
         </TabsList>
 
@@ -373,6 +375,12 @@ export default function SettingsPage() {
             )}
           </TabsContent>
         </form>
+
+        {isOwner && (
+          <TabsContent value="office-network">
+            <OfficeNetworkSettings />
+          </TabsContent>
+        )}
 
         {isOwner && (
           <TabsContent value="audit">

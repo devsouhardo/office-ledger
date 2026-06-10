@@ -13,6 +13,17 @@ import { PaginationControls } from "@/components/dashboard/manager/manager-repor
 import { useWorkspaceStore, type AttendanceRecord } from "@/lib/workspace-store";
 
 type CheckInType = "office" | "remote";
+type NetworkStatus = {
+  isConfigured: boolean;
+  isOnApprovedOfficeNetwork: boolean;
+  officeCheckInAvailable: boolean;
+  remoteCheckInAvailable: boolean;
+  remoteWorkAllowed: boolean;
+  remoteReasonRequired: boolean;
+  currentIpMasked: string | null;
+  matchedNetworkLabel: string | null;
+  message: string;
+};
 const STATUS_LABEL: Record<string, string> = { present: "Present", late: "Late", absent: "Absent", remote: "Remote", on_leave: "On leave" };
 const STATUS_TONE: Record<string, "success" | "warning" | "caution" | "info" | "muted" | "danger"> = { present: "success", late: "caution", remote: "info", on_leave: "muted", absent: "danger" };
 
@@ -42,6 +53,8 @@ export default function AttendancePage() {
   const [todayLogPage, setTodayLogPage] = useState(1);
   const [todayLogPageSize, setTodayLogPageSize] = useState(10);
   const [selectedApprovalIds, setSelectedApprovalIds] = useState<Set<string>>(new Set());
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(null);
+  const [networkLoading, setNetworkLoading] = useState(false);
 
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isManager = role === "manager" || role === "superadmin";
@@ -62,7 +75,20 @@ export default function AttendancePage() {
     } finally { setLoading(false); }
   }, [setSnapshot]);
 
+  const loadNetworkStatus = useCallback(async () => {
+    if (isOwner) return;
+    setNetworkLoading(true);
+    try {
+      const response = await fetch("/api/attendance/network-status", { cache: "no-store" });
+      const data = await response.json().catch(() => null);
+      if (response.ok) setNetworkStatus(data as NetworkStatus);
+    } finally {
+      setNetworkLoading(false);
+    }
+  }, [isOwner]);
+
   useEffect(() => { void loadAttendance(); }, [loadAttendance]);
+  useEffect(() => { void loadNetworkStatus(); }, [loadNetworkStatus]);
 
   const handleCheckIn = async (checkInType: CheckInType) => {
     setBusy(true); setError("");
@@ -73,6 +99,7 @@ export default function AttendancePage() {
       const attendance = data.attendance as AttendanceRecord;
       setSnapshot((current) => ({ ...current, attendance: [attendance, ...current.attendance.filter((r) => r.id !== attendance.id && !(r.userId === attendance.userId && r.date === attendance.date))] }));
       setNote("");
+      void loadNetworkStatus();
     } catch { setError("Failed to check in."); }
     finally { setBusy(false); }
   };
@@ -132,6 +159,9 @@ export default function AttendancePage() {
   const lateCount = todayRecords.filter((r) => r.status === "late").length;
   const remoteCount = todayRecords.filter((r) => r.status === "remote").length;
   const checkedOutCount = todayRecords.filter((r) => Boolean(r.checkOut)).length;
+  const officeCheckInDisabled = busy || networkLoading || networkStatus?.officeCheckInAvailable !== true;
+  const remoteCheckInDisabled = busy || networkLoading || networkStatus?.remoteCheckInAvailable !== true;
+  const networkAlertTone: "success" | "warning" | "danger" | "info" = networkStatus?.officeCheckInAvailable ? "success" : networkStatus?.remoteCheckInAvailable ? "warning" : "danger";
 
   if (sessionStatus === "loading" || !role) {
     return <RoleLoadingState title="Loading attendance" description="Checking your role before showing attendance tools." />;
@@ -144,7 +174,7 @@ export default function AttendancePage() {
         title={isOwner ? "Attendance report" : "Today's attendance"}
         description={isOwner ? "You are exempt from personal check-in. Monitor attendance from the tracker." : `Office and remote check-in for ${new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}.`}
         actions={
-          <Button variant="outline" size="sm" onClick={() => void loadAttendance()}>
+          <Button variant="outline" size="sm" onClick={() => { void loadAttendance(); void loadNetworkStatus(); }}>
             <RefreshCw className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
             Refresh
           </Button>
@@ -185,16 +215,28 @@ export default function AttendancePage() {
             </div>
           ) : (
             <div className="space-y-4">
+              {networkStatus ? (
+                <InlineAlert tone={networkAlertTone}>
+                  <span className="font-medium">{networkStatus.message}</span>
+                  {networkStatus.currentIpMasked ? <span className="block text-xs opacity-80">Current connection: {networkStatus.currentIpMasked}</span> : null}
+                  {networkStatus.matchedNetworkLabel ? <span className="block text-xs opacity-80">Matched network: {networkStatus.matchedNetworkLabel}</span> : null}
+                </InlineAlert>
+              ) : networkLoading ? (
+                <InlineAlert tone="info">Checking whether this device is connected to an approved office network.</InlineAlert>
+              ) : null}
               <div className="grid gap-3 sm:grid-cols-2">
-                <Button className="h-12 justify-center" disabled={busy} onClick={() => void handleCheckIn("office")}>
+                <Button className="h-12 justify-center" disabled={officeCheckInDisabled} onClick={() => void handleCheckIn("office")}>
                   <Building2 className="h-4 w-4" />
                   Check in Office
                 </Button>
-                <Button variant="outline" className="h-12 justify-center" disabled={busy} onClick={() => void handleCheckIn("remote")}>
+                <Button variant="outline" className="h-12 justify-center" disabled={remoteCheckInDisabled} onClick={() => void handleCheckIn("remote")}>
                   <Home className="h-4 w-4" />
                   Check in Remote
                 </Button>
               </div>
+              {networkStatus?.remoteReasonRequired && !networkStatus.officeCheckInAvailable ? (
+                <p className="text-xs text-[var(--color-muted-foreground)]">Remote check-in is available, but a reason is required by your office policy.</p>
+              ) : null}
               <div className="space-y-1.5">
                 <Label htmlFor="att-note">Reason / note (optional)</Label>
                 <Textarea id="att-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Use this for remote reason or late explanation." className="min-h-[4.5rem]" />
