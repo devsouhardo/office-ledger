@@ -1,4 +1,4 @@
-# Office Ledger
+# Office Ledger.
 
 Office management app for attendance, leave, tasks, meetings, announcements, complaints, and manager workflows.
 
