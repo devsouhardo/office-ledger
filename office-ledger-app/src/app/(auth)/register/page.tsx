@@ -74,10 +74,7 @@ function RegisterPageContent() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor="phone">
-              Phone number{" "}
-              <span className="text-[var(--color-muted-foreground)]">(optional)</span>
-            </Label>
+            <Label htmlFor="phone">Phone number</Label>
             <Input
               id="phone"
               type="tel"
