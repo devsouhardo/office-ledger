@@ -15,6 +15,8 @@ import { useWorkspaceStore, type AttendanceRecord } from "@/lib/workspace-store"
 type CheckInType = "office" | "remote";
 type NetworkStatus = {
   isConfigured: boolean;
+  hasActiveOfficeNetwork: boolean;
+  officeNetworkCheckinEnabled: boolean;
   isOnApprovedOfficeNetwork: boolean;
   officeCheckInAvailable: boolean;
   remoteCheckInAvailable: boolean;
@@ -161,7 +163,7 @@ export default function AttendancePage() {
   const checkedOutCount = todayRecords.filter((r) => Boolean(r.checkOut)).length;
   const officeCheckInDisabled = busy || networkLoading || networkStatus?.officeCheckInAvailable !== true;
   const remoteCheckInDisabled = busy || networkLoading || networkStatus?.remoteCheckInAvailable !== true;
-  const networkAlertTone: "success" | "warning" | "danger" | "info" = networkStatus?.officeCheckInAvailable ? "success" : networkStatus?.remoteCheckInAvailable ? "warning" : "danger";
+  const networkAlertTone: "success" | "warning" | "danger" | "info" = !networkStatus?.officeNetworkCheckinEnabled ? "warning" : networkStatus?.officeCheckInAvailable ? "success" : networkStatus?.remoteCheckInAvailable ? "warning" : "danger";
 
   if (sessionStatus === "loading" || !role) {
     return <RoleLoadingState title="Loading attendance" description="Checking your role before showing attendance tools." />;
@@ -219,10 +221,11 @@ export default function AttendancePage() {
                 <InlineAlert tone={networkAlertTone}>
                   <span className="font-medium">{networkStatus.message}</span>
                   {networkStatus.currentIpMasked ? <span className="block text-xs opacity-80">Current connection: {networkStatus.currentIpMasked}</span> : null}
+                  {networkStatus.officeNetworkCheckinEnabled ? <span className="block text-xs opacity-80">Protection: enabled</span> : <span className="block text-xs opacity-80">Protection: off</span>}
                   {networkStatus.matchedNetworkLabel ? <span className="block text-xs opacity-80">Matched network: {networkStatus.matchedNetworkLabel}</span> : null}
                 </InlineAlert>
               ) : networkLoading ? (
-                <InlineAlert tone="info">Checking whether this device is connected to an approved office network.</InlineAlert>
+                <InlineAlert tone="info">Checking the current office network policy.</InlineAlert>
               ) : null}
               <div className="grid gap-3 sm:grid-cols-2">
                 <Button className="h-12 justify-center" disabled={officeCheckInDisabled} onClick={() => void handleCheckIn("office")}>

@@ -29,8 +29,8 @@ function isUuid(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
 }
 
-function jsonError(message: string, status = 400) {
-  return NextResponse.json({ error: message }, { status, headers: noStoreHeaders() })
+function jsonError(message: string, status = 400, code?: string) {
+  return NextResponse.json({ error: message, code }, { status, headers: noStoreHeaders() })
 }
 
 async function audit(context: DomainContext, input: { action: string; targetType: string; targetId?: string | null; note?: string | null; before?: any; after?: any }) {
@@ -54,6 +54,8 @@ async function audit(context: DomainContext, input: { action: string; targetType
 
 export type OfficeNetworkStatus = {
   isConfigured: boolean
+  hasActiveOfficeNetwork: boolean
+  officeNetworkCheckinEnabled: boolean
   isOnApprovedOfficeNetwork: boolean
   officeCheckInAvailable: boolean
   remoteCheckInAvailable: boolean
@@ -91,6 +93,10 @@ function locationId(context: DomainContext) {
 
 function organizationId(context: DomainContext) {
   return context.membership?.organization_id ?? context.organization?.id ?? null
+}
+
+function officeNetworkProtectionEnabled(context: DomainContext) {
+  return Boolean(context.location?.office_network_checkin_enabled)
 }
 
 function normalizeCidrInput(value: string) {
@@ -190,6 +196,7 @@ export async function getOfficeNetworkStatus(context: DomainContext, req: NextRe
   const locId = locationId(context)
   const resolved = resolveRequestIp(req)
   const activeCount = await countActiveOfficeNetworks(context)
+  const protectionEnabled = officeNetworkProtectionEnabled(context)
   const remoteWorkAllowed = Boolean(context.location?.remote_work_allowed)
   const remoteReasonRequired = Boolean(context.location?.require_remote_reason)
   const remoteApprovalRequired = context.location?.require_remote_approval !== false
@@ -212,17 +219,17 @@ export async function getOfficeNetworkStatus(context: DomainContext, req: NextRe
     matchedNetworkLabel = match?.network_label ?? null
   }
 
-  const isConfigured = activeCount > 0
-  const officeCheckInAvailable = isConfigured && isMatched
+  const hasActiveOfficeNetwork = activeCount > 0
+  const officeCheckInAvailable = protectionEnabled ? hasActiveOfficeNetwork && isMatched : true
   const remoteCheckInAvailable = remoteWorkAllowed
   const currentIpMasked = maskIp(resolved.ip)
 
-  let message = "Office network protection is not configured yet."
-  if (!isConfigured) message = "Office check-in is blocked until the owner adds an approved office network."
-  else if (!resolved.usable) message = resolved.message
-  else if (officeCheckInAvailable) message = `This connection matches ${matchedNetworkLabel ?? "an approved office network"}.`
-  else if (remoteCheckInAvailable) message = "This connection is not approved for office check-in. Remote check-in is available."
-  else message = "This connection is not approved for office check-in, and remote check-in is disabled."
+  let message = "Office network protection is turned off. Office check-in is currently allowed from any internet connection."
+  if (protectionEnabled && !hasActiveOfficeNetwork) message = "Office network protection is enabled, but no active approved network exists. Add an office network or turn protection off."
+  else if (protectionEnabled && !resolved.usable) message = resolved.message
+  else if (protectionEnabled && officeCheckInAvailable) message = `This connection matches ${matchedNetworkLabel ?? "an approved office network"}.`
+  else if (protectionEnabled && remoteCheckInAvailable) message = "This connection is not approved for office check-in. Remote check-in is available."
+  else if (protectionEnabled) message = "This connection is not approved for office check-in, and remote check-in is disabled."
 
   const diagnostics = {
     usedIp: includeOwnerDiagnostics ? resolved.ip : null,
@@ -235,7 +242,9 @@ export async function getOfficeNetworkStatus(context: DomainContext, req: NextRe
   }
 
   return {
-    isConfigured,
+    isConfigured: hasActiveOfficeNetwork,
+    hasActiveOfficeNetwork,
+    officeNetworkCheckinEnabled: protectionEnabled,
     isOnApprovedOfficeNetwork: isMatched,
     officeCheckInAvailable,
     remoteCheckInAvailable,
@@ -253,6 +262,7 @@ export async function getOfficeNetworkStatus(context: DomainContext, req: NextRe
 
 export async function ensureOfficeNetworkForCheckIn(context: DomainContext, req: NextRequest) {
   const status = await getOfficeNetworkStatus(context, req, false)
+  if (!status.officeNetworkCheckinEnabled) return { ok: true as const, status }
   if (status.officeCheckInAvailable) return { ok: true as const, status }
 
   await logCheckInAttempt(context, req, "office", false, "OFFICE_NETWORK_REQUIRED", status.message)
@@ -333,6 +343,13 @@ export async function createOfficeNetwork(context: DomainContext, req: NextReque
   return NextResponse.json({ network: serializeOfficeNetwork(data) }, { status: 201, headers: noStoreHeaders() })
 }
 
+async function preventLastActiveNetworkRemoval(context: DomainContext, network: AnyRecord) {
+  if (!officeNetworkProtectionEnabled(context) || network.status !== "active") return null
+  const activeCount = await countActiveOfficeNetworks(context)
+  if (activeCount > 1) return null
+  return "You cannot remove the last active office network while protection is enabled. Add another network first or turn protection off."
+}
+
 export async function updateOfficeNetwork(context: DomainContext, req: NextRequest, networkId: string, body: AnyRecord) {
   if (!canManageOfficeNetworks(context)) return jsonError("Only the organization owner can manage office networks.", 403)
 
@@ -356,7 +373,11 @@ export async function updateOfficeNetwork(context: DomainContext, req: NextReque
   if (body.label !== undefined) patch.label = normalizedText(body.label) || existing.label
   if (body.note !== undefined) patch.note = normalizedText(body.note) || null
 
-  if (action === "disable") patch.status = "disabled"
+  if (action === "disable") {
+    const lastNetworkError = await preventLastActiveNetworkRemoval(context, existing)
+    if (lastNetworkError) return jsonError(lastNetworkError, 409, "LAST_ACTIVE_NETWORK_REQUIRED")
+    patch.status = "disabled"
+  }
   if (action === "enable") patch.status = "active"
 
   if (action === "replace_with_current_ip") {
@@ -408,6 +429,9 @@ export async function deleteOfficeNetwork(context: DomainContext, networkId: str
   if (existingError) throw new Error(existingError.message)
   if (!existing) return jsonError("Office network not found.", 404)
 
+  const lastNetworkError = await preventLastActiveNetworkRemoval(context, existing)
+  if (lastNetworkError) return jsonError(lastNetworkError, 409, "LAST_ACTIVE_NETWORK_REQUIRED")
+
   const { data, error } = await db()
     .from("location_allowed_networks")
     .update({ status: "deleted", updated_at: new Date().toISOString() })
@@ -418,6 +442,47 @@ export async function deleteOfficeNetwork(context: DomainContext, networkId: str
   if (error) throw new Error(error.message)
   await audit(context, { action: "office_network.deleted", targetType: "location_allowed_network", targetId: data.id, before: existing, after: data })
   return NextResponse.json({ ok: true }, { headers: noStoreHeaders() })
+}
+
+export async function updateOfficeNetworkPolicy(context: DomainContext, body: AnyRecord) {
+  if (!canManageOfficeNetworks(context)) return jsonError("Only the organization owner can manage office network protection.", 403)
+
+  const locId = locationId(context)
+  if (!locId) return jsonError("Active workspace location is required.", 400)
+
+  const enabled = body.officeNetworkCheckinEnabled ?? body.office_network_checkin_enabled
+  if (typeof enabled !== "boolean") return jsonError("Choose whether office network protection is enabled.", 400)
+
+  const before = { office_network_checkin_enabled: officeNetworkProtectionEnabled(context) }
+
+  if (enabled) {
+    const activeCount = await countActiveOfficeNetworks(context)
+    if (activeCount < 1) {
+      return jsonError("Add at least one approved office network before turning on protection.", 409, "APPROVED_NETWORK_REQUIRED")
+    }
+  } else if (body.confirmed !== true) {
+    return jsonError("Confirm that office check-in will be allowed from any internet connection before turning protection off.", 400, "CONFIRMATION_REQUIRED")
+  }
+
+  const { data, error } = await db()
+    .from("locations")
+    .update({ office_network_checkin_enabled: enabled })
+    .eq("id", locId)
+    .select("*")
+    .single()
+
+  if (error) throw new Error(error.message)
+
+  const action = enabled ? "office_network_policy.enabled" : "office_network_policy.disabled"
+  await audit(context, {
+    action,
+    targetType: "location",
+    targetId: locId,
+    before,
+    after: { office_network_checkin_enabled: Boolean(data.office_network_checkin_enabled) },
+  })
+
+  return NextResponse.json({ officeNetworkCheckinEnabled: Boolean(data.office_network_checkin_enabled) }, { headers: noStoreHeaders() })
 }
 
 export function officeNetworkHeaders() {
