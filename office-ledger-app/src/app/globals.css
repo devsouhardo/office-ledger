@@ -13,7 +13,11 @@
 }
 
 /* ─── Design tokens ──────────────────────────────────────── */
-@theme {
+/* `static` forces Tailwind v4 to emit every token even when it's only
+ * referenced via arbitrary `var(--color-…)` values (which the usage scanner
+ * doesn't track). Without it, the production build tree-shakes the brand
+ * palette and the app renders colorless. */
+@theme static {
   /* Font */
   --font-sans: "Geist", "GeistSans", system-ui, -apple-system, "Segoe UI", sans-serif;
 
@@ -407,6 +411,109 @@ body {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
   animation: draw-check 0.45s var(--ease-out-quart) 0.08s both;
+}
+
+/* Ambient grid drift — a slow diagonal crawl of the hero/CTA grid pattern.
+ * Subtle enough to read as "live surface", not decoration. Background-position
+ * only, so it never triggers layout. Motion-safe gated below. */
+@keyframes grid-drift {
+  from { background-position: 0 0, 0 0; }
+  to   { background-position: 38px 0, 0 38px; }
+}
+
+/* Live tick — a metric tile briefly lifts and rings when its value updates,
+ * conveying a real check-in landing. */
+@keyframes tick-flash {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 0%, transparent); }
+  30%  { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 38%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 0%, transparent); }
+}
+
+/* Atmosphere: drifting cloud blobs + slowly rising motes (the "clouds and
+ * things" layer). Transform/opacity only, so they stay on the compositor. */
+@keyframes cloud-float {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50%      { transform: translate3d(2.5%, -3%, 0) scale(1.07); }
+}
+@keyframes mote-rise {
+  0%   { transform: translateY(10px); opacity: 0; }
+  12%  { opacity: var(--mote-opacity, 0.5); }
+  88%  { opacity: var(--mote-opacity, 0.5); }
+  100% { transform: translateY(-140px); opacity: 0; }
+}
+
+/* Demo micro-interaction keyframes (fake usage). */
+@keyframes caret-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes toast-pop {
+  0%   { opacity: 0; transform: translateY(10px) scale(0.96); }
+  12%  { opacity: 1; transform: translateY(0) scale(1); }
+  82%  { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-6px) scale(0.98); }
+}
+@keyframes float-soft {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-8px); }
+}
+
+/* Hero entrance — CSS, not JS. Runs at first paint so the LCP headline never
+ * waits on hydration. Each element starts visible-on-paint then rises; under
+ * reduced motion the animation is skipped and content is simply shown. */
+@keyframes hero-rise {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes hero-word {
+  from { opacity: 0; transform: translateY(0.4em); filter: blur(10px); }
+  to   { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+@keyframes hero-dash {
+  from { opacity: 0; transform: perspective(1500px) translateY(64px) rotateX(14deg) scale(0.95); }
+  to   { opacity: 1; transform: perspective(1500px) translateY(0) rotateX(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-grid-drift { animation: grid-drift 16s linear infinite; }
+  .animate-tick-flash { animation: tick-flash 0.9s var(--ease-out-quart); }
+  .animate-cloud      { animation: cloud-float var(--cloud-dur, 24s) ease-in-out infinite; }
+  .animate-mote       { animation: mote-rise var(--mote-dur, 9s) linear var(--mote-delay, 0s) infinite; }
+  .animate-caret      { animation: caret-blink 1.05s step-end infinite; }
+  .animate-toast      { animation: toast-pop var(--toast-dur, 4.5s) var(--ease-out-quint) infinite; }
+  .animate-float-soft { animation: float-soft var(--float-dur, 6s) ease-in-out infinite; }
+
+  .hero-item { animation: hero-rise 0.6s var(--ease-out-expo) both; animation-delay: var(--d, 0s); }
+  .hero-word { display: inline-block; animation: hero-word 0.75s var(--ease-out-expo) both; animation-delay: var(--d, 0s); }
+  .hero-dash { animation: hero-dash 0.95s var(--ease-out-expo) 0.45s both; }
+}
+
+/* ─── Glass surfaces ─────────────────────────────────────── */
+/* Text-bearing glass keeps a high white mix so body copy still clears 4.5:1
+ * over the cloud/aurora behind it. `.glass` is for chrome, `.glass-strong`
+ * for data/text panels, `.glass-dark` for panels on navy. */
+.glass {
+  background: color-mix(in srgb, #ffffff 58%, transparent);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid color-mix(in srgb, #ffffff 60%, transparent);
+  box-shadow: 0 20px 60px rgb(10 31 61 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.7);
+}
+.glass-strong {
+  background: color-mix(in srgb, #ffffff 85%, transparent);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid color-mix(in srgb, #ffffff 70%, transparent);
+  box-shadow: 0 18px 50px rgb(10 31 61 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.85);
+}
+.glass-dark {
+  background: color-mix(in srgb, var(--color-office-navy) 52%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow: 0 20px 60px rgb(10 31 61 / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.14);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  /* No backdrop-filter: fall back to opaque so text never loses contrast. */
+  .glass, .glass-strong { background: color-mix(in srgb, #ffffff 94%, transparent); }
+  .glass-dark { background: color-mix(in srgb, var(--color-office-navy) 88%, transparent); }
 }
 
 /* Stagger helpers — up to 8 children */
