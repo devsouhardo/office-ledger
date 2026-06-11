@@ -6,6 +6,7 @@ import {
   CalendarClock,
   ClipboardCheck,
   ClipboardList,
+  CreditCard,
   Home,
   Inbox,
   LayoutDashboard,
@@ -174,6 +175,15 @@ export const DASHBOARD_NAV: NavigationItem[] = [
     icon: Settings2,
     accent: "from-slate-500/20 to-zinc-500/20",
     mobile: true,
+    roles: ["manager"],
+  },
+  {
+    href: "/billing",
+    label: "Billing",
+    shortLabel: "Billing",
+    icon: CreditCard,
+    accent: "from-emerald-500/20 to-sky-400/20",
+    mobile: false,
     roles: ["manager"],
   },
   {

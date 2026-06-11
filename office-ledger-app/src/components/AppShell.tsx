@@ -10,6 +10,7 @@ import {
   BellRing,
   ChevronLeft,
   ChevronRight,
+  CreditCard,
   Expand,
   LogOut,
   Menu,
@@ -39,6 +40,8 @@ import { toast } from "sonner";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
 const HEADER_NAV_TARGETS = new Set(["/attendance-tracker"]);
+const UNPAID_OWNER_ROUTES = new Set(["/billing", "/my-profile", "/setup-office"]);
+const UNPAID_MEMBER_ROUTES = new Set(["/my-profile"]);
 const WORKSPACE_SYNC_INTERVAL_MS = 300000;
 const WORKSPACE_SYNC_MIN_AGE_MS = 12000;
 
@@ -71,6 +74,12 @@ type HeaderNotificationItem = {
   sourceId?: string | null;
   createdAt: string;
 };
+type BillingAccessState = {
+  status: string;
+  isActive: boolean;
+  canManageBilling: boolean;
+  currentPeriodEnd?: string | null;
+};
 
 const HEADER_ICON_BUTTON_CLASS =
   "tap-target relative flex h-8 w-8 items-center justify-center rounded-md transition-all duration-150";
@@ -100,7 +109,7 @@ function buildSidebarGroups(items: ShellNavItem[]) {
     },
     {
       label: "Workspace",
-      hrefs: ["/announcements", "/complaints", "/settings"],
+      hrefs: ["/announcements", "/complaints", "/settings", "/billing"],
     },
   ];
 
@@ -391,6 +400,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [noticeDropdownOpen, setNoticeDropdownOpen] = useState(false);
   const [sessionLifecycleAccepted, setSessionLifecycleAccepted] = useState(false);
   const [syncError, setSyncError] = useState(false);
+  const [billingAccess, setBillingAccess] = useState<BillingAccessState | null>(null);
+  const [billingAccessLoading, setBillingAccessLoading] = useState(false);
   const notificationDropdownRef = useRef<HTMLDivElement>(null);
   const noticeDropdownRef = useRef<HTMLDivElement>(null);
   const notificationTriggerRef = useRef<HTMLButtonElement>(null);
@@ -400,6 +411,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const syncWorkspaceRef = useRef<((force?: boolean) => void) | null>(null);
   const isPublicRoute = PUBLIC_ROUTES.has(pathname);
   const role = session?.user?.effectiveRole ?? session?.user?.role;
+  const isOwner = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
   const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
   const currentUserId = session?.user?.appUserId ?? session?.user?.id;
   const currentLocationId = session?.user?.locationId;
@@ -407,6 +419,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
   const requiresWorkspaceSetup = status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
   const hasAcceptedSession = status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
+  const requiresBillingGate = status === "authenticated" && role !== "superadmin" && hasActiveMembership;
+  const billingLocked = requiresBillingGate && billingAccess ? !billingAccess.isActive : false;
+  const unpaidAllowedRoutes = isOwner ? UNPAID_OWNER_ROUTES : UNPAID_MEMBER_ROUTES;
+  const unpaidRouteAllowed = Array.from(unpaidAllowedRoutes).some((href) => pathname === href || pathname.startsWith(`${href}/`));
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -445,6 +461,35 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("pagehide", handlePageHide);
     return () => { window.removeEventListener("pagehide", handlePageHide); };
   }, [isPublicRoute, router, status]);
+
+  useEffect(() => {
+    if (!requiresBillingGate || !hasAcceptedSession) {
+      setBillingAccess(null);
+      setBillingAccessLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setBillingAccessLoading(true);
+    void (async () => {
+      try {
+        const response = await fetch("/api/billing/access", { cache: "no-store" });
+        const data = await response.json().catch(() => null);
+        if (!cancelled) setBillingAccess(response.ok ? data : { status: "inactive", isActive: false, canManageBilling: isOwner });
+      } catch {
+        if (!cancelled) setBillingAccess({ status: "inactive", isActive: false, canManageBilling: isOwner });
+      } finally {
+        if (!cancelled) setBillingAccessLoading(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [hasAcceptedSession, isOwner, requiresBillingGate]);
+
+  useEffect(() => {
+    if (!billingLocked || billingAccessLoading || unpaidRouteAllowed || !isOwner) return;
+    router.replace("/billing?required=1");
+  }, [billingAccessLoading, billingLocked, isOwner, router, unpaidRouteAllowed]);
 
   // ── Granular sync functions (used by realtime + polling fallback) ──
   const syncAttendance = useCallback(async () => {
@@ -731,9 +776,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const currentItem = getNavigationItem(pathname);
   const dashboardNav = getDashboardNavForRole(role, hasActiveMembership);
-  const availableNavItems = requiresWorkspaceSetup
+  const baseNavItems = requiresWorkspaceSetup
     ? dashboardNav.filter((item) => item.href === "/setup-office" || item.href === "/my-profile")
-    : dashboardNav.filter((item) => item.href !== "/setup-office");
+    : dashboardNav.filter((item) => item.href !== "/setup-office" && (item.href !== "/billing" || isOwner));
+  const availableNavItems = billingLocked
+    ? baseNavItems.filter((item) => unpaidAllowedRoutes.has(item.href))
+    : baseNavItems;
   const profileItem = availableNavItems.find((item) => item.href === "/my-profile");
   const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices" && item.href !== "/announcements" && item.href !== "/my-profile");
   const sidebarGroups = buildSidebarGroups(navItems);
@@ -759,13 +807,39 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     void signOut({ callbackUrl: "/login" });
   };
 
+  if (billingLocked && !billingAccessLoading && !unpaidRouteAllowed && !isOwner) {
+    return (
+      <TooltipProvider>
+        <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
+          <main className="flex min-h-0 flex-1 items-center justify-center p-6">
+            <div className="w-full max-w-lg rounded-xl border border-[var(--color-warning-border)] bg-[var(--color-card)] p-6 text-center shadow-sm">
+              <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-warning)] text-white">
+                <CreditCard className="h-5 w-5" aria-hidden />
+              </span>
+              <h1 className="mt-4 text-lg font-semibold text-[var(--color-foreground)]">Subscription required</h1>
+              <p className="mt-2 text-sm leading-6 text-[var(--color-muted-foreground)]">
+                This workspace is waiting for the organization owner to complete the subscription payment.
+              </p>
+              <div className="mt-5 flex justify-center gap-2">
+                <Button variant="outline" onClick={() => router.replace("/my-profile")}>Open profile</Button>
+                <Button variant="ghost" onClick={handleLogout}>Sign out</Button>
+              </div>
+            </div>
+          </main>
+        </div>
+      </TooltipProvider>
+    );
+  }
+
   const handleToggleNoticeDropdown = () => {
     setNotificationDropdownOpen(false);
-    const nextOpen = !noticeDropdownOpen;
-    setNoticeDropdownOpen(nextOpen);
-    if (nextOpen && currentUserId) {
-      markNoticesSeen(activeNotices.map((notice) => notice.id), currentUserId);
-    }
+    setNoticeDropdownOpen((open) => !open);
+  };
+
+  const handleMarkAllNoticesRead = () => {
+    if (!currentUserId) return;
+    markNoticesSeen(activeNotices.map((notice) => notice.id), currentUserId);
+    setNoticeDropdownOpen(false);
   };
 
   const handleToggleNotificationDropdown = () => {
@@ -905,12 +979,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                       <div>
                         <p className="text-sm font-semibold text-[var(--color-foreground)]">Notifications</p>
                         <p className="text-xs text-[var(--color-muted-foreground)]">
-                          {unreadCount > 0 ? `${unreadCount} unread update${unreadCount === 1 ? "" : "s"}` : "You are caught up"}
+                          {unreadCount > 0 ? `${unreadCount} unread update${unreadCount === 1 ? "" : "s"}` : "You are all caught up"}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {unreadCount > 0 ? (
-                          <Button variant="ghost" size="sm" onClick={() => void markAllNotificationsRead()}>
+                        {headerNotifications.length > 0 ? (
+                          <Button variant="ghost" size="sm" onClick={() => void markAllNotificationsRead()} disabled={unreadCount === 0}>
                             Mark all read
                           </Button>
                         ) : null}
@@ -1025,12 +1099,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                             : "No notices right now"}
                         </p>
                       </div>
-                      <Button variant="outline" size="sm" asChild>
-                        <Link href="/announcements" onClick={() => setNoticeDropdownOpen(false)}>
-                          <Expand className="h-3.5 w-3.5" />
-                          Expand
-                        </Link>
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {recentNotices.length > 0 ? (
+                          <Button variant="ghost" size="sm" onClick={handleMarkAllNoticesRead} disabled={unseenNoticeIds.length === 0}>
+                            Mark all read
+                          </Button>
+                        ) : null}
+                        <Button variant="outline" size="sm" asChild>
+                          <Link href="/announcements" onClick={() => setNoticeDropdownOpen(false)}>
+                            <Expand className="h-3.5 w-3.5" />
+                            Expand
+                          </Link>
+                        </Button>
+                      </div>
                     </div>
 
                     <div className={HEADER_DROPDOWN_BODY_CLASS}>

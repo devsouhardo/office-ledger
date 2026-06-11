@@ -70,8 +70,13 @@ export default function SetupOfficePage() {
   }, [status]);
 
   useEffect(() => {
-    if (activeMembership) router.replace(getDashboardPathForRole(activeMembership.role, true));
-  }, [activeMembership, router]);
+    if (!activeMembership) return;
+    if (session?.user?.isSupermanager && activeMembership.role === "manager") {
+      router.replace("/billing?required=1");
+      return;
+    }
+    router.replace(getDashboardPathForRole(activeMembership.role, true));
+  }, [activeMembership, router, session?.user?.isSupermanager]);
 
   const updateCreateForm = (patch: Partial<typeof createForm>) => { setError(""); setCreateForm((c) => ({ ...c, ...patch })); };
   const toggleWeekendDay = (day: WeekendDay) => {
@@ -123,7 +128,7 @@ export default function SetupOfficePage() {
       else {
         await syncWorkspaceToClient({ ...data.workspace, role: "manager" });
         setState({ membership: { id: data.workspace.membershipId, role: "manager", status: "active", organizationId: data.workspace.organizationId, locationId: data.workspace.id }, organization: { id: data.workspace.organizationId, name: data.workspace.companyName ?? createForm.companyName }, location: { id: data.workspace.id, name: data.workspace.name, address: data.workspace.address, inviteCode: data.workspace.inviteCode } });
-        router.replace("/manager-dashboard");
+        router.replace("/billing?required=1");
       }
     } catch { setError("Failed to create organization."); }
     finally { setLoading(false); }
