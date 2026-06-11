@@ -37,10 +37,10 @@ export function CommandCenter({ booted }: { booted: boolean }) {
     <div className="relative overflow-hidden rounded-2xl border border-[color-mix(in_srgb,#ffffff_70%,transparent)] bg-[var(--color-card)] shadow-[0_18px_50px_rgb(10_31_61_/_0.12),inset_0_1px_0_rgb(255_255_255_/_0.85)]">
       {/* Window chrome */}
       <div className="flex items-center gap-3 bg-[var(--color-office-navy)] px-4 py-2.5">
-        <div className="flex items-center gap-1.5" aria-hidden="true">
-          <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
-          <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
-          <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
+        <div className="flex items-center gap-2" aria-hidden="true">
+          <span className="h-3 w-3 rounded-full bg-[#ff5f57] shadow-[inset_0_0_0_0.5px_rgb(0_0_0_/_0.18)]" />
+          <span className="h-3 w-3 rounded-full bg-[#febc2e] shadow-[inset_0_0_0_0.5px_rgb(0_0_0_/_0.18)]" />
+          <span className="h-3 w-3 rounded-full bg-[#28c840] shadow-[inset_0_0_0_0.5px_rgb(0_0_0_/_0.18)]" />
         </div>
         <span className="hidden text-xs font-semibold text-white/90 sm:inline">Office Ledger</span>
 
