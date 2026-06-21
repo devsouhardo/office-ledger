@@ -10,10 +10,12 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Copy,
   Inbox,
   KeyRound,
   MapPin,
+  Megaphone,
   MessageSquareShare,
   RefreshCw,
   ShieldAlert,
@@ -163,6 +165,37 @@ function useCountUp(target: number, durationMs = 700) {
   }, [target, durationMs]);
 
   return display;
+}
+
+/* ── Invite code: copy + refresh ─────────────────────────── */
+// Shared by the first-run hero and the sidebar invite card so copy and
+// refresh behave identically wherever the code is shown.
+function useInviteCode(
+  inviteCode: string,
+  canRefresh: boolean,
+  onRefresh: () => Promise<string | null>,
+) {
+  const [copied, setCopied] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const code = inviteCode && inviteCode !== "______" ? inviteCode : "______";
+  const hasCode = code !== "______";
+
+  const copyCode = useCallback(async () => {
+    if (!hasCode) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* ignore */ }
+  }, [code, hasCode]);
+
+  const refreshCode = useCallback(async () => {
+    if (!canRefresh || refreshing) return;
+    setRefreshing(true);
+    try { await onRefresh(); } finally { setRefreshing(false); }
+  }, [canRefresh, refreshing, onRefresh]);
+
+  return { code, hasCode, copied, copyCode, refreshing, refreshCode };
 }
 
 /* ── Drawn check — quiet completion mark ─────────────────── */
@@ -601,31 +634,14 @@ function ManagerInviteCodeCard({
   canRefresh: boolean;
   onRefresh: () => Promise<string | null>;
 }) {
-  const [copied, setCopied] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const code = inviteCode && inviteCode !== "______" ? inviteCode : "______";
-
-  const copyCode = async () => {
-    if (code === "______") return;
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* ignore */ }
-  };
-
-  const refreshCode = async () => {
-    if (!canRefresh || refreshing) return;
-    setRefreshing(true);
-    try { await onRefresh(); } finally { setRefreshing(false); }
-  };
+  const { code, hasCode, copied, copyCode, refreshing, refreshCode } = useInviteCode(inviteCode, canRefresh, onRefresh);
 
   return (
     <Card className="border-[var(--color-primary-border)]">
       <CardContent className="p-5 space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-primary-text)]">Joining code</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-primary-text)]">Invite code</p>
             <p className="font-semibold text-[var(--color-foreground)]">Invite employees</p>
             <p className="text-xs text-[var(--color-muted-foreground)]">
               Share this code with employees to request access.
@@ -644,7 +660,7 @@ function ManagerInviteCodeCard({
           <Button
             size="sm"
             className="flex-1"
-            disabled={code === "______"}
+            disabled={!hasCode}
             onClick={copyCode}
           >
             {copied ? <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> : <Copy className="mr-1.5 h-3.5 w-3.5" />}
@@ -658,6 +674,176 @@ function ManagerInviteCodeCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/* ── Manager first-run activation ────────────────────────── */
+// Shown only while the workspace is genuinely empty (no team has joined
+// and nothing has been logged). State is derived from the snapshot, so the
+// panel retires itself the moment real activity exists — no flag to manage,
+// and a manager never sees it twice.
+
+function FirstRunTimeline() {
+  const steps = [
+    {
+      title: "Share your invite code",
+      detail: "Send it to the people you want in this workspace.",
+      state: "active" as const,
+    },
+    {
+      title: "Your team joins",
+      detail: "Each request lands in your inbox for you to approve.",
+      state: "pending" as const,
+    },
+    {
+      title: "The day fills in here",
+      detail: "Attendance, tasks, and meetings replace this panel.",
+      state: "pending" as const,
+    },
+  ];
+
+  return (
+    <Card className="animate-fade-in-up stagger-2">
+      <CardContent className="p-5 sm:p-6">
+        <h2 className="text-sm font-semibold text-[var(--color-foreground)]">What happens next</h2>
+        <ol className="mt-4">
+          {steps.map((step, index) => {
+            const isLast = index === steps.length - 1;
+            const isActive = step.state === "active";
+            return (
+              <li key={step.title} className="relative flex gap-3 pb-5 last:pb-0">
+                {!isLast ? (
+                  <span
+                    aria-hidden
+                    className="absolute left-[13px] top-7 bottom-1 w-px bg-[var(--color-border)]"
+                  />
+                ) : null}
+                <span
+                  className={cn(
+                    "relative z-[1] flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-full border text-xs font-bold tabular-nums",
+                    isActive
+                      ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white shadow-sm"
+                      : "border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-muted-foreground)]",
+                  )}
+                >
+                  {index + 1}
+                </span>
+                <div className="min-w-0 pt-0.5">
+                  <p className={cn(
+                    "text-sm font-medium",
+                    isActive ? "text-[var(--color-foreground)]" : "text-[var(--color-muted-foreground)]",
+                  )}>
+                    {step.title}
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-muted-foreground)]">
+                    {step.detail}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ManagerFirstRun({
+  officeName,
+  inviteCode,
+  canRefresh,
+  onRefresh,
+}: {
+  officeName: string;
+  inviteCode: string;
+  canRefresh: boolean;
+  onRefresh: () => Promise<string | null>;
+}) {
+  const { code, hasCode, copied, copyCode, refreshing, refreshCode } = useInviteCode(inviteCode, canRefresh, onRefresh);
+
+  const nextSteps = [
+    { href: "/settings", icon: Clock, title: "Set your office hours", detail: "Start time, late threshold, and weekend days." },
+    { href: "/announcements", icon: Megaphone, title: "Post an announcement", detail: "Welcome the team or share a first notice." },
+    { href: "/taskboard", icon: ClipboardCheck, title: "Create a task", detail: "Assign work and track it through to done." },
+  ];
+
+  return (
+    <div className="grid gap-5">
+      <div className="grid items-start gap-5 lg:grid-cols-[1.3fr_1fr]">
+        {/* Invite hero — the one action that unlocks everything else */}
+        <Card className="animate-fade-in-up stagger-1 border-[var(--color-primary-border)]">
+          <CardContent className="p-5 sm:p-6">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-office-purple)] text-white shadow-sm">
+                <KeyRound className="h-4 w-4" aria-hidden />
+              </span>
+              <h2 className="text-lg font-semibold text-[var(--color-foreground)]">Invite your team</h2>
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-[var(--color-muted-foreground)]">
+              Employees enter this code when they register to join {officeName}. You approve each request from your inbox.
+            </p>
+
+            <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-stretch">
+              <div className="flex flex-1 flex-col justify-center rounded-xl border border-dashed border-[var(--color-primary)]/45 bg-[var(--color-primary-muted)]/50 px-5 py-4 text-center">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">
+                  Invite code
+                </p>
+                <p className="mt-1 font-mono text-3xl font-bold tracking-[0.3em] tabular-nums text-[var(--color-primary-text)]">
+                  {code}
+                </p>
+              </div>
+              <div className="flex gap-2 sm:w-40 sm:flex-col">
+                <Button className="flex-1" disabled={!hasCode} onClick={copyCode}>
+                  {copied ? <CheckCircle2 className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  {copied ? "Copied" : "Copy code"}
+                </Button>
+                {canRefresh ? (
+                  <Button
+                    variant="outline"
+                    className="flex-1 border-[var(--color-primary-border)]"
+                    disabled={refreshing}
+                    onClick={refreshCode}
+                  >
+                    <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
+                    New code
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <FirstRunTimeline />
+      </div>
+
+      <SectionCard
+        title="Set up while you wait"
+        description="Optional, but your team lands somewhere more useful if you do."
+        className="animate-fade-in-up stagger-3"
+      >
+        <div className="grid gap-3 sm:grid-cols-3">
+          {nextSteps.map((step) => {
+            const Icon = step.icon;
+            return (
+              <Link
+                key={step.href}
+                href={step.href}
+                className="card-interactive group flex items-start gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-background)]"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-muted)] text-[var(--color-muted-foreground)] transition-colors group-hover:bg-[var(--color-primary-muted)] group-hover:text-[var(--color-primary-text)]">
+                  <Icon className="h-4 w-4" aria-hidden />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[var(--color-foreground)]">{step.title}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-muted-foreground)]">{step.detail}</p>
+                </div>
+                <ArrowRight className="ml-auto mt-1 h-4 w-4 shrink-0 text-[var(--color-muted-foreground)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--color-primary-text)]" aria-hidden />
+              </Link>
+            );
+          })}
+        </div>
+      </SectionCard>
+    </div>
   );
 }
 
@@ -807,6 +993,7 @@ export default function DashboardHome() {
     const presentDays = myAttendanceRows.filter((r) => r.status === "present").length;
     const lateDays = myAttendanceRows.filter((r) => r.status === "late").length;
     const checkedIn = Boolean(myAttendanceToday);
+    const isNewEmployee = myAttendanceRows.length === 0;
     const nowDate = new Date();
     const personalAttendanceTrend = buildPersonalAttendanceTrend(myAttendanceRows, officeTz);
 
@@ -833,6 +1020,8 @@ export default function DashboardHome() {
                     ? ` at ${new Date(myAttendanceToday.checkIn).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`
                     : ""
                 }.`
+              : isNewEmployee
+              ? `Welcome to ${snapshot.office.name || "the team"}. Check in to log your first day.`
               : `Today is ${todayLabel}. Check in to start your workday.`
           }
           actions={
@@ -950,6 +1139,31 @@ export default function DashboardHome() {
   }
 
   /* ── Manager / default view ──────────────────────────────── */
+
+  // A workspace nobody has joined and where nothing has been logged is a
+  // first run, not a quiet day: swap the wall of zeros for an activation
+  // panel that points at the one action that unblocks the rest.
+  const teamHasJoined = snapshot.joinedUserIds.length > 1;
+  const hasActivity =
+    snapshot.attendance.length > 0 || snapshot.tasks.length > 0 || snapshot.meetings.length > 0;
+
+  if (!teamHasJoined && !hasActivity) {
+    return (
+      <PageContainer>
+        <PageHeader
+          eyebrow={todayLabel}
+          title={`Welcome to ${snapshot.office.name || "your workspace"}`}
+          description="Your workspace is ready. Invite your team to start tracking attendance, tasks, and meetings."
+        />
+        <ManagerFirstRun
+          officeName={snapshot.office.name || "your office"}
+          inviteCode={snapshot.office.inviteCode}
+          canRefresh={isOrganizationOwner}
+          onRefresh={handleRefreshInviteCode}
+        />
+      </PageContainer>
+    );
+  }
 
   return (
     <PageContainer>
