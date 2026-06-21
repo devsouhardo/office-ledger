@@ -27,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
 import { shouldRequireAttendanceReason } from "@/lib/workspace-policy";
+import { isWorkspaceInUse } from "@/lib/workspace-onboarding";
 import { useWorkspaceStore, type AttendanceStatus } from "@/lib/workspace-store";
 import { cn } from "@/lib/utils";
 
@@ -1140,14 +1141,10 @@ export default function DashboardHome() {
 
   /* ── Manager / default view ──────────────────────────────── */
 
-  // A workspace nobody has joined and where nothing has been logged is a
-  // first run, not a quiet day: swap the wall of zeros for an activation
-  // panel that points at the one action that unblocks the rest.
-  const teamHasJoined = snapshot.joinedUserIds.length > 1;
-  const hasActivity =
-    snapshot.attendance.length > 0 || snapshot.tasks.length > 0 || snapshot.meetings.length > 0;
-
-  if (!teamHasJoined && !hasActivity) {
+  // Onboarding is "done" once the workspace is actually in use; until then it
+  // is a genuine first run, so we swap the wall of zeros for the activation
+  // panel. See isWorkspaceInUse for why this is the authoritative signal.
+  if (!isWorkspaceInUse(snapshot)) {
     return (
       <PageContainer>
         <PageHeader
