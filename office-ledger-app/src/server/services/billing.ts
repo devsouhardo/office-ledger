@@ -404,6 +404,20 @@ export async function handleBillingAccess() {
   if (!organizationId) return jsonError("Active organization is required.", 400)
 
   try {
+    if ((auth.context.organization as AnyRecord | null)?.platform_status === "suspended") {
+      return NextResponse.json({
+        status: "suspended",
+        effectiveStatus: "suspended",
+        isActive: false,
+        inGrace: false,
+        gracePeriodDays: GRACE_PERIOD_DAYS,
+        graceEndsAt: null,
+        canManageBilling: Boolean(auth.context.permissions.isOwner),
+        currentPeriodEnd: null,
+        platformStatus: "suspended",
+      })
+    }
+
     const subscription = await getOrganizationSubscription(organizationId)
     const access = subscriptionAccess(subscription)
     const status = subscription?.status ?? "inactive"
@@ -416,6 +430,7 @@ export async function handleBillingAccess() {
       graceEndsAt: access.graceEndsAt,
       canManageBilling: Boolean(auth.context.permissions.isOwner),
       currentPeriodEnd: subscription?.current_period_end ?? null,
+      platformStatus: (auth.context.organization as AnyRecord | null)?.platform_status ?? "active",
     })
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Failed to load billing access.", 500)

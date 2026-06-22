@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { updateSupabaseSession } from "@/lib/supabase/middleware"
 
 const publicPrefixes = ["/", "/login", "/register", "/auth/callback"]
+const superadminPrefixes = ["/superadmin", "/superadmin-dashboard"]
 const authPages = ["/login", "/register"]
 const employeeBlocked = ["/manager-dashboard", "/employees", "/employee-masterchart", "/attendance-tracker", "/daily-tracker", "/inbox", "/settings", "/eod-summary", "/summary", "/performance-index"]
 const publicAssetExtension = /\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt|xml|json|webmanifest)$/i
@@ -35,6 +36,8 @@ export default async function proxy(request: NextRequest) {
 
   if (pathname === "/" || pathname.startsWith("/auth/callback") || isPublicAsset(pathname)) return response
 
+  if (startsWithAny(pathname, superadminPrefixes)) return response
+
   if (!user) {
     if (startsWithAny(pathname, publicPrefixes)) return response
     return NextResponse.redirect(new URL("/login", request.url))
@@ -47,7 +50,7 @@ export default async function proxy(request: NextRequest) {
   const role = isSuperadmin ? "superadmin" : membership?.role
 
   if (startsWithAny(pathname, authPages)) {
-    const target = !completeProfile ? "/complete-profile" : !hasActiveMembership ? "/setup-office" : role === "superadmin" ? "/superadmin-dashboard" : role === "manager" ? "/manager-dashboard" : "/employee-dashboard"
+    const target = !completeProfile ? "/complete-profile" : !hasActiveMembership ? "/setup-office" : role === "superadmin" ? "/superadmin" : role === "manager" ? "/manager-dashboard" : "/employee-dashboard"
     return NextResponse.redirect(new URL(target, request.url))
   }
 
@@ -65,7 +68,7 @@ export default async function proxy(request: NextRequest) {
 
   if (role !== "employee" && pathname.startsWith("/employee-dashboard")) {
     if (role === "superadmin" || role === "manager") {
-      return NextResponse.redirect(new URL(role === "superadmin" ? "/superadmin-dashboard" : "/manager-dashboard", request.url))
+      return NextResponse.redirect(new URL(role === "superadmin" ? "/superadmin" : "/manager-dashboard", request.url))
     }
   }
 

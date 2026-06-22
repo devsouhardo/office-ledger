@@ -95,7 +95,7 @@ export default function BillingPage() {
   useEffect(() => {
     if (sessionStatus !== "authenticated" || isOwner) return;
     const role = session?.user?.effectiveRole ?? session?.user?.role;
-    router.replace(role === "employee" ? "/employee-dashboard" : role === "superadmin" ? "/superadmin-dashboard" : "/manager-dashboard");
+    router.replace(role === "employee" ? "/employee-dashboard" : role === "superadmin" ? "/superadmin" : "/manager-dashboard");
   }, [isOwner, router, session?.user?.effectiveRole, session?.user?.role, sessionStatus]);
 
   const loadBilling = async () => {

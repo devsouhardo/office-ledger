@@ -4,7 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server"
 
 function dashboardTarget(appUser: any, membership: any) {
   if (!appUser?.full_name || !appUser?.phone) return "/complete-profile"
-  if (appUser.system_role === "superadmin") return "/superadmin-dashboard"
+  if (appUser.system_role === "superadmin") return "/superadmin"
   if (!membership || membership.status !== "active") return "/setup-office"
   return membership.role === "employee" ? "/employee-dashboard" : "/manager-dashboard"
 }
