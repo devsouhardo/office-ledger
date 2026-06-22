@@ -71,7 +71,7 @@ function LoginPageContent() {
       else if (!session.user?.activeMembershipId) router.replace("/setup-office");
       else router.replace(
         session.user.role === "employee" ? "/employee-dashboard" :
-        session.user.role === "superadmin" ? "/superadmin-dashboard" :
+        session.user.role === "superadmin" ? "/superadmin" :
         "/manager-dashboard"
       );
       router.refresh();

@@ -1,3 +1,5 @@
-"use client"
-import SuperadminManagerConsole from "@/components/dashboard/SuperadminManagerConsole"
-export default function SuperadminDashboardPage() { return <SuperadminManagerConsole /> }
+import { redirect } from "next/navigation";
+
+export default function SuperadminDashboardRedirectPage() {
+  redirect("/superadmin");
+}

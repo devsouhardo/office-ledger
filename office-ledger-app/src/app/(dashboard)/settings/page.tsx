@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useAppSession as useSession } from "@/lib/use-app-session";
@@ -12,7 +13,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 import { cn } from "@/lib/utils";
-import { OfficeNetworkSettings } from "@/components/settings/OfficeNetworkSettings";
+
+const OfficeNetworkSettings = dynamic(
+  () => import("@/components/settings/OfficeNetworkSettings").then((mod) => mod.OfficeNetworkSettings),
+  {
+    loading: () => (
+      <div className="space-y-4">
+        <div className="skeleton h-24 rounded-xl" />
+        <div className="skeleton h-56 rounded-xl" />
+      </div>
+    ),
+  },
+);
 
 type AuditItem = { id: string; action: string; targetType: string; note?: string; createdAt: string };
 

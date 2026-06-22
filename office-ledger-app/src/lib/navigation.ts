@@ -7,11 +7,14 @@ import {
   ClipboardCheck,
   ClipboardList,
   CreditCard,
+  HeartPulse,
   Home,
   Inbox,
   LayoutDashboard,
   MessageSquareWarning,
+  ServerCog,
   Settings2,
+  ShieldCheck,
   UserCircle,
   UsersRound,
   Waypoints,
@@ -36,18 +39,63 @@ export const PUBLIC_ROUTES = new Set(["/", ...AUTH_ROUTES]);
 export function getDashboardPathForRole(role?: string | null, hasActiveMembership = true) {
   if (!hasActiveMembership && role !== "superadmin") return "/setup-office";
   if (role === "employee") return "/employee-dashboard";
-  if (role === "superadmin") return "/superadmin-dashboard";
+  if (role === "superadmin") return "/superadmin";
   if (role === "manager") return "/manager-dashboard";
   return "/employee-dashboard";
 }
 
 export const DASHBOARD_NAV: NavigationItem[] = [
   {
-    href: "/superadmin-dashboard",
-    label: "Superadmin Dashboard",
-    shortLabel: "Admin",
-    icon: UsersRound,
+    href: "/superadmin",
+    label: "Overview",
+    shortLabel: "Overview",
+    icon: LayoutDashboard,
     accent: "from-sky-500/20 to-cyan-400/20",
+    mobile: true,
+    roles: ["superadmin"],
+  },
+  {
+    href: "/superadmin/organizations",
+    label: "Organizations",
+    shortLabel: "Orgs",
+    icon: UsersRound,
+    accent: "from-emerald-500/20 to-teal-400/20",
+    mobile: true,
+    roles: ["superadmin"],
+  },
+  {
+    href: "/superadmin/billing",
+    label: "Billing Ops",
+    shortLabel: "Billing",
+    icon: CreditCard,
+    accent: "from-emerald-500/20 to-sky-400/20",
+    mobile: true,
+    roles: ["superadmin"],
+  },
+  {
+    href: "/superadmin/provisioning",
+    label: "Provisioning",
+    shortLabel: "Provision",
+    icon: ServerCog,
+    accent: "from-violet-500/20 to-sky-400/20",
+    mobile: true,
+    roles: ["superadmin"],
+  },
+  {
+    href: "/superadmin/audit",
+    label: "Audit",
+    shortLabel: "Audit",
+    icon: ShieldCheck,
+    accent: "from-amber-500/20 to-orange-400/20",
+    mobile: true,
+    roles: ["superadmin"],
+  },
+  {
+    href: "/superadmin/health",
+    label: "Health",
+    shortLabel: "Health",
+    icon: HeartPulse,
+    accent: "from-rose-500/20 to-orange-400/20",
     mobile: true,
     roles: ["superadmin"],
   },
@@ -207,6 +255,7 @@ export const DASHBOARD_NAV: NavigationItem[] = [
 ];
 
 const LEGACY_ROUTE_LABELS: Record<string, string> = {
+  "/superadmin-dashboard": "/superadmin",
   "/employee-masterchart": "/employees",
   "/daily-tracker": "/attendance-tracker",
   "/notices": "/announcements",
@@ -221,5 +270,5 @@ export function getDashboardNavForRole(role?: string, hasActiveMembership = true
 
 export function getNavigationItem(pathname: string) {
   const normalizedPath = LEGACY_ROUTE_LABELS[pathname] ?? pathname;
-  return DASHBOARD_NAV.find((item) => normalizedPath.startsWith(item.href));
+  return [...DASHBOARD_NAV].sort((left, right) => right.href.length - left.href.length).find((item) => normalizedPath === item.href || normalizedPath.startsWith(`${item.href}/`));
 }

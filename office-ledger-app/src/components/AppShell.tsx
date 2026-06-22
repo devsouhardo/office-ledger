@@ -50,6 +50,7 @@ let lastWorkspaceSyncAt = 0;
 
 function matchesPath(currentPath: string, href: string) {
   if (href === "/") return currentPath === "/";
+  if (href === "/superadmin") return currentPath === "/superadmin";
   return currentPath.startsWith(href);
 }
 
@@ -76,8 +77,10 @@ type HeaderNotificationItem = {
 };
 type BillingAccessState = {
   status: string;
+  effectiveStatus?: string;
   isActive: boolean;
   canManageBilling: boolean;
+  platformStatus?: string;
   currentPeriodEnd?: string | null;
 };
 
@@ -97,7 +100,11 @@ function buildSidebarGroups(items: ShellNavItem[]) {
   const order = [
     {
       label: "Main",
-      hrefs: ["/manager-dashboard", "/employee-dashboard", "/superadmin-dashboard", "/setup-office", "/inbox", "/employees"],
+      hrefs: ["/manager-dashboard", "/employee-dashboard", "/superadmin", "/setup-office", "/inbox", "/employees"],
+    },
+    {
+      label: "Platform",
+      hrefs: ["/superadmin/organizations", "/superadmin/billing", "/superadmin/provisioning", "/superadmin/audit", "/superadmin/health"],
     },
     {
       label: "Operations",
@@ -409,8 +416,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const notificationPanelRef = useRef<HTMLDivElement>(null);
   const noticePanelRef = useRef<HTMLDivElement>(null);
   const syncWorkspaceRef = useRef<((force?: boolean) => void) | null>(null);
-  const isPublicRoute = PUBLIC_ROUTES.has(pathname);
-  const role = session?.user?.effectiveRole ?? session?.user?.role;
+  const isSuperadminLoginRoute = pathname === "/superadmin/login";
+  const isPublicRoute = PUBLIC_ROUTES.has(pathname) || isSuperadminLoginRoute;
+  const isSuperadminRoute = !isSuperadminLoginRoute && (pathname === "/superadmin" || pathname.startsWith("/superadmin/"));
+  const role = session?.user?.effectiveRole ?? session?.user?.role ?? (isSuperadminRoute ? "superadmin" : undefined);
   const isOwner = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
   const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
   const currentUserId = session?.user?.appUserId ?? session?.user?.id;
@@ -420,9 +429,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const requiresWorkspaceSetup = status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
   const hasAcceptedSession = status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
   const requiresBillingGate = status === "authenticated" && role !== "superadmin" && hasActiveMembership;
+  const platformSuspended = billingAccess?.platformStatus === "suspended" || billingAccess?.effectiveStatus === "suspended";
   const billingLocked = requiresBillingGate && billingAccess ? !billingAccess.isActive : false;
   const unpaidAllowedRoutes = isOwner ? UNPAID_OWNER_ROUTES : UNPAID_MEMBER_ROUTES;
-  const unpaidRouteAllowed = Array.from(unpaidAllowedRoutes).some((href) => pathname === href || pathname.startsWith(`${href}/`));
+  const lockedAllowedRoutes = platformSuspended ? UNPAID_MEMBER_ROUTES : unpaidAllowedRoutes;
+  const unpaidRouteAllowed = Array.from(lockedAllowedRoutes).some((href) => pathname === href || pathname.startsWith(`${href}/`));
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -487,9 +498,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [hasAcceptedSession, isOwner, requiresBillingGate]);
 
   useEffect(() => {
-    if (!billingLocked || billingAccessLoading || unpaidRouteAllowed || !isOwner) return;
+    if (!billingLocked || billingAccessLoading || unpaidRouteAllowed || !isOwner || platformSuspended) return;
     router.replace("/billing?required=1");
-  }, [billingAccessLoading, billingLocked, isOwner, router, unpaidRouteAllowed]);
+  }, [billingAccessLoading, billingLocked, isOwner, platformSuspended, router, unpaidRouteAllowed]);
 
   // ── Granular sync functions (used by realtime + polling fallback) ──
   const syncAttendance = useCallback(async () => {
@@ -780,14 +791,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     ? dashboardNav.filter((item) => item.href === "/setup-office" || item.href === "/my-profile")
     : dashboardNav.filter((item) => item.href !== "/setup-office" && (item.href !== "/billing" || isOwner));
   const availableNavItems = billingLocked
-    ? baseNavItems.filter((item) => unpaidAllowedRoutes.has(item.href))
+    ? baseNavItems.filter((item) => lockedAllowedRoutes.has(item.href))
     : baseNavItems;
   const profileItem = availableNavItems.find((item) => item.href === "/my-profile");
   const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices" && item.href !== "/announcements" && item.href !== "/my-profile");
   const sidebarGroups = buildSidebarGroups(navItems);
   const mobileNavItems = availableNavItems.filter((item) => item.mobile);
   const workspaceName = snapshot.office.name || "Office Ledger";
-  const accountName = session?.user?.name ?? "User";
+  const accountName = session?.user?.name ?? (isSuperadminRoute ? "Superadmin" : "User");
   const accountInitials = accountName.split(" ").map((n: string) => n[0]).join("").slice(0, 2).toUpperCase();
   const hasUnseenNotices =
     typeof window !== "undefined" &&
@@ -804,10 +815,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     clearSessionLifecycle();
     clearSeenNoticeIds(currentUserId);
     resetWorkspaceSnapshot();
+    if (isSuperadminRoute && status !== "authenticated") {
+      void fetch("/api/superadmin/access", { method: "DELETE" }).finally(() => {
+        router.replace("/superadmin");
+        router.refresh();
+      });
+      return;
+    }
     void signOut({ callbackUrl: "/login" });
   };
 
-  if (billingLocked && !billingAccessLoading && !unpaidRouteAllowed && !isOwner) {
+  if (billingLocked && !billingAccessLoading && !unpaidRouteAllowed) {
+    const lockedTitle = platformSuspended ? "Workspace suspended" : "Subscription required";
+    const lockedMessage = platformSuspended
+      ? "This workspace is suspended by platform operations. Contact support if this is unexpected."
+      : "This workspace is waiting for the organization owner to complete the subscription payment.";
     return (
       <TooltipProvider>
         <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
@@ -816,9 +838,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-warning)] text-white">
                 <CreditCard className="h-5 w-5" aria-hidden />
               </span>
-              <h1 className="mt-4 text-lg font-semibold text-[var(--color-foreground)]">Subscription required</h1>
+              <h1 className="mt-4 text-lg font-semibold text-[var(--color-foreground)]">{lockedTitle}</h1>
               <p className="mt-2 text-sm leading-6 text-[var(--color-muted-foreground)]">
-                This workspace is waiting for the organization owner to complete the subscription payment.
+                {lockedMessage}
               </p>
               <div className="mt-5 flex justify-center gap-2">
                 <Button variant="outline" onClick={() => router.replace("/my-profile")}>Open profile</Button>
