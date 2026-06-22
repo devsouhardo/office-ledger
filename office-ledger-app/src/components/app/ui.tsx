@@ -437,7 +437,59 @@ export function EmptyState({
 
 /* ─── Skeletons ───────────────────────────────────────────── */
 
-export function PageLoadingSkeleton({ rows = 4 }: { rows?: number }) {
+export function PageLoadingSkeleton({
+  rows = 4,
+  variant = "default",
+}: {
+  rows?: number;
+  variant?: "default" | "splash";
+}) {
+  if (variant === "splash") {
+    return (
+      <div className="page-container" role="status" aria-label="Loading workspace">
+        <div className="flex min-h-[min(34rem,calc(100dvh-9rem))] items-center justify-center">
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] px-6 py-8 text-center shadow-[0_18px_55px_rgb(10_31_61_/_0.10)]">
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[var(--color-primary-muted)]">
+              <div className="loading-orbit relative flex h-14 w-14 items-center justify-center rounded-full border border-[var(--color-primary-border)] bg-[var(--color-card)]">
+                <BrandMark compact href="/manager-dashboard" className="pointer-events-none scale-90" />
+              </div>
+            </div>
+
+            <div className="mt-5 space-y-1.5">
+              <h1 className="text-xl font-semibold tracking-tight text-[var(--color-foreground)]">
+                Preparing your workspace
+              </h1>
+              <p className="text-sm leading-6 text-[var(--color-muted-foreground)]">
+                Syncing attendance, tasks, notices, and workspace settings.
+              </p>
+            </div>
+
+            <div className="mt-6 grid grid-cols-3 gap-2 text-left">
+              {["Session", "Workspace", "Dashboard"].map((label, index) => (
+                <div
+                  key={label}
+                  className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-3 py-2"
+                >
+                  <span
+                    className="loading-dot mb-2 block h-1.5 w-1.5 rounded-full bg-[var(--color-primary)]"
+                    style={{ animationDelay: `${index * 0.18}s` } as CSSProperties}
+                  />
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">
+                    {label}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-6 h-1.5 overflow-hidden rounded-full bg-[var(--color-muted)]">
+              <div className="loading-bar h-full rounded-full bg-[var(--color-primary)]" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page-container" role="status" aria-label="Loading page">
       <div className="space-y-2">

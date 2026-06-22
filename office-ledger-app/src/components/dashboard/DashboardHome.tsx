@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import {
   AlertTriangle,
@@ -29,6 +30,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { shouldRequireAttendanceReason } from "@/lib/workspace-policy";
 import { isWorkspaceInUse } from "@/lib/workspace-onboarding";
 import { useWorkspaceStore, type AttendanceStatus } from "@/lib/workspace-store";
+import { DASHBOARD_SPLASH_PENDING_KEY } from "@/lib/session-lifecycle";
 import { cn } from "@/lib/utils";
 
 /* ── Lazy analytics ──────────────────────────────────────── */
@@ -853,12 +855,24 @@ function ManagerFirstRun({
 export default function DashboardHome() {
   const { data: session, status: sessionStatus } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [empCheckInBusy, setEmpCheckInBusy] = useState(false);
   const [empCheckInError, setEmpCheckInError] = useState("");
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isEmployee = role === "employee";
   const isOrganizationOwner = Boolean(session?.user?.isSupermanager);
   const [officialDayMetrics, setOfficialDayMetrics] = useState<DashboardDayMetrics | null>(null);
+  const [workspaceHydrationTimedOut, setWorkspaceHydrationTimedOut] = useState(false);
+  const [showInitialSplash, setShowInitialSplash] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const params = new URLSearchParams(window.location.search);
+    return (
+      window.sessionStorage.getItem(DASHBOARD_SPLASH_PENDING_KEY) === "1" ||
+      params.get("login") === "1"
+    );
+  });
 
   const currentUserName = session?.user?.name ?? "there";
   const currentUserId = session?.user?.appUserId ?? session?.user?.id ?? "guest";
@@ -947,6 +961,34 @@ export default function DashboardHome() {
     return () => { cancelled = true; };
   }, [isEmployee, role, today]);
 
+  useEffect(() => {
+    if (snapshot.office.onboardingComplete || snapshot.office.name || snapshot.office.inviteCode !== "______") {
+      setWorkspaceHydrationTimedOut(false);
+      return;
+    }
+    const timeout = window.setTimeout(() => setWorkspaceHydrationTimedOut(true), 2500);
+    return () => window.clearTimeout(timeout);
+  }, [snapshot.office.inviteCode, snapshot.office.name, snapshot.office.onboardingComplete]);
+
+  const hasWorkspaceIdentity =
+    snapshot.office.onboardingComplete ||
+    Boolean(snapshot.office.name) ||
+    snapshot.office.inviteCode !== "______";
+
+  useEffect(() => {
+    if (!role || (!hasWorkspaceIdentity && !workspaceHydrationTimedOut)) return;
+    window.sessionStorage.removeItem(DASHBOARD_SPLASH_PENDING_KEY);
+    setShowInitialSplash(false);
+  }, [hasWorkspaceIdentity, role, workspaceHydrationTimedOut]);
+
+  useEffect(() => {
+    if (searchParams.get("login") !== "1") return;
+    const nextParams = new URLSearchParams(searchParams.toString());
+    nextParams.delete("login");
+    const query = nextParams.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }, [pathname, router, searchParams]);
+
   const handleInlineCheckIn = useCallback(async (status: AttendanceStatus, note?: string) => {
     const existing = snapshot.attendance.find((r) => r.date === today && r.userId === currentUserId);
     if (existing) throw new Error("Already checked in today.");
@@ -982,7 +1024,7 @@ export default function DashboardHome() {
   }, [setSnapshot]);
 
   if (sessionStatus === "loading" || !role) {
-    return <PageLoadingSkeleton rows={5} />;
+    return <PageLoadingSkeleton rows={5} variant={showInitialSplash ? "splash" : "default"} />;
   }
 
   /* ── Employee view ───────────────────────────────────────── */
@@ -1141,10 +1183,14 @@ export default function DashboardHome() {
 
   /* ── Manager / default view ──────────────────────────────── */
 
+  if (!hasWorkspaceIdentity && !workspaceHydrationTimedOut) {
+    return <PageLoadingSkeleton rows={5} variant={showInitialSplash ? "splash" : "default"} />;
+  }
+
   // Onboarding is "done" once the workspace is actually in use; until then it
   // is a genuine first run, so we swap the wall of zeros for the activation
   // panel. See isWorkspaceInUse for why this is the authoritative signal.
-  if (!isWorkspaceInUse(snapshot)) {
+  if (hasWorkspaceIdentity && !isWorkspaceInUse(snapshot)) {
     return (
       <PageContainer>
         <PageHeader

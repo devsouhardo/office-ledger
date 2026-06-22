@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import { markSessionReady, SESSION_PENDING_LOGIN_KEY } from "@/lib/session-lifecycle";
+import { DASHBOARD_SPLASH_PENDING_KEY, markSessionReady, SESSION_PENDING_LOGIN_KEY } from "@/lib/session-lifecycle";
 import { hydrateAppSession } from "@/lib/use-app-session";
 
 function GoogleIcon() {
@@ -69,11 +69,16 @@ function LoginPageContent() {
 
       if (!session.user?.phone) router.replace("/complete-profile");
       else if (!session.user?.activeMembershipId) router.replace("/setup-office");
-      else router.replace(
-        session.user.role === "employee" ? "/employee-dashboard" :
-        session.user.role === "superadmin" ? "/superadmin" :
-        "/manager-dashboard"
-      );
+      else {
+        const target =
+          session.user.role === "employee" ? "/employee-dashboard" :
+          session.user.role === "superadmin" ? "/superadmin" :
+          "/manager-dashboard";
+        if (target === "/employee-dashboard" || target === "/manager-dashboard") {
+          window.sessionStorage.setItem(DASHBOARD_SPLASH_PENDING_KEY, "1");
+        }
+        router.replace(target);
+      }
       router.refresh();
     } catch {
       setError("Failed to sign in.");

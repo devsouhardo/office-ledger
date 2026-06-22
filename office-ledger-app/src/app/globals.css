@@ -388,6 +388,22 @@ body {
   50%       { opacity: 0.35; }
 }
 
+@keyframes loading-orbit {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 34%, transparent); transform: scale(1); }
+  50%      { box-shadow: 0 0 0 12px color-mix(in srgb, var(--color-primary) 0%, transparent); transform: scale(1.04); }
+}
+
+@keyframes loading-dot {
+  0%, 100% { opacity: 0.35; transform: translateY(0); }
+  50%      { opacity: 1; transform: translateY(-1px); }
+}
+
+@keyframes loading-bar {
+  0%   { transform: translateX(-65%) scaleX(0.35); }
+  45%  { transform: translateX(15%) scaleX(0.7); }
+  100% { transform: translateX(185%) scaleX(0.35); }
+}
+
 /* Confirmation pulse — a green ring that fades. Uses box-shadow (not
  * background) so it overlays any surface and cleanly reverts to rest. */
 @keyframes success-flash {
@@ -402,6 +418,9 @@ body {
 .animate-slide-in-right { animation: slide-in-right 0.24s var(--ease-out-quint) both; }
 .animate-scale-in       { animation: scale-in 0.2s var(--ease-out-expo) both; }
 .animate-success-flash  { animation: success-flash 0.7s var(--ease-out-quart); }
+.loading-orbit          { animation: loading-orbit 1.8s ease-in-out infinite; }
+.loading-dot            { animation: loading-dot 1.15s ease-in-out infinite; }
+.loading-bar            { width: 42%; transform-origin: left center; animation: loading-bar 1.45s ease-in-out infinite; }
 
 /* Hand-drawn check — a quiet "done" at genuine completion moments.
  * pathLength is normalized to 1, so dashoffset 1 → 0 draws the stroke.

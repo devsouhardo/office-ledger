@@ -3,6 +3,7 @@ export const SESSION_READY_KEY = "office-ledger.session.ready";
 export const SESSION_TAB_ID_KEY = "office-ledger.session.tab-id";
 export const BROWSER_SESSION_KEY = "office-ledger.session.browser";
 export const ACTIVE_TABS_KEY = "office-ledger.session.active-tabs";
+export const DASHBOARD_SPLASH_PENDING_KEY = "office-ledger.dashboard-splash-pending";
 
 function readActiveTabs() {
   if (typeof window === "undefined") {
