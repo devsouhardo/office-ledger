@@ -1,14 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
+import { sendPaymentReceiptEmail } from "@/server/services/email/workflows"
 import { requireActiveMembership, requireOwner } from "@/server/services/auth-context"
 import type { AppContext } from "@/server/services/auth-context"
 
 type AnyRecord = Record<string, any>
 
-const DEFAULT_PLAN_CODE = "workspace_monthly"
+const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_test_5m"
 const VALID_GATEWAY_STATUSES = new Set(["VALID", "VALIDATED"])
-const GRACE_PERIOD_DAYS = 3
-const GRACE_PERIOD_MS = GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000
+const DEFAULT_GRACE_PERIOD_SECONDS = 3 * 24 * 60 * 60
 
 function db() {
   return createSupabaseAdminClient() as any
@@ -59,19 +59,38 @@ function amountsMatch(left: unknown, right: unknown) {
   return Math.round(decimalAmount(left) * 100) === Math.round(decimalAmount(right) * 100)
 }
 
+function planIntervalUnit(plan?: AnyRecord | null) {
+  return plan?.interval_unit ?? plan?.interval ?? "month"
+}
+
+function planIntervalCount(plan?: AnyRecord | null) {
+  const parsed = Number(plan?.interval_count ?? 1)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 1
+}
+
+function planGraceSeconds(plan?: AnyRecord | null) {
+  const parsed = Number(plan?.grace_period_seconds ?? DEFAULT_GRACE_PERIOD_SECONDS)
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_GRACE_PERIOD_SECONDS
+}
+
 function periodEndFor(plan: AnyRecord, start: Date) {
   const next = new Date(start)
-  if (plan.interval === "year") next.setFullYear(next.getFullYear() + 1)
-  else next.setMonth(next.getMonth() + 1)
+  const count = planIntervalCount(plan)
+  const unit = planIntervalUnit(plan)
+  if (unit === "minute") next.setTime(next.getTime() + count * 60 * 1000)
+  else if (unit === "day") next.setUTCDate(next.getUTCDate() + count)
+  else if (unit === "year") next.setFullYear(next.getFullYear() + count)
+  else next.setMonth(next.getMonth() + count)
   return next
 }
 
-function subscriptionAccess(row: AnyRecord | null, now = new Date()) {
+function subscriptionAccess(row: AnyRecord | null, now = new Date(), plan?: AnyRecord | null) {
   const status = row?.status ?? "inactive"
   const periodEnd = row?.current_period_end ? new Date(row.current_period_end) : null
   const periodEndTime = periodEnd?.getTime() ?? NaN
   const hasValidPeriodEnd = Number.isFinite(periodEndTime)
-  const graceEndsAt = hasValidPeriodEnd ? new Date(periodEndTime + GRACE_PERIOD_MS) : null
+  const gracePeriodSeconds = planGraceSeconds(plan)
+  const graceEndsAt = hasValidPeriodEnd ? new Date(periodEndTime + gracePeriodSeconds * 1000) : null
   const graceEndsTime = graceEndsAt?.getTime() ?? NaN
   const paidActive = status === "active" && hasValidPeriodEnd && periodEndTime > now.getTime()
   const inGrace = status === "active" && hasValidPeriodEnd && periodEndTime <= now.getTime() && graceEndsTime > now.getTime()
@@ -82,7 +101,8 @@ function subscriptionAccess(row: AnyRecord | null, now = new Date()) {
     isActive: paidActive || inGrace,
     canCheckout: !paidActive,
     inGrace,
-    gracePeriodDays: GRACE_PERIOD_DAYS,
+    gracePeriodDays: Math.ceil(gracePeriodSeconds / 86400),
+    gracePeriodSeconds,
     graceEndsAt: graceEndsAt?.toISOString() ?? null,
     currentPeriodEnd: row?.current_period_end ?? null,
   }
@@ -98,11 +118,15 @@ function serializePlan(row: AnyRecord | null) {
     amount: Number(row.amount),
     currency: row.currency,
     interval: row.interval,
+    intervalCount: planIntervalCount(row),
+    intervalUnit: planIntervalUnit(row),
+    gracePeriodSeconds: planGraceSeconds(row),
+    reminderBeforeSeconds: Number(row.reminder_before_seconds ?? DEFAULT_GRACE_PERIOD_SECONDS),
   }
 }
 
 function serializeSubscription(row: AnyRecord | null, plan?: AnyRecord | null) {
-  const access = subscriptionAccess(row)
+  const access = subscriptionAccess(row, new Date(), plan)
   if (!row) {
     return {
       status: "inactive",
@@ -111,6 +135,7 @@ function serializeSubscription(row: AnyRecord | null, plan?: AnyRecord | null) {
       canCheckout: access.canCheckout,
       inGrace: access.inGrace,
       gracePeriodDays: access.gracePeriodDays,
+      gracePeriodSeconds: access.gracePeriodSeconds,
       graceEndsAt: access.graceEndsAt,
       currentPeriodStart: null,
       currentPeriodEnd: null,
@@ -127,6 +152,7 @@ function serializeSubscription(row: AnyRecord | null, plan?: AnyRecord | null) {
     canCheckout: access.canCheckout,
     inGrace: access.inGrace,
     gracePeriodDays: access.gracePeriodDays,
+    gracePeriodSeconds: access.gracePeriodSeconds,
     graceEndsAt: access.graceEndsAt,
     currentPeriodStart: row.current_period_start,
     currentPeriodEnd: row.current_period_end,
@@ -166,16 +192,40 @@ async function readGatewayPayload(req: NextRequest): Promise<AnyRecord> {
   return {}
 }
 
-async function getDefaultPlan() {
+async function getActivePlans() {
   const { data, error } = await db()
     .from("billing_plans")
     .select("*")
-    .eq("code", DEFAULT_PLAN_CODE)
+    .eq("is_active", true)
+    .order("amount", { ascending: true })
+
+  if (error) throw new Error(error.message)
+  return data ?? []
+}
+
+async function getPlanByCode(planCode: unknown) {
+  const code = normalizedText(planCode) || DEFAULT_PLAN_CODE
+  const { data, error } = await db()
+    .from("billing_plans")
+    .select("*")
+    .eq("code", code)
     .eq("is_active", true)
     .maybeSingle()
 
   if (error) throw new Error(error.message)
-  if (!data) throw new Error("No active billing plan is configured.")
+  if (!data) throw new Error("Selected billing plan is not available.")
+  return data
+}
+
+async function planForSubscription(subscription?: AnyRecord | null) {
+  if (!subscription?.plan_id) return null
+  const { data, error } = await db()
+    .from("billing_plans")
+    .select("*")
+    .eq("id", subscription.plan_id)
+    .maybeSingle()
+
+  if (error) throw new Error(error.message)
   return data
 }
 
@@ -201,6 +251,67 @@ async function getOrganizationSubscription(organizationId: string) {
 
   if (error) throw new Error(error.message)
   return data
+}
+
+async function getTransactionPlan(transaction: AnyRecord) {
+  if (!transaction.plan_id) return null
+  const { data, error } = await db()
+    .from("billing_plans")
+    .select("*")
+    .eq("id", transaction.plan_id)
+    .maybeSingle()
+
+  if (error) throw new Error(error.message)
+  return data
+}
+
+async function getTransactionRecipientUser(transaction: AnyRecord) {
+  if (!transaction.initiated_by_membership_id) return null
+  const { data: membership, error: membershipError } = await db()
+    .from("memberships")
+    .select("user_id")
+    .eq("id", transaction.initiated_by_membership_id)
+    .maybeSingle()
+
+  if (membershipError) throw new Error(membershipError.message)
+  if (!membership?.user_id) return null
+
+  const { data: user, error: userError } = await db()
+    .from("app_users")
+    .select("*")
+    .eq("id", membership.user_id)
+    .maybeSingle()
+
+  if (userError) throw new Error(userError.message)
+  return user
+}
+
+async function sendReceiptForTransaction(transaction: AnyRecord, planOverride?: AnyRecord | null) {
+  const [{ data: organization, error: orgError }, plan, subscription, recipientUser] = await Promise.all([
+    db().from("organizations").select("*").eq("id", transaction.organization_id).maybeSingle(),
+    planOverride ? Promise.resolve(planOverride) : getTransactionPlan(transaction),
+    getOrganizationSubscription(transaction.organization_id),
+    getTransactionRecipientUser(transaction),
+  ])
+
+  if (orgError) throw new Error(orgError.message)
+  if (!organization) throw new Error("Payment receipt organization was not found.")
+  if (!plan) throw new Error("Payment receipt plan was not found.")
+
+  return sendPaymentReceiptEmail({ organization, plan, transaction, subscription, recipientUser })
+}
+
+async function trySendReceiptForTransaction(transaction: AnyRecord, planOverride?: AnyRecord | null) {
+  try {
+    await sendReceiptForTransaction(transaction, planOverride)
+  } catch (error) {
+    await logPaymentEvent({
+      organizationId: transaction.organization_id,
+      transactionId: transaction.id,
+      eventType: "email.payment_receipt_failed",
+      payload: { error: error instanceof Error ? error.message : "Payment receipt email failed." },
+    })
+  }
 }
 
 async function logPaymentEvent(input: { organizationId?: string | null; transactionId?: string | null; eventType: string; payload?: AnyRecord | null }) {
@@ -230,7 +341,8 @@ async function validateWithSslcommerz(valId: string) {
 async function activateSubscription(transaction: AnyRecord, plan: AnyRecord) {
   const now = new Date()
   const currentSubscription = await getOrganizationSubscription(transaction.organization_id)
-  const currentAccess = subscriptionAccess(currentSubscription, now)
+  const currentPlan = await planForSubscription(currentSubscription)
+  const currentAccess = subscriptionAccess(currentSubscription, now, currentPlan)
   const currentPeriodEndTime = currentSubscription?.current_period_end ? new Date(currentSubscription.current_period_end).getTime() : NaN
   const startsAt = currentAccess.isActive && Number.isFinite(currentPeriodEndTime) && currentPeriodEndTime > now.getTime()
     ? new Date(currentPeriodEndTime)
@@ -271,6 +383,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
   await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: `sslcommerz.${source}`, payload })
 
   if (transaction.status === "valid" || transaction.status === "validated") {
+    await trySendReceiptForTransaction(transaction)
     return { ok: true as const, transaction }
   }
 
@@ -330,6 +443,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
   if (updateError) throw new Error(updateError.message)
   await activateSubscription(updated, plan)
   await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "subscription.activated", payload: { planId: plan.id } })
+  await trySendReceiptForTransaction(updated, plan)
 
   return { ok: true as const, transaction: updated }
 }
@@ -378,10 +492,15 @@ export async function handleBillingSubscription() {
   if (!organizationId) return jsonError("Active organization is required.", 400)
 
   try {
-    const plan = await getDefaultPlan()
+    const plans = await getActivePlans()
+    const fallbackPlan = plans.find((item: AnyRecord) => item.code === DEFAULT_PLAN_CODE) ?? plans[0] ?? null
+    if (!fallbackPlan) throw new Error("No active billing plan is configured.")
     const subscription = await getOrganizationSubscription(organizationId)
+    const subscriptionPlan = await planForSubscription(subscription)
+    const plan = subscriptionPlan ?? fallbackPlan
     const latest = await latestTransaction(organizationId)
     return NextResponse.json({
+      plans: plans.map(serializePlan),
       plan: serializePlan(plan),
       subscription: serializeSubscription(subscription, plan),
       latestTransaction: serializeTransaction(latest),
@@ -410,7 +529,8 @@ export async function handleBillingAccess() {
         effectiveStatus: "suspended",
         isActive: false,
         inGrace: false,
-        gracePeriodDays: GRACE_PERIOD_DAYS,
+        gracePeriodDays: Math.ceil(DEFAULT_GRACE_PERIOD_SECONDS / 86400),
+        gracePeriodSeconds: DEFAULT_GRACE_PERIOD_SECONDS,
         graceEndsAt: null,
         canManageBilling: Boolean(auth.context.permissions.isOwner),
         currentPeriodEnd: null,
@@ -419,7 +539,8 @@ export async function handleBillingAccess() {
     }
 
     const subscription = await getOrganizationSubscription(organizationId)
-    const access = subscriptionAccess(subscription)
+    const plan = await planForSubscription(subscription)
+    const access = subscriptionAccess(subscription, new Date(), plan)
     const status = subscription?.status ?? "inactive"
     return NextResponse.json({
       status,
@@ -427,6 +548,7 @@ export async function handleBillingAccess() {
       isActive: access.isActive,
       inGrace: access.inGrace,
       gracePeriodDays: access.gracePeriodDays,
+      gracePeriodSeconds: access.gracePeriodSeconds,
       graceEndsAt: access.graceEndsAt,
       canManageBilling: Boolean(auth.context.permissions.isOwner),
       currentPeriodEnd: subscription?.current_period_end ?? null,
@@ -445,9 +567,11 @@ export async function handleBillingCheckout(req: NextRequest) {
   if (!organizationId || !auth.context.membership?.id) return jsonError("Active owner membership is required.", 400)
 
   try {
-    const plan = await getDefaultPlan()
+    const body = await req.json().catch(() => ({}))
+    const plan = await getPlanByCode(body?.planCode)
     const subscription = await getOrganizationSubscription(organizationId)
-    const access = subscriptionAccess(subscription)
+    const currentPlan = await planForSubscription(subscription)
+    const access = subscriptionAccess(subscription, new Date(), currentPlan)
     if (!access.canCheckout) {
       return jsonError("This workspace subscription is already active.", 409)
     }

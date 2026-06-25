@@ -39,7 +39,8 @@
     "recharts": "^3.8.1",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.6.0",
-    "tailwindcss": "^4.2.2"
+    "tailwindcss": "^4.2.2",
+    "zeptomail": "^8.0.1"
   },
   "devDependencies": {
     "@types/node": "^20",

@@ -17,7 +17,11 @@ type BillingPlan = {
   description: string;
   amount: number;
   currency: string;
-  interval: "month" | "year";
+  interval: "minute" | "day" | "month" | "year";
+  intervalCount: number;
+  intervalUnit: "minute" | "day" | "month" | "year";
+  gracePeriodSeconds: number;
+  reminderBeforeSeconds: number;
 };
 
 type BillingSubscription = {
@@ -28,6 +32,7 @@ type BillingSubscription = {
   canCheckout: boolean;
   inGrace: boolean;
   gracePeriodDays: number;
+  gracePeriodSeconds: number;
   graceEndsAt: string | null;
   currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
@@ -47,6 +52,7 @@ type BillingTransaction = {
 };
 
 type BillingResponse = {
+  plans: BillingPlan[];
   plan: BillingPlan;
   subscription: BillingSubscription;
   latestTransaction: BillingTransaction | null;
@@ -59,7 +65,22 @@ function formatMoney(amount?: number, currency = "BDT") {
 
 function formatDate(value?: string | null) {
   if (!value) return "Not set";
-  return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return new Date(value).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function formatDuration(seconds?: number) {
+  const totalSeconds = Number(seconds ?? 0);
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return "none";
+  if (totalSeconds < 3600) return `${Math.round(totalSeconds / 60)} min`;
+  if (totalSeconds < 86400) return `${Math.round(totalSeconds / 3600)} hr`;
+  return `${Math.round(totalSeconds / 86400)} day${Math.round(totalSeconds / 86400) === 1 ? "" : "s"}`;
+}
+
+function formatPlanInterval(plan?: BillingPlan | null) {
+  if (!plan) return "month";
+  const unit = plan.intervalUnit ?? plan.interval;
+  const count = plan.intervalCount ?? 1;
+  return count === 1 ? unit : `${count} ${unit}s`;
 }
 
 function statusTone(status?: string) {
@@ -79,13 +100,23 @@ export default function BillingPage() {
   const [errorText, setErrorText] = useState("");
   const [siteOrigin, setSiteOrigin] = useState("");
   const [checkoutOrder, setCheckoutOrder] = useState("");
+  const [selectedPlanCode, setSelectedPlanCode] = useState("");
 
   const isOwner = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
   const paymentResult = searchParams.get("payment");
   const paymentReason = searchParams.get("reason");
   const paymentRequired = searchParams.get("required") === "1";
 
-  const checkoutPostData = useMemo(() => JSON.stringify({ planCode: billing?.plan.code ?? "workspace_monthly" }), [billing?.plan.code]);
+  const availablePlans = useMemo(() => {
+    if (!billing) return [];
+    return Array.isArray(billing.plans) && billing.plans.length > 0 ? billing.plans : billing.plan ? [billing.plan] : [];
+  }, [billing]);
+
+  const selectedPlan = useMemo(() => {
+    if (!billing) return null;
+    return availablePlans.find((item) => item.code === selectedPlanCode) ?? billing.plan ?? availablePlans[0] ?? null;
+  }, [availablePlans, billing, selectedPlanCode]);
+  const checkoutPostData = useMemo(() => JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_test_5m" }), [billing?.plan.code, selectedPlan?.code]);
 
   useEffect(() => {
     setSiteOrigin(window.location.origin);
@@ -106,6 +137,7 @@ export default function BillingPage() {
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || "Failed to load billing status.");
       setBilling(data);
+      setSelectedPlanCode((current) => current || data?.plan?.code || data?.plans?.[0]?.code || "");
     } catch (error) {
       setErrorText(error instanceof Error ? error.message : "Failed to load billing status.");
     } finally {
@@ -136,7 +168,7 @@ export default function BillingPage() {
       const response = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planCode: billing?.plan.code ?? "workspace_monthly" }),
+        body: JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_test_5m" }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.data) throw new Error(data?.error || "Failed to start checkout.");
@@ -152,7 +184,7 @@ export default function BillingPage() {
     return <RoleLoadingState title="Loading billing" description="Checking your workspace access." />;
   }
 
-  const plan = billing?.plan;
+  const plan = selectedPlan ?? billing?.plan;
   const subscription = billing?.subscription;
   const latest = billing?.latestTransaction;
   const active = Boolean(subscription?.isActive);
@@ -240,14 +272,35 @@ export default function BillingPage() {
                   </div>
                   <p className="mt-4 text-3xl font-bold tracking-tight text-[var(--color-primary-text)]">
                     {formatMoney(plan?.amount, plan?.currency)}
-                    <span className="ml-1 text-sm font-medium text-[var(--color-muted-foreground)]">/{plan?.interval ?? "month"}</span>
+                    <span className="ml-1 text-sm font-medium text-[var(--color-muted-foreground)]">/{formatPlanInterval(plan)}</span>
+                  </p>
+                  <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">
+                    Reminder {formatDuration(plan?.reminderBeforeSeconds)} before expiry · Grace {formatDuration(plan?.gracePeriodSeconds)}
                   </p>
                 </div>
+
+                {isOwner && canCheckout && availablePlans.length ? (
+                  <div className="space-y-1.5">
+                    <label htmlFor="billing-plan" className="text-sm font-medium text-[var(--color-foreground)]">Choose plan</label>
+                    <select
+                      id="billing-plan"
+                      className="h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] outline-none transition focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
+                      value={selectedPlanCode}
+                      onChange={(event) => setSelectedPlanCode(event.target.value)}
+                    >
+                      {availablePlans.map((item) => (
+                        <option key={item.id} value={item.code}>
+                          {item.name} - {formatMoney(item.amount, item.currency)} / {formatPlanInterval(item)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
 
                 {isOwner && active && (
                   subscription?.inGrace ? (
                     <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-muted)] px-4 py-3 text-sm text-[var(--color-warning-text)]">
-                      The paid period has ended. Your workspace is in a {subscription.gracePeriodDays}-day grace period until {formatDate(subscription.graceEndsAt)}. Renew now to avoid lockout.
+                      The paid period has ended. Your workspace is in a {formatDuration(subscription.gracePeriodSeconds)} grace period until {formatDate(subscription.graceEndsAt)}. Renew now to avoid lockout.
                     </div>
                   ) : (
                     <div className="rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] px-4 py-3 text-sm text-[var(--color-success-text)]">

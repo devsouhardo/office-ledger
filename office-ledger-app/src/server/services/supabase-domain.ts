@@ -1,7 +1,9 @@
+import { createHmac, randomInt, timingSafeEqual } from "node:crypto"
 import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import type { AppSession } from "@/lib/use-app-session"
+import { sendSignupOtpEmail, sendWelcomeEmail } from "@/server/services/email/workflows"
 import { ensureOfficeNetworkForCheckIn, getOfficeNetworkStatus, logCheckInAttempt } from "@/server/services/office-network"
 import { resolveRequestIp, maskIp } from "@/server/services/request-ip"
 
@@ -22,6 +24,8 @@ type DomainContext = {
 const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+const SIGNUP_OTP_EXPIRES_MINUTES = 3
+const SIGNUP_OTP_RESEND_SECONDS = 60
 
 type RequestLike = Request | NextRequest
 
@@ -471,31 +475,220 @@ async function uniqueInviteCode() {
   return generateInviteCode()
 }
 
-export async function handleRegister(req: Request) {
+function signupOtpSecret() {
+  const secret = process.env.EMAIL_OTP_SECRET?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+  if (!secret) throw new Error("EMAIL_OTP_SECRET is required for signup email verification.")
+  return secret
+}
+
+function signupOtpHash(email: string, code: string) {
+  return createHmac("sha256", signupOtpSecret()).update(`signup:${email}:${code}`).digest("hex")
+}
+
+function codesMatch(left: string, right: string) {
+  const leftBuffer = Buffer.from(left, "hex")
+  const rightBuffer = Buffer.from(right, "hex")
+  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer)
+}
+
+function generateSignupOtp() {
+  return String(randomInt(0, 1_000_000)).padStart(6, "0")
+}
+
+function isAuthAlreadyRegisteredError(error: unknown) {
+  const message = error instanceof Error ? error.message : typeof (error as AnyRecord | null)?.message === "string" ? (error as AnyRecord).message : ""
+  return message.toLowerCase().includes("already") && message.toLowerCase().includes("registered")
+}
+
+async function findAuthUserByEmail(admin: AnyRecord, email: string) {
+  for (let page = 1; page <= 10; page += 1) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 })
+    if (error) throw new Error(error.message)
+    const user = (data?.users ?? []).find((candidate: AnyRecord) => normalizeEmail(candidate.email) === email)
+    if (user) return user
+    if ((data?.users ?? []).length < 1000) return null
+  }
+  return null
+}
+
+async function validateRegisterPayload(body: AnyRecord) {
+  const email = normalizeEmail(body.email)
+  const password = normalizedText(body.password)
+  const fullName = normalizedText(body.name ?? body.fullName)
+  const phone = normalizedText(body.phone)
+
+  if (!fullName || !email || !phone || password.length < 6) {
+    return { ok: false as const, response: jsonError("Full name, email, phone, and a 6 character password are required.") }
+  }
+
+  const { data: existingProfile, error } = await db()
+    .from("app_users")
+    .select("id")
+    .eq("email", email)
+    .maybeSingle()
+
+  if (error) return { ok: false as const, response: jsonError(error.message, 500) }
+  if (existingProfile) return { ok: false as const, response: jsonError("An account with this email already exists.", 409) }
+
+  return { ok: true as const, email, password, fullName, phone }
+}
+
+export async function handleRegisterRequestOtp(req: Request) {
   try {
     const body = await req.json()
-    const email = normalizeEmail(body.email)
-    const password = normalizedText(body.password)
-    const fullName = normalizedText(body.name ?? body.fullName)
-    const phone = normalizedText(body.phone)
-
-    if (!fullName || !email || !phone || password.length < 6) return jsonError("Full name, email, phone, and a 6 character password are required.")
+    const payload = await validateRegisterPayload(body)
+    if (!payload.ok) return payload.response
 
     const admin = db()
-    const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } })
-    if (error) throw new Error(error.message)
+    const now = new Date()
+    const resendAfter = new Date(now.getTime() - SIGNUP_OTP_RESEND_SECONDS * 1000).toISOString()
+    const { data: recentOtp, error: recentError } = await admin
+      .from("email_otps")
+      .select("id,created_at")
+      .eq("email", payload.email)
+      .eq("purpose", "signup")
+      .is("consumed_at", null)
+      .gte("created_at", resendAfter)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
 
-    const userId = data.user?.id
+    if (recentError) throw new Error(recentError.message)
+    if (recentOtp) return jsonError(`Please wait ${SIGNUP_OTP_RESEND_SECONDS} seconds before requesting another code.`, 429)
+
+    await admin
+      .from("email_otps")
+      .update({ consumed_at: now.toISOString(), updated_at: now.toISOString() })
+      .eq("email", payload.email)
+      .eq("purpose", "signup")
+      .is("consumed_at", null)
+
+    const code = generateSignupOtp()
+    const expiresAt = new Date(now.getTime() + SIGNUP_OTP_EXPIRES_MINUTES * 60 * 1000).toISOString()
+    const { data: otp, error: otpError } = await admin
+      .from("email_otps")
+      .insert({
+        email: payload.email,
+        purpose: "signup",
+        otp_hash: signupOtpHash(payload.email, code),
+        expires_at: expiresAt,
+        metadata: { fullName: payload.fullName, phone: payload.phone },
+      })
+      .select("*")
+      .single()
+
+    if (otpError) throw new Error(otpError.message)
+
+    try {
+      await sendSignupOtpEmail({
+        email: payload.email,
+        name: payload.fullName,
+        code,
+        otpId: otp.id,
+        expiresInMinutes: SIGNUP_OTP_EXPIRES_MINUTES,
+      })
+    } catch (error) {
+      await admin.from("email_otps").update({ consumed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", otp.id)
+      throw error
+    }
+
+    return NextResponse.json({ ok: true, otpRequired: true, expiresAt, expiresInMinutes: SIGNUP_OTP_EXPIRES_MINUTES, resendAfterSeconds: SIGNUP_OTP_RESEND_SECONDS })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Could not send verification code."), 500)
+  }
+}
+
+export async function handleRegisterVerify(req: Request) {
+  try {
+    const body = await req.json()
+    const payload = await validateRegisterPayload(body)
+    if (!payload.ok) return payload.response
+
+    const code = normalizedText(body.otp ?? body.code).replace(/\s/g, "")
+    if (!/^\d{6}$/.test(code)) return jsonError("Enter the 6 digit verification code.")
+
+    const admin = db()
+    const { data: otp, error: otpError } = await admin
+      .from("email_otps")
+      .select("*")
+      .eq("email", payload.email)
+      .eq("purpose", "signup")
+      .is("consumed_at", null)
+      .gt("expires_at", new Date().toISOString())
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    if (otpError) throw new Error(otpError.message)
+    if (!otp) return jsonError("Verification code expired. Request a new code.", 400)
+    if (Number(otp.attempts ?? 0) >= Number(otp.max_attempts ?? 5)) return jsonError("Too many verification attempts. Request a new code.", 429)
+
+    const expectedHash = signupOtpHash(payload.email, code)
+    const isValidCode = codesMatch(expectedHash, otp.otp_hash)
+    if (!isValidCode) {
+      await admin
+        .from("email_otps")
+        .update({ attempts: Number(otp.attempts ?? 0) + 1, updated_at: new Date().toISOString() })
+        .eq("id", otp.id)
+      return jsonError("Invalid verification code.", 400)
+    }
+
+    const consumedAt = new Date().toISOString()
+    await admin
+      .from("email_otps")
+      .update({ consumed_at: consumedAt, updated_at: consumedAt })
+      .eq("id", otp.id)
+
+    const { data, error } = await admin.auth.admin.createUser({
+      email: payload.email,
+      password: payload.password,
+      email_confirm: true,
+      user_metadata: { full_name: payload.fullName },
+    })
+    let authUser = data.user
+
+    if (error) {
+      if (!isAuthAlreadyRegisteredError(error)) throw new Error(error.message)
+
+      authUser = await findAuthUserByEmail(admin, payload.email)
+      if (!authUser?.id) throw new Error(error.message)
+
+      const { data: existingProfile, error: existingProfileError } = await admin
+        .from("app_users")
+        .select("id")
+        .eq("auth_user_id", authUser.id)
+        .maybeSingle()
+
+      if (existingProfileError) throw new Error(existingProfileError.message)
+      if (existingProfile) return jsonError("An account with this email already exists.", 409)
+
+      const { error: updateAuthError } = await admin.auth.admin.updateUserById(authUser.id, {
+        password: payload.password,
+        email_confirm: true,
+        user_metadata: { ...(authUser.user_metadata ?? {}), full_name: payload.fullName },
+      })
+      if (updateAuthError) throw new Error(updateAuthError.message)
+    }
+
+    const userId = authUser?.id
     if (!userId) throw new Error("Supabase did not return a user id.")
 
-    const { error: profileError } = await admin.from("app_users").upsert({ auth_user_id: userId, full_name: fullName, email, phone }, { onConflict: "auth_user_id" })
+    const { data: appUser, error: profileError } = await admin
+      .from("app_users")
+      .upsert({ auth_user_id: userId, full_name: payload.fullName, email: payload.email, phone: payload.phone }, { onConflict: "auth_user_id" })
+      .select("*")
+      .single()
     if (profileError) throw new Error(profileError.message)
+
+    await sendWelcomeEmail({ userId: appUser.id, email: payload.email, name: payload.fullName }).catch(() => null)
 
     return NextResponse.json({ ok: true })
   } catch (error) {
     return jsonError(safeMessage(error, "Registration failed."), 500)
   }
 }
+
+export const handleRegister = handleRegisterRequestOtp
 
 export async function handleCompleteProfile(req: Request) {
   const auth = await requireContext({ allowPending: true })
