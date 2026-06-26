@@ -67,6 +67,7 @@ export async function sendPaymentReceiptEmail(input: {
       transactionId: input.transaction.tran_id || input.transaction.id,
       paidAt: input.transaction.validated_at || input.transaction.updated_at || input.transaction.created_at,
       currentPeriodEnd: input.subscription?.current_period_end ?? null,
+      billingUrl: billingUrl(),
     }),
     idempotencyKey: `payment_receipt:${input.transaction.id}`,
     organizationId: input.organization.id,
