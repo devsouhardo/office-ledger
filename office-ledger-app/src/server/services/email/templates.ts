@@ -118,7 +118,7 @@ function spacer(height: number) {
 
 /** Office Ledger mark: cyan circle clock + wordmark placed directly on white (no plate). */
 function officeLedgerLogo() {
-  const iconUrl = escapeAttr(`${siteUrl()}/office-ledger-iconN.png`)
+  const iconUrl = escapeAttr(`${siteUrl()}/office-ledger-icon-v2.png`)
   return `
     <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
       <tr>
