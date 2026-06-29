@@ -24,6 +24,13 @@ type SubscriptionInput = {
   billingUrl: string
 }
 
+type SubscriptionStatusInput = {
+  customerName: string
+  organizationName: string
+  currentPeriodEnd?: string | null
+  billingUrl: string
+}
+
 type LayoutOptions = {
   title: string
   body: string
@@ -348,6 +355,43 @@ export function paymentReceiptTemplate(input: ReceiptInput): EmailTemplate {
     "",
     "No action is needed — this email confirms your payment.",
   ].join("\n")
+  return { subject, html, text }
+}
+
+export function subscriptionCancelledTemplate(input: SubscriptionStatusInput): EmailTemplate {
+  const subject = "Your Office Ledger subscription has been cancelled"
+  const preheader = `The subscription for ${input.organizationName} has been cancelled.`
+  const html = layout({
+    title: "Subscription cancelled",
+    preheader,
+    body: `
+      ${bodyParagraph(`Hi ${escapeHtml(input.customerName || "there")},`)}
+      ${bodyParagraph(`The Office Ledger subscription for ${escapeHtml(input.organizationName)} has been cancelled by the platform administrator.`)}
+      ${callout("warn", "Workspace access is paused, but your data remains safe. You can restore access by purchasing a new subscription.")}
+      ${button("Purchase subscription", input.billingUrl)}
+      ${bodyMuted(`If you believe this was a mistake, please contact our team at <a href="mailto:${SUPPORT_EMAIL}" style="color:${C.accentDeep};text-decoration:underline;">${SUPPORT_EMAIL}</a>.`, 0)}
+    `,
+  })
+  const text = `Hi ${input.customerName || "there"},\n\nThe Office Ledger subscription for ${input.organizationName} has been cancelled by the platform administrator. Workspace access is paused, but your data remains safe. You can restore access by purchasing a new subscription.\n\nPurchase subscription: ${input.billingUrl}\n\nIf you believe this was a mistake, please contact our team at ${SUPPORT_EMAIL}.`
+  return { subject, html, text }
+}
+
+export function subscriptionReactivatedTemplate(input: SubscriptionStatusInput): EmailTemplate {
+  const endDate = formatDate(input.currentPeriodEnd)
+  const subject = "Your Office Ledger subscription is active again"
+  const preheader = `Subscription access has been restored for ${input.organizationName}.`
+  const html = layout({
+    title: "Subscription reactivated",
+    preheader,
+    body: `
+      ${bodyParagraph(`Hi ${escapeHtml(input.customerName || "there")},`)}
+      ${bodyParagraph(`The Office Ledger subscription for ${escapeHtml(input.organizationName)} is active again.`)}
+      ${callout("info", `Workspace access has been restored. Your new subscription period is valid until <strong>${escapeHtml(endDate)}</strong>.`)}
+      ${button("Open billing", input.billingUrl)}
+      ${bodyMuted("No further action is needed.", 0)}
+    `,
+  })
+  const text = `Hi ${input.customerName || "there"},\n\nThe Office Ledger subscription for ${input.organizationName} is active again. Workspace access has been restored, and your new subscription period is valid until ${endDate}.\n\nOpen billing: ${input.billingUrl}\n\nNo further action is needed.`
   return { subject, html, text }
 }
 

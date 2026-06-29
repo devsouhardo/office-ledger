@@ -2,8 +2,10 @@ import { sendEmailEvent } from "@/server/services/email/delivery"
 import {
   paymentReceiptTemplate,
   signupOtpTemplate,
+  subscriptionCancelledTemplate,
   subscriptionEndsInThreeDaysTemplate,
   subscriptionEndsTodayTemplate,
+  subscriptionReactivatedTemplate,
   subscriptionShutdownTemplate,
   welcomeTemplate,
 } from "@/server/services/email/templates"
@@ -74,6 +76,60 @@ export async function sendPaymentReceiptEmail(input: {
     userId: input.recipientUser?.id ?? null,
     transactionId: input.transaction.id,
     subscriptionId: input.subscription?.id ?? null,
+  })
+}
+
+export async function sendSubscriptionCancelledEmail(input: {
+  organization: AnyRecord
+  subscription: AnyRecord
+  recipientUser?: AnyRecord | null
+}) {
+  const recipientEmail = input.organization.billing_email || input.recipientUser?.email
+  if (!recipientEmail) throw new Error("No billing email is available for the subscription cancellation email.")
+
+  const customerName = displayName(input.recipientUser, input.organization.name)
+  return sendEmailEvent({
+    eventType: "subscription_cancelled",
+    recipientEmail,
+    recipientName: customerName,
+    template: subscriptionCancelledTemplate({
+      customerName,
+      organizationName: input.organization.name || "your workspace",
+      currentPeriodEnd: input.subscription.current_period_end,
+      billingUrl: billingUrl(),
+    }),
+    idempotencyKey: `subscription_cancelled:${input.subscription.id}:${input.subscription.current_period_end}`,
+    organizationId: input.organization.id,
+    userId: input.recipientUser?.id ?? null,
+    subscriptionId: input.subscription.id,
+  })
+}
+
+export async function sendSubscriptionReactivatedEmail(input: {
+  organization: AnyRecord
+  subscription: AnyRecord
+  transaction: AnyRecord
+  recipientUser?: AnyRecord | null
+}) {
+  const recipientEmail = input.organization.billing_email || input.recipientUser?.email
+  if (!recipientEmail) throw new Error("No billing email is available for the subscription reactivation email.")
+
+  const customerName = displayName(input.recipientUser, input.organization.name)
+  return sendEmailEvent({
+    eventType: "subscription_reactivated",
+    recipientEmail,
+    recipientName: customerName,
+    template: subscriptionReactivatedTemplate({
+      customerName,
+      organizationName: input.organization.name || "your workspace",
+      currentPeriodEnd: input.subscription.current_period_end,
+      billingUrl: billingUrl(),
+    }),
+    idempotencyKey: `subscription_reactivated:${input.transaction.id}`,
+    organizationId: input.organization.id,
+    userId: input.recipientUser?.id ?? null,
+    transactionId: input.transaction.id,
+    subscriptionId: input.subscription.id,
   })
 }
 

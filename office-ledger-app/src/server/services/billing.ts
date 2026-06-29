@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
-import { sendPaymentReceiptEmail } from "@/server/services/email/workflows"
+import { sendPaymentReceiptEmail, sendSubscriptionReactivatedEmail } from "@/server/services/email/workflows"
 import { requireActiveMembership, requireOwner } from "@/server/services/auth-context"
 import type { AppContext } from "@/server/services/auth-context"
 
@@ -314,6 +314,27 @@ async function trySendReceiptForTransaction(transaction: AnyRecord, planOverride
   }
 }
 
+async function trySendReactivationForTransaction(transaction: AnyRecord, subscription: AnyRecord) {
+  try {
+    const [{ data: organization, error: orgError }, recipientUser] = await Promise.all([
+      db().from("organizations").select("*").eq("id", transaction.organization_id).maybeSingle(),
+      getTransactionRecipientUser(transaction),
+    ])
+
+    if (orgError) throw new Error(orgError.message)
+    if (!organization) throw new Error("Subscription reactivation organization was not found.")
+
+    await sendSubscriptionReactivatedEmail({ organization, subscription, transaction, recipientUser })
+  } catch (error) {
+    await logPaymentEvent({
+      organizationId: transaction.organization_id,
+      transactionId: transaction.id,
+      eventType: "email.subscription_reactivated_failed",
+      payload: { error: error instanceof Error ? error.message : "Subscription reactivation email failed." },
+    })
+  }
+}
+
 async function logPaymentEvent(input: { organizationId?: string | null; transactionId?: string | null; eventType: string; payload?: AnyRecord | null }) {
   await db().from("payment_events").insert({
     organization_id: input.organizationId ?? null,
@@ -359,11 +380,17 @@ async function activateSubscription(transaction: AnyRecord, plan: AnyRecord) {
     updated_at: now.toISOString(),
   }
 
-  const { error } = await db()
+  const { data: subscription, error } = await db()
     .from("organization_subscriptions")
     .upsert(payload, { onConflict: "organization_id" })
+    .select("*")
+    .single()
 
   if (error) throw new Error(error.message)
+  return {
+    subscription,
+    wasCancelled: currentSubscription?.status === "cancelled",
+  }
 }
 
 async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | "ipn") {
@@ -441,8 +468,11 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     .single()
 
   if (updateError) throw new Error(updateError.message)
-  await activateSubscription(updated, plan)
+  const activation = await activateSubscription(updated, plan)
   await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "subscription.activated", payload: { planId: plan.id } })
+  if (activation.wasCancelled) {
+    await trySendReactivationForTransaction(updated, activation.subscription)
+  }
   await trySendReceiptForTransaction(updated, plan)
 
   return { ok: true as const, transaction: updated }

@@ -2,8 +2,10 @@ import {
   signupOtpTemplate,
   welcomeTemplate,
   paymentReceiptTemplate,
+  subscriptionCancelledTemplate,
   subscriptionEndsInThreeDaysTemplate,
   subscriptionEndsTodayTemplate,
+  subscriptionReactivatedTemplate,
   subscriptionShutdownTemplate,
 } from "@/server/services/email/templates"
 import type { NextRequest } from "next/server"
@@ -29,6 +31,20 @@ const SAMPLE = {
       transactionId: "TXN-20260626-001",
       paidAt: "2026-06-26T10:30:00Z",
       currentPeriodEnd: "2026-07-26T10:30:00Z",
+      billingUrl: "http://localhost:3000/billing",
+    }),
+  subscription_cancelled: () =>
+    subscriptionCancelledTemplate({
+      customerName: "Farhan",
+      organizationName: "Office Ledger",
+      currentPeriodEnd: "2026-06-26",
+      billingUrl: "http://localhost:3000/billing",
+    }),
+  subscription_reactivated: () =>
+    subscriptionReactivatedTemplate({
+      customerName: "Farhan",
+      organizationName: "Office Ledger",
+      currentPeriodEnd: "2026-07-26",
       billingUrl: "http://localhost:3000/billing",
     }),
   subscription_ends_in_3_days: () =>

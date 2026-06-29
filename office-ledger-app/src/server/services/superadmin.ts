@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { cookies } from "next/headers"
 import { createHmac, timingSafeEqual } from "crypto"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
+import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows"
 
 type AnyRecord = Record<string, any>
 
@@ -187,6 +188,23 @@ async function getOrgOwners(organizationIds: string[]) {
     if (!byOrg.has(owner.organization_id)) byOrg.set(owner.organization_id, { membership: owner, user: usersById.get(owner.user_id) ?? null })
   }
   return byOrg
+}
+
+async function trySendSubscriptionCancellationEmail(input: {
+  organization: AnyRecord
+  subscription: AnyRecord
+  recipientUser?: AnyRecord | null
+}) {
+  try {
+    await sendSubscriptionCancelledEmail(input)
+  } catch (error) {
+    await db().from("payment_events").insert({
+      organization_id: input.organization.id,
+      transaction_id: input.subscription.latest_transaction_id ?? null,
+      event_type: "email.subscription_cancelled_failed",
+      payload: { error: error instanceof Error ? error.message : "Subscription cancellation email failed." },
+    })
+  }
 }
 
 async function countByOrg(table: string, organizationIds: string[]) {
@@ -595,6 +613,14 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
       before,
       after,
     })
+    if (action === "cancel" && before?.status !== "cancelled") {
+      const owner = (await getOrgOwners([organizationId])).get(organizationId)
+      await trySendSubscriptionCancellationEmail({
+        organization,
+        subscription: after,
+        recipientUser: owner?.user ?? null,
+      })
+    }
 
     return NextResponse.json({ subscription: after })
   } catch (error) {

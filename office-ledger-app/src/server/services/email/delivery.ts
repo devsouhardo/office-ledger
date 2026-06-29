@@ -8,6 +8,8 @@ export type EmailEventType =
   | "signup_otp"
   | "welcome"
   | "payment_receipt"
+  | "subscription_cancelled"
+  | "subscription_reactivated"
   | "subscription_ends_in_3_days"
   | "subscription_ends_today"
   | "subscription_shutdown"
