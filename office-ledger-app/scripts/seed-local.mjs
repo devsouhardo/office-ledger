@@ -52,17 +52,22 @@ const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
 const TEST_PASSWORD = "testpass123"
 
 const users = [
-  { id: "a0000000-0000-0000-0000-000000000001", email: "john@testcorp.com", full_name: "John Owner", phone: "01711111111" },
-  { id: "a0000000-0000-0000-0000-000000000002", email: "jane@testcorp.com", full_name: "Jane Employee", phone: "01722222222" },
+  { id: "a0000000-0000-4000-8000-000000000001", email: "john@testcorp.com", full_name: "John Owner", phone: "01711111111" },
+  { id: "a0000000-0000-4000-8000-000000000002", email: "jane@testcorp.com", full_name: "Jane Employee", phone: "01722222222" },
 ]
 
-const ORG_ID = "b0000000-0000-0000-0000-000000000001"
-const LOCATION_ID = "c0000000-0000-0000-0000-000000000001"
-const JOHN_MEMBERSHIP_ID = "d0000000-0000-0000-0000-000000000001"
-const JANE_MEMBERSHIP_ID = "d0000000-0000-0000-0000-000000000002"
-const PLAN_ID = "e0000000-0000-0000-0000-000000000001"
-const SUB_ID = "f0000000-0000-0000-0000-000000000001"
-const ATTENDANCE_ID = "10000000-0000-0000-0000-000000000001"
+const ORG_ID = "b0000000-0000-4000-8000-000000000001"
+const LEGACY_ORG_ID = "b0000000-0000-0000-0000-000000000001"
+const LEGACY_USER_IDS = [
+  "a0000000-0000-0000-0000-000000000001",
+  "a0000000-0000-0000-0000-000000000002",
+]
+const LOCATION_ID = "c0000000-0000-4000-8000-000000000001"
+const JOHN_MEMBERSHIP_ID = "d0000000-0000-4000-8000-000000000001"
+const JANE_MEMBERSHIP_ID = "d0000000-0000-4000-8000-000000000002"
+const PLAN_ID = "e0000000-0000-4000-8000-000000000001"
+const SUB_ID = "f0000000-0000-4000-8000-000000000001"
+const ATTENDANCE_ID = "10000000-0000-4000-8000-000000000001"
 
 const TABLES = [
   "app_users", "organizations", "locations", "memberships",
@@ -102,6 +107,32 @@ async function seed() {
   console.log(`Seeding local Supabase at ${SUPABASE_URL}...\n`)
 
   grantPermissions()
+
+  // Clear purge test artifacts from prior runs
+  console.log("0/8  Clearing purge test tables...")
+  await supabase.from("deletion_cleanup_tasks").delete().neq("id", "00000000-0000-4000-8000-000000000000")
+  await supabase.from("used_purge_tokens").delete().neq("token_hash", "")
+  console.log("   purge tables cleared")
+
+  if (LEGACY_ORG_ID !== ORG_ID) {
+    console.log("   Removing legacy seed IDs (non-v4 UUIDs)...")
+    const { error: legacyOrgError } = await supabase.from("organizations").delete().eq("id", LEGACY_ORG_ID)
+    if (legacyOrgError) {
+      console.error("   legacy organizations:", legacyOrgError.message)
+      process.exit(1)
+    }
+    for (const legacyUserId of LEGACY_USER_IDS) {
+      await supabase.from("app_users").delete().eq("id", legacyUserId)
+      const { error: authDeleteError } = await supabase.auth.admin.deleteUser(legacyUserId)
+      if (authDeleteError && !authDeleteError.message.toLowerCase().includes("not found")) {
+        console.error(`   legacy auth user ${legacyUserId}:`, authDeleteError.message)
+        process.exit(1)
+      }
+    }
+    console.log("   legacy seed rows removed (if they existed)\n")
+  } else {
+    console.log("")
+  }
 
   // 1. Create auth users
   console.log("1/8  Creating auth users...")
