@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Building2, CreditCard, HeartPulse, RefreshCw, Search, ShieldCheck } from "lucide-react";
-import { PageContainer, PageHeader, SectionCard, StatCard, EmptyState } from "@/components/app/ui";
+import { Activity, AlertTriangle, Building2, CreditCard, HeartPulse, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { PageContainer, PageHeader, SectionCard, StatCard, EmptyState, InlineAlert } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,7 +16,7 @@ type OrgRow = {
   id: string;
   name: string;
   billingEmail: string;
-  platformStatus: "active" | "suspended" | "deleted";
+  platformStatus: "active" | "suspended" | "deleted" | "purging";
   suspensionReason?: string | null;
   internalTags: string[];
   internalNote?: string | null;
@@ -105,8 +105,8 @@ const EMPTY_PROVISION_FORM: ProvisionFormState = {
 
 function statusVariant(status?: string): "default" | "secondary" | "warning" | "danger" | "outline" {
   if (status === "active") return "default";
-  if (status === "grace") return "warning";
-  if (status === "expired" || status === "suspended" || status === "cancelled") return "danger";
+  if (status === "purging" || status === "grace") return "warning";
+  if (status === "expired" || status === "suspended" || status === "cancelled" || status === "deleted") return "danger";
   return "outline";
 }
 
@@ -146,6 +146,18 @@ export default function SuperadminManagerConsole({ section = "overview" }: { sec
   const [errorText, setErrorText] = useState("");
   const [successText, setSuccessText] = useState("");
 
+  const [purgeStep, setPurgeStep] = useState<{
+    org: OrgRow;
+    step: "confirm" | "execute";
+    token?: string;
+    expiresAt?: number;
+  } | null>(null);
+  const [purgeReason, setPurgeReason] = useState("");
+  const [purgeConfirmSlug, setPurgeConfirmSlug] = useState("");
+  const [purgeExecuteSlug, setPurgeExecuteSlug] = useState("");
+  const [purgeError, setPurgeError] = useState("");
+  const [purgeCountdown, setPurgeCountdown] = useState("");
+
   const activeOrganizations = useMemo(() => organizations.filter((org) => org.platformStatus === "active"), [organizations]);
 
   const showSuccess = (message: string) => {
@@ -180,6 +192,29 @@ export default function SuperadminManagerConsole({ section = "overview" }: { sec
     void loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const expiresAt = purgeStep?.step === "execute" ? purgeStep.expiresAt : undefined;
+    if (!expiresAt) {
+      setPurgeCountdown("");
+      return;
+    }
+    const tick = () => {
+      const remaining = Math.max(0, expiresAt - Date.now());
+      if (remaining <= 0) {
+        setPurgeCountdown("expired");
+        return;
+      }
+      const mins = Math.floor(remaining / 60000);
+      const secs = Math.floor((remaining % 60000) / 1000);
+      setPurgeCountdown(`${mins}:${String(secs).padStart(2, "0")}`);
+    };
+    tick();
+    const interval = window.setInterval(tick, 1000);
+    return () => window.clearInterval(interval);
+  }, [purgeStep?.step, purgeStep?.expiresAt]);
+
+  const purgeTokenExpired = purgeCountdown === "expired";
 
   const openReasonPrompt = (action: ReasonAction) => {
     setReasonAction(action);
@@ -267,6 +302,114 @@ export default function SuperadminManagerConsole({ section = "overview" }: { sec
       confirmLabel: label,
       run: (actionReason) => executeBillingAction(organizationId, action, actionReason),
     });
+  };
+
+  const startPurge = (org: OrgRow) => {
+    setPurgeStep({ org, step: "confirm" });
+    setPurgeReason("");
+    setPurgeConfirmSlug("");
+    setPurgeExecuteSlug("");
+    setPurgeError("");
+    setPurgeCountdown("");
+  };
+
+  const resetPurgeState = () => {
+    setPurgeStep(null);
+    setPurgeReason("");
+    setPurgeConfirmSlug("");
+    setPurgeExecuteSlug("");
+    setPurgeError("");
+    setPurgeCountdown("");
+  };
+
+  const closePurge = () => {
+    if (busy.startsWith("purge-confirm:") || busy.startsWith("purge-execute:")) return;
+    resetPurgeState();
+  };
+
+  const submitPurgeConfirm = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!purgeStep || purgeStep.step !== "confirm") return;
+
+    const reason = purgeReason.trim();
+    const slug = purgeConfirmSlug.trim();
+    if (!reason) {
+      setPurgeError("Enter a reason before continuing.");
+      return;
+    }
+    if (slug !== purgeStep.org.name) {
+      setPurgeError(`Type the exact organization name: "${purgeStep.org.name}"`);
+      return;
+    }
+
+    setPurgeError("");
+    setBusy(`purge-confirm:${purgeStep.org.id}`);
+    try {
+      const response = await fetch(`/api/superadmin/organizations/${purgeStep.org.id}/purge-confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmationSlug: slug, reason }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || "Purge confirmation failed.");
+      if (!data?.confirmationToken || !data?.expiresAt) {
+        throw new Error("Invalid confirmation response from server.");
+      }
+
+      setPurgeStep({
+        org: purgeStep.org,
+        step: "execute",
+        token: data.confirmationToken,
+        expiresAt: data.expiresAt,
+      });
+      setPurgeExecuteSlug("");
+    } catch (error) {
+      setPurgeError(error instanceof Error ? error.message : "Purge confirmation failed.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const submitPurgeExecute = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!purgeStep || purgeStep.step !== "execute" || !purgeStep.token) return;
+    if (purgeTokenExpired) {
+      setPurgeError("Confirmation token has expired. Close and start again.");
+      return;
+    }
+
+    const reason = purgeReason.trim();
+    const slug = purgeExecuteSlug.trim();
+    if (!reason) {
+      setPurgeError("Reason is missing. Close and start again.");
+      return;
+    }
+    if (slug !== purgeStep.org.name) {
+      setPurgeError(`Type the exact organization name: "${purgeStep.org.name}"`);
+      return;
+    }
+
+    setPurgeError("");
+    setBusy(`purge-execute:${purgeStep.org.id}`);
+    try {
+      const response = await fetch(`/api/superadmin/organizations/${purgeStep.org.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmationToken: purgeStep.token, reason }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || "Purge execution failed.");
+
+      const purgedId = purgeStep.org.id;
+      showSuccess(`Organization "${data.organizationName ?? purgeStep.org.name}" has been permanently deleted.`);
+      if (selectedOrg?.id === purgedId) setSelectedOrg(null);
+      resetPurgeState();
+      await loadAll();
+    } catch (error) {
+      setPurgeError(error instanceof Error ? error.message : "Purge execution failed.");
+    } finally {
+      setBusy("");
+    }
   };
 
   const addSupportNote = async () => {
@@ -377,11 +520,26 @@ export default function SuperadminManagerConsole({ section = "overview" }: { sec
                       {org.suspensionReason ? <p className="mt-2 text-xs text-[var(--color-danger-text)]">Suspension: {org.suspensionReason}</p> : null}
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <Button variant="outline" size="sm" onClick={() => setSelectedOrg(org)}>Inspect</Button>
-                      {org.platformStatus === "suspended" ? (
+                      <Button variant="outline" size="sm" onClick={() => setSelectedOrg(org)} disabled={Boolean(busy)}>Inspect</Button>
+                      {org.platformStatus === "purging" ? (
+                        <Badge variant="warning">Purging…</Badge>
+                      ) : org.platformStatus === "suspended" ? (
                         <Button size="sm" onClick={() => requestOrgAction(org.id, "reactivate", "Reactivate organization")} disabled={Boolean(busy)}>Reactivate</Button>
+                      ) : org.platformStatus === "deleted" ? (
+                        <Badge variant="danger">Deleted</Badge>
                       ) : (
                         <Button variant="outline" size="sm" onClick={() => requestOrgAction(org.id, "suspend", "Suspend organization")} disabled={Boolean(busy)}>Suspend</Button>
+                      )}
+                      {org.platformStatus !== "purging" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="border-[var(--color-danger-border)] text-[var(--color-danger-text)] hover:bg-[var(--color-danger-muted)]"
+                          onClick={() => startPurge(org)}
+                          disabled={Boolean(busy)}
+                        >
+                          Purge
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -544,6 +702,117 @@ export default function SuperadminManagerConsole({ section = "overview" }: { sec
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Step 1 — Request purge token */}
+      <Dialog open={purgeStep?.step === "confirm"} onOpenChange={(open) => { if (!open) closePurge(); }}>
+        <DialogContent>
+          <form onSubmit={submitPurgeConfirm} className="space-y-4">
+            <DialogHeader>
+              <DialogTitle>Purge Organization</DialogTitle>
+              <DialogDescription>
+                This will permanently delete <strong>{purgeStep?.org.name}</strong> and all associated data.
+                This action cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+
+            <InlineAlert tone="danger">
+              <AlertTriangle className="inline h-4 w-4 mr-1 -mt-0.5" />
+              All locations, memberships, attendance data, and billing records will be permanently destroyed.
+              Audit logs will be anonymized for compliance.
+            </InlineAlert>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="purge-reason">Reason</Label>
+              <Textarea
+                id="purge-reason"
+                value={purgeReason}
+                onChange={(event) => { setPurgeReason(event.target.value); if (purgeError) setPurgeError(""); }}
+                placeholder="Example: GDPR deletion request, sandbox cleanup, duplicate org"
+                disabled={Boolean(busy)}
+                autoFocus
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="purge-confirm-slug">Type organization name to confirm</Label>
+              <Input
+                id="purge-confirm-slug"
+                value={purgeConfirmSlug}
+                onChange={(event) => { setPurgeConfirmSlug(event.target.value); if (purgeError) setPurgeError(""); }}
+                placeholder={purgeStep?.org.name}
+                disabled={Boolean(busy)}
+                required
+              />
+            </div>
+
+            {purgeError ? <p className="text-xs font-medium text-[var(--color-danger-text)]">{purgeError}</p> : null}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closePurge} disabled={Boolean(busy)}>Cancel</Button>
+              <Button
+                type="submit"
+                disabled={Boolean(busy) || !purgeReason.trim() || purgeConfirmSlug.trim() !== purgeStep?.org.name}
+              >
+                {busy ? "Requesting..." : "Continue to final confirmation"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Step 2 — Execute purge */}
+      <Dialog open={purgeStep?.step === "execute"} onOpenChange={(open) => { if (!open) closePurge(); }}>
+        <DialogContent>
+          <form onSubmit={submitPurgeExecute} className="space-y-4">
+            <DialogHeader>
+              <DialogTitle>Confirm Purge Execution</DialogTitle>
+              <DialogDescription>
+                A purge token has been generated. Type the organization name to permanently delete it.
+              </DialogDescription>
+            </DialogHeader>
+
+            <InlineAlert tone="danger">
+              <AlertTriangle className="inline h-4 w-4 mr-1 -mt-0.5" />
+              Final confirmation: <strong>{purgeStep?.org.name}</strong> will be permanently deleted.
+              This action cannot be undone.
+            </InlineAlert>
+
+            {purgeStep?.expiresAt ? (
+              <p className={`text-xs font-medium ${purgeTokenExpired ? "text-[var(--color-danger-text)]" : "text-[var(--color-muted-foreground)]"}`}>
+                {purgeTokenExpired ? "Token expired — close and start again" : `Token expires in ${purgeCountdown}`}
+              </p>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="purge-execute-slug">Type organization name to confirm</Label>
+              <Input
+                id="purge-execute-slug"
+                value={purgeExecuteSlug}
+                onChange={(event) => { setPurgeExecuteSlug(event.target.value); if (purgeError) setPurgeError(""); }}
+                placeholder={purgeStep?.org.name}
+                disabled={Boolean(busy)}
+                required
+              />
+            </div>
+
+            {purgeError ? <p className="text-xs font-medium text-[var(--color-danger-text)]">{purgeError}</p> : null}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closePurge} disabled={Boolean(busy)}>Cancel</Button>
+              <Button
+                type="submit"
+                disabled={Boolean(busy) || purgeExecuteSlug.trim() !== purgeStep?.org.name || purgeTokenExpired}
+                className="bg-[var(--color-danger)] text-[var(--color-danger-foreground)] hover:bg-[var(--color-danger)]/90"
+              >
+                <Trash2 className="h-4 w-4" />
+                {busy?.startsWith("purge-execute") ? "Deleting..." : "Permanently delete organization"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
     </PageContainer>
   );
 }
