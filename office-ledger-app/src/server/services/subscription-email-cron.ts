@@ -89,7 +89,9 @@ async function sendLifecycleEmail(input: {
 }
 
 async function suspendExpiredOrganization(organization: AnyRecord, subscription: AnyRecord) {
-  if (organization.platform_status === "suspended") return false
+  if (organization.platform_status === "suspended" || organization.platform_status === "purging" || organization.platform_status === "deleted") {
+    return false
+  }
   const now = new Date().toISOString()
   const { error } = await db()
     .from("organizations")
@@ -154,7 +156,7 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
         .maybeSingle()
 
       if (orgError) throw new Error(orgError.message)
-      if (!organization || organization.platform_status === "deleted") continue
+      if (!organization || organization.platform_status === "deleted" || organization.platform_status === "purging") continue
 
       const owner = await ownerForOrganization(organization)
 
