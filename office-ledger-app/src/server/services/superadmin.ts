@@ -764,7 +764,7 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
       if (insertError.code === "23505") {
         return jsonError("Confirmation token has already been used.", 400)
       }
-      throw new Error(insertError.message)
+      return jsonError(insertError.message, 500)
     }
 
     const platformStatusBefore = org.platform_status ?? "active"

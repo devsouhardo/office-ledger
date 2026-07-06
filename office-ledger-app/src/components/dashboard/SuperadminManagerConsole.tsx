@@ -397,7 +397,7 @@ export default function SuperadminManagerConsole({ section = "overview" }: { sec
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirmationToken: purgeStep.token, reason }),
       });
-      const data = await response.json().catch(() => null);
+      const data = await response.json().catch(() => null) as { error?: string; organizationName?: string } | null;
       if (!response.ok) throw new Error(data?.error || "Purge execution failed.");
 
       const purgedId = purgeStep.org.id;
