@@ -688,6 +688,12 @@ export async function handleSuperadminHealth() {
   }
 }
 
+function purgePlatformStatusError(platformStatus: string | null | undefined): string | null {
+  if (platformStatus === "purging") return "Organization is already being purged."
+  if (platformStatus === "deleted") return "Organization is already deleted."
+  return null
+}
+
 export async function handleSuperadminPurgeConfirm(req: NextRequest, organizationId: string) {
   const auth = await superadminContext()
   if (!auth.ok) return jsonError(auth.error, auth.status)
@@ -701,9 +707,8 @@ export async function handleSuperadminPurgeConfirm(req: NextRequest, organizatio
       .maybeSingle()
     if (error) throw new Error(error.message)
     if (!org) return jsonError("Organization not found.", 404)
-    if (org.platform_status === "purging") {
-      return jsonError("Organization is already being purged.", 409)
-    }
+    const purgeStatusError = purgePlatformStatusError(org.platform_status)
+    if (purgeStatusError) return jsonError(purgeStatusError, 409)
 
     const body = await req.json().catch(() => ({}))
     const confirmationSlug = normalizedText(body.confirmationSlug)
@@ -746,9 +751,8 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
       .maybeSingle()
     if (orgError) throw new Error(orgError.message)
     if (!org) return jsonError("Organization not found.", 404)
-    if (org.platform_status === "purging") {
-      return jsonError("Organization is already being purged.", 409)
-    }
+    const purgeStatusError = purgePlatformStatusError(org.platform_status)
+    if (purgeStatusError) return jsonError(purgeStatusError, 409)
 
     const tokenCheck = validatePurgeToken(rawToken, organizationId, superadminAccessKey())
     if (!tokenCheck.valid) {
@@ -870,7 +874,13 @@ async function cleanupAuthUsers(organizationId: string) {
           continue
         }
 
-        // Phase 4 stub: flag-for-review only — actual Supabase Auth ban/delete deferred to later phase.
+        const { error: deleteError } = await admin.auth.admin.deleteUser(task.resource_id)
+        if (deleteError) {
+          const message = deleteError.message.toLowerCase()
+          const alreadyDeleted = message.includes("not found") || message.includes("user not found")
+          if (!alreadyDeleted) throw new Error(deleteError.message)
+        }
+
         await admin.from("deletion_cleanup_tasks")
           .update({
             status: "completed",
