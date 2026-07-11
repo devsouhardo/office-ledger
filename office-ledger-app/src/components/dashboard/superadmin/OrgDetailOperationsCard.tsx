@@ -1,0 +1,111 @@
+// src/components/dashboard/superadmin/OrgDetailOperationsCard.tsx
+"use client";
+
+import { useState } from "react";
+import { Users } from "lucide-react";
+import { EmptyState, SectionCard } from "@/components/app/ui";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { type AuditLogRow, type OrgRow, type SupportNoteRow } from "./org-types";
+
+export default function OrgDetailOperationsCard({
+  org,
+  notes,
+  audit,
+  busy,
+  onAddSupportNote,
+  onSaveOrgNote,
+}: {
+  org: OrgRow;
+  notes: SupportNoteRow[];
+  audit: AuditLogRow[];
+  busy: boolean;
+  onAddSupportNote: (note: string) => Promise<void>;
+  onSaveOrgNote: (note: string) => void;
+}) {
+  const [draft, setDraft] = useState("");
+
+  return (
+    <SectionCard
+      className="min-w-0 overflow-hidden"
+      icon={Users}
+      title="Operations & User Management"
+      description="Members, offices, support notes, and recent audit activity."
+    >
+      <div className="space-y-4 text-sm">
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-3 py-2">
+            <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">Members</p>
+            <p className="text-lg font-semibold text-[var(--color-foreground)]">{org.memberCount}</p>
+          </div>
+          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-3 py-2">
+            <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">Offices</p>
+            <p className="text-lg font-semibold text-[var(--color-foreground)]">{org.locationCount}</p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">Support notes</p>
+          <Textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder="Add a support note for this tenant."
+            disabled={busy}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={!draft.trim() || busy}
+              onClick={async () => {
+                await onAddSupportNote(draft.trim());
+                setDraft("");
+              }}
+            >
+              Add support note
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!draft.trim() || busy}
+              onClick={() => onSaveOrgNote(draft.trim())}
+            >
+              Save as org note
+            </Button>
+          </div>
+          {notes.length === 0 ? (
+            <EmptyState title="No support notes" description="Notes added here stay internal to platform operators." />
+          ) : (
+            <div className="max-h-40 space-y-2 overflow-y-auto">
+              {notes.map((note) => (
+                <div key={note.id} className="rounded-lg border border-[var(--color-border)] px-3 py-2">
+                  <p className="text-[var(--color-foreground)]">{note.note}</p>
+                  <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                    {new Date(note.created_at).toLocaleString()}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">Recent audit</p>
+          {audit.length === 0 ? (
+            <p className="text-[var(--color-muted-foreground)]">No audit rows for this organization.</p>
+          ) : (
+            <div className="max-h-40 space-y-2 overflow-y-auto">
+              {audit.slice(0, 12).map((row) => (
+                <div key={row.id} className="rounded-lg border border-[var(--color-border)] px-3 py-2">
+                  <p className="font-medium text-[var(--color-foreground)]">{row.action}</p>
+                  <p className="text-xs text-[var(--color-muted-foreground)]">
+                    {row.target_type ?? "target"} · {row.reason || "No reason"} · {new Date(row.created_at).toLocaleString()}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </SectionCard>
+  );
+}

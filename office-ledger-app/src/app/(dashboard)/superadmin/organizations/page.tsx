@@ -1,6 +1,13 @@
+// src/app/(dashboard)/superadmin/organizations/page.tsx
 "use client";
-import SuperadminAccessGate from "@/components/dashboard/SuperadminAccessGate";
+
+import SuperadminAuthShell from "@/components/dashboard/superadmin/SuperadminAuthShell";
+import OrgDirectoryClient from "@/components/dashboard/superadmin/OrgDirectoryClient";
 
 export default function SuperadminOrganizationsPage() {
-  return <SuperadminAccessGate section="organizations" />;
+  return (
+    <SuperadminAuthShell>
+      <OrgDirectoryClient />
+    </SuperadminAuthShell>
+  );
 }
