@@ -401,7 +401,7 @@ export default function SuperadminManagerConsole({ section = "overview" }: { sec
       if (!response.ok) throw new Error(data?.error || "Purge execution failed.");
 
       const purgedId = purgeStep.org.id;
-      showSuccess(`Organization "${data.organizationName ?? purgeStep.org.name}" has been permanently deleted.`);
+      showSuccess(`Organization "${data?.organizationName ?? purgeStep.org.name}" has been permanently deleted.`);
       if (selectedOrg?.id === purgedId) setSelectedOrg(null);
       resetPurgeState();
       await loadAll();

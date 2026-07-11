@@ -4,6 +4,8 @@ import { createHmac } from "crypto"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows"
 import { normalizedText, isUuid, safeEqual, createPurgeToken, validatePurgeToken, hashPurgeToken, PURGE_CONFIRM_TTL_SECONDS } from "./purge-token"
+import { cleanupAuthUsers } from "./purge-auth-cleanup"
+import { purgePlatformStatusError } from "./purge-organization-rules"
 
 type AnyRecord = Record<string, any>
 
@@ -688,12 +690,6 @@ export async function handleSuperadminHealth() {
   }
 }
 
-function purgePlatformStatusError(platformStatus: string | null | undefined): string | null {
-  if (platformStatus === "purging") return "Organization is already being purged."
-  if (platformStatus === "deleted") return "Organization is already deleted."
-  return null
-}
-
 export async function handleSuperadminPurgeConfirm(req: NextRequest, organizationId: string) {
   const auth = await superadminContext()
   if (!auth.ok) return jsonError(auth.error, auth.status)
@@ -827,75 +823,18 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
       after: result,
     })
 
-    await cleanupAuthUsers(organizationId)
+    const authCleanup = await cleanupAuthUsers(organizationId, db())
 
     return NextResponse.json({
       success: true,
       organizationName: result.organizationName,
       purgedAt: result.purgedAt,
+      authCleanup,
     })
   } catch (error) {
     if (tokenHash) {
       await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash).catch(() => null)
     }
     return jsonError(error instanceof Error ? error.message : "Failed to purge organization.", 500)
-  }
-}
-
-async function cleanupAuthUsers(organizationId: string) {
-  const admin = createSupabaseAdminClient() as any
-
-  while (true) {
-    const { data: tasks, error } = await admin
-      .from("deletion_cleanup_tasks")
-      .select("*")
-      .eq("organization_id", organizationId)
-      .eq("resource_type", "auth_user")
-      .eq("status", "pending")
-      .limit(10)
-
-    if (error) throw new Error(error.message)
-    if (!tasks?.length) break
-
-    for (const task of tasks) {
-      try {
-        await admin.from("deletion_cleanup_tasks")
-          .update({ status: "processing" })
-          .eq("id", task.id)
-
-        if (!task.resource_id) {
-          await admin.from("deletion_cleanup_tasks")
-            .update({
-              status: "failed",
-              last_error: "Missing auth user id.",
-              retry_count: (task.retry_count ?? 0) + 1,
-            })
-            .eq("id", task.id)
-          continue
-        }
-
-        const { error: deleteError } = await admin.auth.admin.deleteUser(task.resource_id)
-        if (deleteError) {
-          const message = deleteError.message.toLowerCase()
-          const alreadyDeleted = message.includes("not found") || message.includes("user not found")
-          if (!alreadyDeleted) throw new Error(deleteError.message)
-        }
-
-        await admin.from("deletion_cleanup_tasks")
-          .update({
-            status: "completed",
-            completed_at: new Date().toISOString(),
-          })
-          .eq("id", task.id)
-      } catch (err) {
-        await admin.from("deletion_cleanup_tasks")
-          .update({
-            status: "failed",
-            last_error: err instanceof Error ? err.message : "Unknown error",
-            retry_count: (task.retry_count ?? 0) + 1,
-          })
-          .eq("id", task.id)
-      }
-    }
   }
 }

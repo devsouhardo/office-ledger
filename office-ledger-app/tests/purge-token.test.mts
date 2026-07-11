@@ -196,3 +196,15 @@ test("hashPurgeToken differs for different keys", () => {
 test("PURGE_CONFIRM_TTL_SECONDS is 300 (5 minutes)", () => {
   assert.equal(PURGE_CONFIRM_TTL_SECONDS, 300);
 });
+
+// ─── TC-3 / TC-4 coverage notes ──────────────────────────────
+// TC-4 expiry is covered by "validatePurgeToken rejects expired token" above.
+// TC-3 replay is enforced via used_purge_tokens unique token_hash at execute time;
+// hash determinism below locks the hash key used for that PK.
+
+test("TC-3: hashPurgeToken is stable so used_purge_tokens PK can reject replays", () => {
+  const { token } = createPurgeToken(TEST_ORG_ID, TEST_ACCESS_KEY);
+  const h1 = hashPurgeToken(token, TEST_ACCESS_KEY);
+  const h2 = hashPurgeToken(token, TEST_ACCESS_KEY);
+  assert.equal(h1, h2);
+});
