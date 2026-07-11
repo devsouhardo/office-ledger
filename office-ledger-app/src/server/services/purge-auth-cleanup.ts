@@ -1,7 +1,7 @@
 // src/server/services/purge-auth-cleanup.ts
 /** Post-purge auth.users cleanup with retry against deletion_cleanup_tasks. */
 
-import { shouldSkipAuthDeleteDueToCreatedOrgs } from "./purge-organization-rules"
+import { shouldSkipAuthDeleteDueToCreatedOrgs } from "./purge-organization-rules.ts"
 
 export type CleanupAuthTask = {
   id: string

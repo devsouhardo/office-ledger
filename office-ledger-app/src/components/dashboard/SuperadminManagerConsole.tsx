@@ -10,7 +10,7 @@ import { getJson } from "@/components/dashboard/superadmin/org-types";
 
 export type SuperadminConsoleSection = "overview";
 
-export default function SuperadminManagerConsole(_props: { section?: SuperadminConsoleSection } = {}) {
+export default function SuperadminManagerConsole({}: { section?: SuperadminConsoleSection } = {}) {
   const [overview, setOverview] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");

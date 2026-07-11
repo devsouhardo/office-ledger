@@ -691,6 +691,7 @@ export async function handleSuperadminProvision(req: NextRequest) {
         .select("*")
         .single()
       if (profileError) throw new Error(profileError.message)
+      if (!profile) throw new Error("Failed to create manager profile.")
       appUser = profile
 
       const inviteCode = await uniqueInviteCode()
@@ -709,14 +710,15 @@ export async function handleSuperadminProvision(req: NextRequest) {
         .select("*")
         .single()
       if (locationError) throw new Error(locationError.message)
+      if (!locationRow) throw new Error("Failed to create office location.")
       location = locationRow
 
       const { data: membershipRow, error: membershipError } = await admin
         .from("memberships")
         .insert({
-          user_id: appUser.id,
+          user_id: profile.id,
           organization_id: organization.id,
-          location_id: location.id,
+          location_id: locationRow.id,
           role: "manager",
           status: "active",
           is_owner: true,
@@ -727,12 +729,13 @@ export async function handleSuperadminProvision(req: NextRequest) {
         .select("*")
         .single()
       if (membershipError) throw new Error(membershipError.message)
+      if (!membershipRow) throw new Error("Failed to create manager membership.")
       membership = membershipRow
 
       const { error: activeMembershipError } = await admin
         .from("app_users")
-        .update({ active_membership_id: membership.id })
-        .eq("id", appUser.id)
+        .update({ active_membership_id: membershipRow.id })
+        .eq("id", profile.id)
       if (activeMembershipError) throw new Error(activeMembershipError.message)
     } catch (error) {
       // Supabase builders are thenable but not Promise instances — don't chain .catch().
@@ -752,6 +755,10 @@ export async function handleSuperadminProvision(req: NextRequest) {
       throw error
     }
 
+    if (!appUser || !location || !membership) {
+      throw new Error("Provisioning completed without required records.")
+    }
+
     await writePlatformAudit({
       actorUserId: null,
       organizationId: organization.id,
@@ -759,7 +766,7 @@ export async function handleSuperadminProvision(req: NextRequest) {
       targetType: "organization",
       targetId: organization.id,
       reason: `Provisioned manager ${managerEmail} and office ${officeName}`,
-      after: { organizationId: organization.id, locationId: location?.id, managerUserId: appUser?.id },
+      after: { organizationId: organization.id, locationId: location.id, managerUserId: appUser.id },
     })
 
     const responseBody = {
@@ -770,22 +777,22 @@ export async function handleSuperadminProvision(req: NextRequest) {
         isActive: organization.platform_status !== "suspended",
       },
       manager: {
-        id: appUser!.id,
+        id: appUser.id,
         name: managerName,
         email: managerEmail,
         employeeId: managerEmployeeId,
         organizationId: organization.id,
-        locationId: location!.id,
+        locationId: location.id,
       },
       location: {
-        id: location!.id,
-        name: location!.name,
-        address: location!.address ?? "",
-        timezone: location!.timezone,
-        inviteCode: location!.invite_code,
-        isActive: location!.is_active,
+        id: location.id,
+        name: location.name,
+        address: location.address ?? "",
+        timezone: location.timezone,
+        inviteCode: location.invite_code,
+        isActive: location.is_active,
         organizationId: organization.id,
-        managerId: appUser!.id,
+        managerId: appUser.id,
       },
     }
 
