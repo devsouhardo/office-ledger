@@ -483,53 +483,6 @@ export async function handleSuperadminSupportNotes(req: NextRequest, organizatio
   }
 }
 
-export async function handleSuperadminBilling(req: NextRequest) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-
-  try {
-    const url = new URL(req.url)
-    const search = normalizedText(url.searchParams.get("search"))
-    const status = normalizedText(url.searchParams.get("status"))
-    const page = positivePage(url.searchParams.get("page"), 1)
-    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 20), 100)
-    const from = (page - 1) * pageSize
-    const to = from + pageSize - 1
-
-    let query = db().from("organizations").select("*", { count: "exact" }).order("created_at", { ascending: false })
-    if (search) query = query.or(`name.ilike.%${search}%,billing_email.ilike.%${search}%`)
-    const { data: orgs, error, count } = await query.range(from, to)
-    if (error) throw new Error(error.message)
-
-    const orgIds = (orgs ?? []).map((row: AnyRecord) => row.id)
-    const subscriptionMap = await subscriptionsByOrg(orgIds)
-    let rows = (orgs ?? []).map((org: AnyRecord) => {
-      const subscription = subscriptionMap.get(org.id) ?? null
-      const access = subscriptionAccess(subscription)
-      return {
-        organizationId: org.id,
-        organizationName: org.name,
-        billingEmail: org.billing_email,
-        platformStatus: org.platform_status ?? "active",
-        subscriptionId: subscription?.id ?? null,
-        status: subscription?.status ?? "inactive",
-        effectiveStatus: access.effectiveStatus,
-        isActive: access.isActive,
-        currentPeriodEnd: subscription?.current_period_end ?? null,
-        graceEndsAt: access.graceEndsAt,
-        planName: subscription?.billing_plans?.name ?? "No plan",
-        amount: Number(subscription?.billing_plans?.amount ?? 0),
-        currency: subscription?.billing_plans?.currency ?? "BDT",
-      }
-    })
-    if (status && status !== "all") rows = rows.filter((row: AnyRecord) => row.effectiveStatus === status)
-
-    return NextResponse.json({ rows, pagination: { page, pageSize, totalItems: count ?? rows.length, totalPages: Math.max(1, Math.ceil((count ?? 0) / pageSize)) } })
-  } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load billing operations.", 500)
-  }
-}
-
 export async function handleSuperadminBillingAction(req: NextRequest) {
   const auth = await superadminContext()
   if (!auth.ok) return jsonError(auth.error, auth.status)
@@ -614,79 +567,6 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
     return NextResponse.json({ subscription: after })
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Failed to update subscription.", 500)
-  }
-}
-
-export async function handleSuperadminAudit(req: NextRequest) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-
-  try {
-    const url = new URL(req.url)
-    const organizationId = normalizedText(url.searchParams.get("organizationId"))
-    const action = normalizedText(url.searchParams.get("action"))
-    const page = positivePage(url.searchParams.get("page"), 1)
-    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 50), 100)
-    const from = (page - 1) * pageSize
-    const to = from + pageSize - 1
-
-    let query = db().from("audit_logs").select("*", { count: "exact" }).order("created_at", { ascending: false })
-    if (isUuid(organizationId)) query = query.eq("organization_id", organizationId)
-    if (action) query = query.ilike("action", `%${action}%`)
-    const { data, error, count } = await query.range(from, to)
-    if (error) throw new Error(error.message)
-    const orgIds = Array.from(new Set((data ?? []).map((row: AnyRecord) => row.organization_id).filter(Boolean)))
-    const { data: orgs, error: orgError } = orgIds.length ? await db().from("organizations").select("id, name").in("id", orgIds) : { data: [], error: null }
-    if (orgError) throw new Error(orgError.message)
-    const orgMap = new Map((orgs ?? []).map((org: AnyRecord) => [org.id, org.name]))
-
-    return NextResponse.json({
-      logs: (data ?? []).map((row: AnyRecord) => ({
-        id: row.id,
-        organizationId: row.organization_id,
-        organizationName: orgMap.get(row.organization_id) ?? "Platform",
-        action: row.action,
-        targetType: row.target_type,
-        targetId: row.target_id,
-        reason: row.reason,
-        createdAt: row.created_at,
-      })),
-      pagination: { page, pageSize, totalItems: count ?? 0, totalPages: Math.max(1, Math.ceil((count ?? 0) / pageSize)) },
-    })
-  } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load platform audit.", 500)
-  }
-}
-
-export async function handleSuperadminHealth() {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-
-  try {
-    const [orgs, memberships, subscriptions, failedPayments] = await Promise.all([
-      db().from("organizations").select("id, name, platform_status, created_at"),
-      db().from("memberships").select("id, organization_id, is_owner, status"),
-      db().from("organization_subscriptions").select("*"),
-      db().from("payment_transactions").select("*").in("status", ["failed", "mismatched"]).order("created_at", { ascending: false }).limit(20),
-    ])
-    for (const result of [orgs, memberships, subscriptions, failedPayments]) {
-      if (result.error) throw new Error(result.error.message)
-    }
-
-    const ownersByOrg = new Set((memberships.data ?? []).filter((row: AnyRecord) => row.is_owner && row.status === "active").map((row: AnyRecord) => row.organization_id))
-    const subscriptionsByOrgId = new Map((subscriptions.data ?? []).map((row: AnyRecord) => [row.organization_id, row]))
-    const checks = (orgs.data ?? []).flatMap((org: AnyRecord) => {
-      const issues = []
-      if (!ownersByOrg.has(org.id)) issues.push({ severity: "high", organizationId: org.id, organizationName: org.name, code: "missing_owner", message: "Organization has no active owner." })
-      if (!subscriptionsByOrgId.has(org.id)) issues.push({ severity: "medium", organizationId: org.id, organizationName: org.name, code: "missing_subscription", message: "Organization has no subscription row." })
-      const access = subscriptionAccess(subscriptionsByOrgId.get(org.id) ?? null)
-      if (access.effectiveStatus === "expired") issues.push({ severity: "medium", organizationId: org.id, organizationName: org.name, code: "expired_subscription", message: "Subscription is expired outside grace period." })
-      return issues
-    })
-
-    return NextResponse.json({ checks, failedPayments: failedPayments.data ?? [] })
-  } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load system health.", 500)
   }
 }
 

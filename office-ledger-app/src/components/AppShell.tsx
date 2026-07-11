@@ -104,7 +104,7 @@ function buildSidebarGroups(items: ShellNavItem[]) {
     },
     {
       label: "Platform",
-      hrefs: ["/superadmin/organizations", "/superadmin/billing", "/superadmin/audit", "/superadmin/health"],
+      hrefs: ["/superadmin/organizations"],
     },
     {
       label: "Operations",
