@@ -69,7 +69,14 @@ begin
   where organization_id = p_org_id;
 
   update app_users
-  set active_membership_id = null
+  set active_membership_id = (
+    select m.id from memberships m
+    where m.user_id = app_users.id
+      and m.organization_id != p_org_id
+      and m.status in ('active', 'pending')
+    order by m.created_at desc
+    limit 1
+  )
   where active_membership_id in (
     select id from memberships where organization_id = p_org_id
   );
