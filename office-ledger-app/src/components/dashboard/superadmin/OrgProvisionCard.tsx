@@ -25,6 +25,7 @@ type ProvisionFormState = {
   managerEmail: string;
   managerEmployeeId: string;
   managerPassword: string;
+  managerPhone: string;
   officeName: string;
   officeAddress: string;
   officeTimezone: string;
@@ -40,6 +41,7 @@ const EMPTY_FORM: ProvisionFormState = {
   managerEmail: "",
   managerEmployeeId: "",
   managerPassword: "",
+  managerPhone: "",
   officeName: "",
   officeAddress: "",
   officeTimezone: "Asia/Dhaka",
@@ -211,6 +213,9 @@ export default function OrgProvisionCard({
                 </Field>
                 <Field label="Employee ID">
                   <Input value={form.managerEmployeeId} onChange={(event) => update("managerEmployeeId", event.target.value)} required />
+                </Field>
+                <Field label="Phone">
+                  <Input type="tel" value={form.managerPhone} onChange={(event) => update("managerPhone", event.target.value)} required />
                 </Field>
                 <Field label="Temporary password">
                   <Input type="password" value={form.managerPassword} onChange={(event) => update("managerPassword", event.target.value)} required />

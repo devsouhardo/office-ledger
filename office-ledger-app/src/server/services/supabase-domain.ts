@@ -2984,10 +2984,3 @@ export async function handleEodSummary(req: NextRequest) {
     return jsonError(safeMessage(error, "Failed to process EOD summary."), 500)
   }
 }
-
-export async function handleSuperadminProvision(req: Request) {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth.response
-  if (!auth.context.isSuperadmin) return jsonError("Only superadmins can provision managers.", 403)
-  return handleSetupOrganization(req)
-}

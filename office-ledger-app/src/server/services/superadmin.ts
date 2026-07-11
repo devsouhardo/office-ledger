@@ -570,6 +570,231 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
   }
 }
 
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+function generateInviteCode() {
+  return Array.from({ length: 6 }, () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)]).join("")
+}
+
+async function uniqueInviteCode() {
+  const admin = db()
+  for (let i = 0; i < 12; i += 1) {
+    const code = generateInviteCode()
+    const { data, error } = await admin.from("locations").select("id").ilike("invite_code", code).maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data) return code
+  }
+  return generateInviteCode()
+}
+
+export async function handleSuperadminProvision(req: NextRequest) {
+  const auth = await superadminContext()
+  if (!auth.ok) return jsonError(auth.error, auth.status)
+
+  try {
+    const body = await req.json().catch(() => ({}))
+    const organizationMode = body.organizationMode === "existing" ? "existing" : "new"
+    const organizationId = normalizedText(body.organizationId)
+    const organizationName = normalizedText(body.organizationName)
+    const billingEmail = normalizedText(body.billingEmail).toLowerCase()
+    const managerName = normalizedText(body.managerName)
+    const managerEmail = normalizedText(body.managerEmail).toLowerCase()
+    const managerPassword = typeof body.managerPassword === "string" ? body.managerPassword : ""
+    const managerEmployeeId = normalizedText(body.managerEmployeeId).toUpperCase()
+    const managerPhone = normalizedText(body.managerPhone)
+    const officeName = normalizedText(body.officeName)
+    const officeAddress = normalizedText(body.officeAddress)
+    const officeTimezone = normalizedText(body.officeTimezone) || "Asia/Dhaka"
+
+    if (!managerName || !managerEmail || !managerPassword || !managerEmployeeId || !managerPhone) {
+      return jsonError("Manager name, email, password, employee ID, and phone are required.", 400)
+    }
+    if (managerPassword.length < 8) return jsonError("Manager password must be at least 8 characters.", 400)
+    if (!officeName || !officeAddress) return jsonError("Office name and address are required.", 400)
+    if (organizationMode === "existing") {
+      if (!isUuid(organizationId)) return jsonError("Select a valid organization first.", 400)
+    } else if (!organizationName || !billingEmail) {
+      return jsonError("Organization name and billing email are required when creating a new organization.", 400)
+    }
+
+    const admin = db()
+    let organization: AnyRecord
+
+    if (organizationMode === "existing") {
+      const { data, error } = await admin.from("organizations").select("*").eq("id", organizationId).maybeSingle()
+      if (error) throw new Error(error.message)
+      if (!data) return jsonError("Organization not found.", 404)
+      organization = data
+    } else {
+      const { data: duplicateBilling, error: billingDupError } = await admin
+        .from("organizations")
+        .select("id")
+        .ilike("billing_email", billingEmail)
+        .maybeSingle()
+      if (billingDupError) throw new Error(billingDupError.message)
+      if (duplicateBilling) return jsonError("An organization with this billing email already exists.", 409)
+
+      const { data, error } = await admin
+        .from("organizations")
+        .insert({
+          name: organizationName,
+          billing_email: billingEmail,
+          platform_status: "active",
+          created_by_user_id: null,
+        })
+        .select("*")
+        .single()
+      if (error) throw new Error(error.message)
+      organization = data
+    }
+
+    const { data: existingAppUser, error: existingAppUserError } = await admin
+      .from("app_users")
+      .select("id")
+      .ilike("email", managerEmail)
+      .maybeSingle()
+    if (existingAppUserError) throw new Error(existingAppUserError.message)
+    if (existingAppUser) return jsonError("An account with this manager email already exists.", 409)
+
+    const { data: duplicateEmployee, error: employeeDupError } = await admin
+      .from("memberships")
+      .select("id")
+      .eq("organization_id", organization.id)
+      .ilike("employee_id", managerEmployeeId)
+      .maybeSingle()
+    if (employeeDupError) throw new Error(employeeDupError.message)
+    if (duplicateEmployee) return jsonError("A member with this employee ID already exists in the organization.", 409)
+
+    const { data: createdAuth, error: createAuthError } = await admin.auth.admin.createUser({
+      email: managerEmail,
+      password: managerPassword,
+      email_confirm: true,
+      user_metadata: { full_name: managerName },
+    })
+    if (createAuthError) throw new Error(createAuthError.message)
+    const authUserId = createdAuth.user?.id
+    if (!authUserId) throw new Error("Supabase did not return a manager user id.")
+
+    let appUser: AnyRecord | null = null
+    let location: AnyRecord | null = null
+    let membership: AnyRecord | null = null
+
+    try {
+      const { data: profile, error: profileError } = await admin
+        .from("app_users")
+        .insert({
+          auth_user_id: authUserId,
+          full_name: managerName,
+          email: managerEmail,
+          phone: managerPhone,
+        })
+        .select("*")
+        .single()
+      if (profileError) throw new Error(profileError.message)
+      appUser = profile
+
+      const inviteCode = await uniqueInviteCode()
+      const { data: locationRow, error: locationError } = await admin
+        .from("locations")
+        .insert({
+          organization_id: organization.id,
+          name: officeName,
+          address: officeAddress,
+          timezone: officeTimezone,
+          office_start_time: "09:00",
+          office_end_time: "17:30",
+          invite_code: inviteCode,
+          is_active: true,
+        })
+        .select("*")
+        .single()
+      if (locationError) throw new Error(locationError.message)
+      location = locationRow
+
+      const { data: membershipRow, error: membershipError } = await admin
+        .from("memberships")
+        .insert({
+          user_id: appUser.id,
+          organization_id: organization.id,
+          location_id: location.id,
+          role: "manager",
+          status: "active",
+          is_owner: true,
+          employee_id: managerEmployeeId,
+          designation: "Organization Owner",
+          approved_at: new Date().toISOString(),
+        })
+        .select("*")
+        .single()
+      if (membershipError) throw new Error(membershipError.message)
+      membership = membershipRow
+
+      const { error: activeMembershipError } = await admin
+        .from("app_users")
+        .update({ active_membership_id: membership.id })
+        .eq("id", appUser.id)
+      if (activeMembershipError) throw new Error(activeMembershipError.message)
+    } catch (error) {
+      // Supabase builders are thenable but not Promise instances — don't chain .catch().
+      try { await admin.auth.admin.deleteUser(authUserId) } catch { /* best-effort rollback */ }
+      if (membership?.id) {
+        try { await admin.from("memberships").delete().eq("id", membership.id) } catch { /* best-effort rollback */ }
+      }
+      if (location?.id) {
+        try { await admin.from("locations").delete().eq("id", location.id) } catch { /* best-effort rollback */ }
+      }
+      if (appUser?.id) {
+        try { await admin.from("app_users").delete().eq("id", appUser.id) } catch { /* best-effort rollback */ }
+      }
+      if (organizationMode === "new" && organization?.id) {
+        try { await admin.from("organizations").delete().eq("id", organization.id) } catch { /* best-effort rollback */ }
+      }
+      throw error
+    }
+
+    await writePlatformAudit({
+      actorUserId: null,
+      organizationId: organization.id,
+      action: "superadmin.workspace.provisioned",
+      targetType: "organization",
+      targetId: organization.id,
+      reason: `Provisioned manager ${managerEmail} and office ${officeName}`,
+      after: { organizationId: organization.id, locationId: location?.id, managerUserId: appUser?.id },
+    })
+
+    const responseBody = {
+      organization: {
+        id: organization.id,
+        name: organization.name,
+        billingEmail: organization.billing_email,
+        isActive: organization.platform_status !== "suspended",
+      },
+      manager: {
+        id: appUser!.id,
+        name: managerName,
+        email: managerEmail,
+        employeeId: managerEmployeeId,
+        organizationId: organization.id,
+        locationId: location!.id,
+      },
+      location: {
+        id: location!.id,
+        name: location!.name,
+        address: location!.address ?? "",
+        timezone: location!.timezone,
+        inviteCode: location!.invite_code,
+        isActive: location!.is_active,
+        organizationId: organization.id,
+        managerId: appUser!.id,
+      },
+    }
+
+    return NextResponse.json(responseBody, { status: 201 })
+  } catch (error) {
+    return jsonError(error instanceof Error ? error.message : "Provisioning failed.", 500)
+  }
+}
+
 export async function handleSuperadminPurgeConfirm(req: NextRequest, organizationId: string) {
   const auth = await superadminContext()
   if (!auth.ok) return jsonError(auth.error, auth.status)
