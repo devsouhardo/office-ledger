@@ -12,7 +12,10 @@ const ORG_NAME = "PURGE-TEST-VERIFY"
 const MEMBER_EMAIL = "purge-member-test@example.com"
 const SITE_URL = "http://localhost:3000"
 const SUPERADMIN_LOGIN_ID = "office-ledger-official.org"
-const SUPERADMIN_LOGIN_PASSWORD = "onetrueking"
+const SUPERADMIN_LOGIN_PASSWORD = process.env.SUPERADMIN_LOGIN_PASSWORD
+if (!SUPERADMIN_LOGIN_PASSWORD) {
+  throw new Error("Missing SUPERADMIN_LOGIN_PASSWORD environment variable")
+}
 const COOKIE_NAME = "office_ledger_superadmin_access"
 const COOKIE_TTL_MS = 8 * 60 * 60 * 1000
 

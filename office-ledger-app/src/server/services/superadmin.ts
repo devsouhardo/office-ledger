@@ -12,7 +12,7 @@ type AnyRecord = Record<string, any>
 const GRACE_PERIOD_DAYS = 3
 const GRACE_PERIOD_MS = GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000
 const SUPERADMIN_LOGIN_ID = "office-ledger-official.org"
-const SUPERADMIN_LOGIN_PASSWORD = "onetrueking"
+const SUPERADMIN_LOGIN_PASSWORD = process.env.SUPERADMIN_LOGIN_PASSWORD ?? ""
 const SUPERADMIN_ACCESS_COOKIE = "office_ledger_superadmin_access"
 const SUPERADMIN_ACCESS_TTL_SECONDS = 8 * 60 * 60
 
