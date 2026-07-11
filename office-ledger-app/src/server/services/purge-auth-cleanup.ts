@@ -9,6 +9,7 @@ export type CleanupAuthTask = {
   status: string
   retry_count?: number | null
   max_retries?: number | null
+  organization_id?: string | null
 }
 
 export type CleanupAuthUsersResult = {

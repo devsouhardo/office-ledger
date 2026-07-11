@@ -3,7 +3,7 @@ import { cookies } from "next/headers"
 import { createHmac } from "crypto"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows"
-import { normalizedText, isUuid, safeEqual, createPurgeToken, validatePurgeToken, hashPurgeToken, PURGE_CONFIRM_TTL_SECONDS } from "./purge-token"
+import { normalizedText, isUuid, safeEqual, createPurgeToken, validatePurgeToken, hashPurgeToken } from "./purge-token"
 import { cleanupAuthUsers } from "./purge-auth-cleanup"
 import { purgePlatformStatusError } from "./purge-organization-rules"
 
@@ -732,6 +732,7 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
   if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400)
 
   let tokenHash: string | null = null
+  let rpcSucceeded = false
 
   try {
     const body = await req.json().catch(() => ({}))
@@ -813,6 +814,8 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
       return jsonError(result?.error ?? "Purge failed.", 500)
     }
 
+    rpcSucceeded = true
+
     await writePlatformAudit({
       actorUserId: auth.context.appUser?.id,
       organizationId: null,
@@ -832,7 +835,8 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
       authCleanup,
     })
   } catch (error) {
-    if (tokenHash) {
+    // After a successful RPC the org is already gone — keep the used token for replay protection.
+    if (tokenHash && !rpcSucceeded) {
       await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash).catch(() => null)
     }
     return jsonError(error instanceof Error ? error.message : "Failed to purge organization.", 500)

@@ -190,3 +190,13 @@ test("TC-7 SQL: email_events anonymization rewrite", () => {
   assert.match(sql, /anonymized-.*@deleted-org\.local/)
   assert.match(sql, /subject = 'Anonymized'/)
 })
+
+test("SQL regression: purge_organization blocks deleted orgs", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+  const sql = readFileSync(
+    join(root, "supabase/migrations/202606250008_purge_block_deleted_status.sql"),
+    "utf8",
+  )
+  assert.match(sql, /v_org_platform_status = 'deleted'/)
+  assert.match(sql, /Organization is already deleted\./)
+})
