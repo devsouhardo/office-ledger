@@ -104,7 +104,7 @@ function buildSidebarGroups(items: ShellNavItem[]) {
     },
     {
       label: "Platform",
-      hrefs: ["/superadmin/organizations", "/superadmin/billing", "/superadmin/provisioning", "/superadmin/audit", "/superadmin/health"],
+      hrefs: ["/superadmin/organizations"],
     },
     {
       label: "Operations",
@@ -236,12 +236,12 @@ function SidebarContent({
         )}
       </div>
 
-      {/* Workspace name */}
-      {!collapsed && (
+      {/* Workspace name — hidden when it only echoes the brand mark */}
+      {!collapsed && workspaceName ? (
         <div className="border-b border-[var(--color-sidebar-border)] px-4 py-2.5">
           <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground-muted)]">{workspaceName}</p>
         </div>
-      )}
+      ) : null}
 
       {/* Navigation */}
       <nav className="min-h-0 flex-1 overflow-y-auto py-3 no-scrollbar">
@@ -797,7 +797,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices" && item.href !== "/announcements" && item.href !== "/my-profile");
   const sidebarGroups = buildSidebarGroups(navItems);
   const mobileNavItems = availableNavItems.filter((item) => item.mobile);
-  const workspaceName = snapshot.office.name || "Office Ledger";
+  // Only show a workspace label when it's a real office name — avoid echoing the brand mark.
+  const rawWorkspaceName = snapshot.office.name?.trim() ?? "";
+  const workspaceName = rawWorkspaceName && rawWorkspaceName !== "Office Ledger" ? rawWorkspaceName : "";
   const accountName = session?.user?.name ?? (isSuperadminRoute ? "Superadmin" : "User");
   const accountInitials = accountName.split(" ").map((n: string) => n[0]).join("").slice(0, 2).toUpperCase();
   const hasUnseenNotices =

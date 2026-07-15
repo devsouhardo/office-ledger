@@ -483,53 +483,6 @@ export async function handleSuperadminSupportNotes(req: NextRequest, organizatio
   }
 }
 
-export async function handleSuperadminBilling(req: NextRequest) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-
-  try {
-    const url = new URL(req.url)
-    const search = normalizedText(url.searchParams.get("search"))
-    const status = normalizedText(url.searchParams.get("status"))
-    const page = positivePage(url.searchParams.get("page"), 1)
-    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 20), 100)
-    const from = (page - 1) * pageSize
-    const to = from + pageSize - 1
-
-    let query = db().from("organizations").select("*", { count: "exact" }).order("created_at", { ascending: false })
-    if (search) query = query.or(`name.ilike.%${search}%,billing_email.ilike.%${search}%`)
-    const { data: orgs, error, count } = await query.range(from, to)
-    if (error) throw new Error(error.message)
-
-    const orgIds = (orgs ?? []).map((row: AnyRecord) => row.id)
-    const subscriptionMap = await subscriptionsByOrg(orgIds)
-    let rows = (orgs ?? []).map((org: AnyRecord) => {
-      const subscription = subscriptionMap.get(org.id) ?? null
-      const access = subscriptionAccess(subscription)
-      return {
-        organizationId: org.id,
-        organizationName: org.name,
-        billingEmail: org.billing_email,
-        platformStatus: org.platform_status ?? "active",
-        subscriptionId: subscription?.id ?? null,
-        status: subscription?.status ?? "inactive",
-        effectiveStatus: access.effectiveStatus,
-        isActive: access.isActive,
-        currentPeriodEnd: subscription?.current_period_end ?? null,
-        graceEndsAt: access.graceEndsAt,
-        planName: subscription?.billing_plans?.name ?? "No plan",
-        amount: Number(subscription?.billing_plans?.amount ?? 0),
-        currency: subscription?.billing_plans?.currency ?? "BDT",
-      }
-    })
-    if (status && status !== "all") rows = rows.filter((row: AnyRecord) => row.effectiveStatus === status)
-
-    return NextResponse.json({ rows, pagination: { page, pageSize, totalItems: count ?? rows.length, totalPages: Math.max(1, Math.ceil((count ?? 0) / pageSize)) } })
-  } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load billing operations.", 500)
-  }
-}
-
 export async function handleSuperadminBillingAction(req: NextRequest) {
   const auth = await superadminContext()
   if (!auth.ok) return jsonError(auth.error, auth.status)
@@ -617,76 +570,235 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
   }
 }
 
-export async function handleSuperadminAudit(req: NextRequest) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
-  try {
-    const url = new URL(req.url)
-    const organizationId = normalizedText(url.searchParams.get("organizationId"))
-    const action = normalizedText(url.searchParams.get("action"))
-    const page = positivePage(url.searchParams.get("page"), 1)
-    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 50), 100)
-    const from = (page - 1) * pageSize
-    const to = from + pageSize - 1
-
-    let query = db().from("audit_logs").select("*", { count: "exact" }).order("created_at", { ascending: false })
-    if (isUuid(organizationId)) query = query.eq("organization_id", organizationId)
-    if (action) query = query.ilike("action", `%${action}%`)
-    const { data, error, count } = await query.range(from, to)
-    if (error) throw new Error(error.message)
-    const orgIds = Array.from(new Set((data ?? []).map((row: AnyRecord) => row.organization_id).filter(Boolean)))
-    const { data: orgs, error: orgError } = orgIds.length ? await db().from("organizations").select("id, name").in("id", orgIds) : { data: [], error: null }
-    if (orgError) throw new Error(orgError.message)
-    const orgMap = new Map((orgs ?? []).map((org: AnyRecord) => [org.id, org.name]))
-
-    return NextResponse.json({
-      logs: (data ?? []).map((row: AnyRecord) => ({
-        id: row.id,
-        organizationId: row.organization_id,
-        organizationName: orgMap.get(row.organization_id) ?? "Platform",
-        action: row.action,
-        targetType: row.target_type,
-        targetId: row.target_id,
-        reason: row.reason,
-        createdAt: row.created_at,
-      })),
-      pagination: { page, pageSize, totalItems: count ?? 0, totalPages: Math.max(1, Math.ceil((count ?? 0) / pageSize)) },
-    })
-  } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load platform audit.", 500)
-  }
+function generateInviteCode() {
+  return Array.from({ length: 6 }, () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)]).join("")
 }
 
-export async function handleSuperadminHealth() {
+async function uniqueInviteCode() {
+  const admin = db()
+  for (let i = 0; i < 12; i += 1) {
+    const code = generateInviteCode()
+    const { data, error } = await admin.from("locations").select("id").ilike("invite_code", code).maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data) return code
+  }
+  return generateInviteCode()
+}
+
+export async function handleSuperadminProvision(req: NextRequest) {
   const auth = await superadminContext()
   if (!auth.ok) return jsonError(auth.error, auth.status)
 
   try {
-    const [orgs, memberships, subscriptions, failedPayments] = await Promise.all([
-      db().from("organizations").select("id, name, platform_status, created_at"),
-      db().from("memberships").select("id, organization_id, is_owner, status"),
-      db().from("organization_subscriptions").select("*"),
-      db().from("payment_transactions").select("*").in("status", ["failed", "mismatched"]).order("created_at", { ascending: false }).limit(20),
-    ])
-    for (const result of [orgs, memberships, subscriptions, failedPayments]) {
-      if (result.error) throw new Error(result.error.message)
+    const body = await req.json().catch(() => ({}))
+    const organizationMode = body.organizationMode === "existing" ? "existing" : "new"
+    const organizationId = normalizedText(body.organizationId)
+    const organizationName = normalizedText(body.organizationName)
+    const billingEmail = normalizedText(body.billingEmail).toLowerCase()
+    const managerName = normalizedText(body.managerName)
+    const managerEmail = normalizedText(body.managerEmail).toLowerCase()
+    const managerPassword = typeof body.managerPassword === "string" ? body.managerPassword : ""
+    const managerEmployeeId = normalizedText(body.managerEmployeeId).toUpperCase()
+    const managerPhone = normalizedText(body.managerPhone)
+    const officeName = normalizedText(body.officeName)
+    const officeAddress = normalizedText(body.officeAddress)
+    const officeTimezone = normalizedText(body.officeTimezone) || "Asia/Dhaka"
+
+    if (!managerName || !managerEmail || !managerPassword || !managerEmployeeId || !managerPhone) {
+      return jsonError("Manager name, email, password, employee ID, and phone are required.", 400)
+    }
+    if (managerPassword.length < 8) return jsonError("Manager password must be at least 8 characters.", 400)
+    if (!officeName || !officeAddress) return jsonError("Office name and address are required.", 400)
+    if (organizationMode === "existing") {
+      if (!isUuid(organizationId)) return jsonError("Select a valid organization first.", 400)
+    } else if (!organizationName || !billingEmail) {
+      return jsonError("Organization name and billing email are required when creating a new organization.", 400)
     }
 
-    const ownersByOrg = new Set((memberships.data ?? []).filter((row: AnyRecord) => row.is_owner && row.status === "active").map((row: AnyRecord) => row.organization_id))
-    const subscriptionsByOrgId = new Map((subscriptions.data ?? []).map((row: AnyRecord) => [row.organization_id, row]))
-    const checks = (orgs.data ?? []).flatMap((org: AnyRecord) => {
-      const issues = []
-      if (!ownersByOrg.has(org.id)) issues.push({ severity: "high", organizationId: org.id, organizationName: org.name, code: "missing_owner", message: "Organization has no active owner." })
-      if (!subscriptionsByOrgId.has(org.id)) issues.push({ severity: "medium", organizationId: org.id, organizationName: org.name, code: "missing_subscription", message: "Organization has no subscription row." })
-      const access = subscriptionAccess(subscriptionsByOrgId.get(org.id) ?? null)
-      if (access.effectiveStatus === "expired") issues.push({ severity: "medium", organizationId: org.id, organizationName: org.name, code: "expired_subscription", message: "Subscription is expired outside grace period." })
-      return issues
+    const admin = db()
+    let organization: AnyRecord
+
+    if (organizationMode === "existing") {
+      const { data, error } = await admin.from("organizations").select("*").eq("id", organizationId).maybeSingle()
+      if (error) throw new Error(error.message)
+      if (!data) return jsonError("Organization not found.", 404)
+      organization = data
+    } else {
+      const { data: duplicateBilling, error: billingDupError } = await admin
+        .from("organizations")
+        .select("id")
+        .ilike("billing_email", billingEmail)
+        .maybeSingle()
+      if (billingDupError) throw new Error(billingDupError.message)
+      if (duplicateBilling) return jsonError("An organization with this billing email already exists.", 409)
+
+      const { data, error } = await admin
+        .from("organizations")
+        .insert({
+          name: organizationName,
+          billing_email: billingEmail,
+          platform_status: "active",
+          created_by_user_id: null,
+        })
+        .select("*")
+        .single()
+      if (error) throw new Error(error.message)
+      organization = data
+    }
+
+    const { data: existingAppUser, error: existingAppUserError } = await admin
+      .from("app_users")
+      .select("id")
+      .ilike("email", managerEmail)
+      .maybeSingle()
+    if (existingAppUserError) throw new Error(existingAppUserError.message)
+    if (existingAppUser) return jsonError("An account with this manager email already exists.", 409)
+
+    const { data: duplicateEmployee, error: employeeDupError } = await admin
+      .from("memberships")
+      .select("id")
+      .eq("organization_id", organization.id)
+      .ilike("employee_id", managerEmployeeId)
+      .maybeSingle()
+    if (employeeDupError) throw new Error(employeeDupError.message)
+    if (duplicateEmployee) return jsonError("A member with this employee ID already exists in the organization.", 409)
+
+    const { data: createdAuth, error: createAuthError } = await admin.auth.admin.createUser({
+      email: managerEmail,
+      password: managerPassword,
+      email_confirm: true,
+      user_metadata: { full_name: managerName },
+    })
+    if (createAuthError) throw new Error(createAuthError.message)
+    const authUserId = createdAuth.user?.id
+    if (!authUserId) throw new Error("Supabase did not return a manager user id.")
+
+    let appUser: AnyRecord | null = null
+    let location: AnyRecord | null = null
+    let membership: AnyRecord | null = null
+
+    try {
+      const { data: profile, error: profileError } = await admin
+        .from("app_users")
+        .insert({
+          auth_user_id: authUserId,
+          full_name: managerName,
+          email: managerEmail,
+          phone: managerPhone,
+        })
+        .select("*")
+        .single()
+      if (profileError) throw new Error(profileError.message)
+      if (!profile) throw new Error("Failed to create manager profile.")
+      appUser = profile
+
+      const inviteCode = await uniqueInviteCode()
+      const { data: locationRow, error: locationError } = await admin
+        .from("locations")
+        .insert({
+          organization_id: organization.id,
+          name: officeName,
+          address: officeAddress,
+          timezone: officeTimezone,
+          office_start_time: "09:00",
+          office_end_time: "17:30",
+          invite_code: inviteCode,
+          is_active: true,
+        })
+        .select("*")
+        .single()
+      if (locationError) throw new Error(locationError.message)
+      if (!locationRow) throw new Error("Failed to create office location.")
+      location = locationRow
+
+      const { data: membershipRow, error: membershipError } = await admin
+        .from("memberships")
+        .insert({
+          user_id: profile.id,
+          organization_id: organization.id,
+          location_id: locationRow.id,
+          role: "manager",
+          status: "active",
+          is_owner: true,
+          employee_id: managerEmployeeId,
+          designation: "Organization Owner",
+          approved_at: new Date().toISOString(),
+        })
+        .select("*")
+        .single()
+      if (membershipError) throw new Error(membershipError.message)
+      if (!membershipRow) throw new Error("Failed to create manager membership.")
+      membership = membershipRow
+
+      const { error: activeMembershipError } = await admin
+        .from("app_users")
+        .update({ active_membership_id: membershipRow.id })
+        .eq("id", profile.id)
+      if (activeMembershipError) throw new Error(activeMembershipError.message)
+    } catch (error) {
+      // Supabase builders are thenable but not Promise instances — don't chain .catch().
+      try { await admin.auth.admin.deleteUser(authUserId) } catch { /* best-effort rollback */ }
+      if (membership?.id) {
+        try { await admin.from("memberships").delete().eq("id", membership.id) } catch { /* best-effort rollback */ }
+      }
+      if (location?.id) {
+        try { await admin.from("locations").delete().eq("id", location.id) } catch { /* best-effort rollback */ }
+      }
+      if (appUser?.id) {
+        try { await admin.from("app_users").delete().eq("id", appUser.id) } catch { /* best-effort rollback */ }
+      }
+      if (organizationMode === "new" && organization?.id) {
+        try { await admin.from("organizations").delete().eq("id", organization.id) } catch { /* best-effort rollback */ }
+      }
+      throw error
+    }
+
+    if (!appUser || !location || !membership) {
+      throw new Error("Provisioning completed without required records.")
+    }
+
+    await writePlatformAudit({
+      actorUserId: null,
+      organizationId: organization.id,
+      action: "superadmin.workspace.provisioned",
+      targetType: "organization",
+      targetId: organization.id,
+      reason: `Provisioned manager ${managerEmail} and office ${officeName}`,
+      after: { organizationId: organization.id, locationId: location.id, managerUserId: appUser.id },
     })
 
-    return NextResponse.json({ checks, failedPayments: failedPayments.data ?? [] })
+    const responseBody = {
+      organization: {
+        id: organization.id,
+        name: organization.name,
+        billingEmail: organization.billing_email,
+        isActive: organization.platform_status !== "suspended",
+      },
+      manager: {
+        id: appUser.id,
+        name: managerName,
+        email: managerEmail,
+        employeeId: managerEmployeeId,
+        organizationId: organization.id,
+        locationId: location.id,
+      },
+      location: {
+        id: location.id,
+        name: location.name,
+        address: location.address ?? "",
+        timezone: location.timezone,
+        inviteCode: location.invite_code,
+        isActive: location.is_active,
+        organizationId: organization.id,
+        managerId: appUser.id,
+      },
+    }
+
+    return NextResponse.json(responseBody, { status: 201 })
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load system health.", 500)
+    return jsonError(error instanceof Error ? error.message : "Provisioning failed.", 500)
   }
 }
 

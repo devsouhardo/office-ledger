@@ -9,7 +9,7 @@ import {
   type CleanupAuthTask,
   type CleanupAuthUsersResult,
   type PurgeAuthAdminClient,
-} from "./purge-auth-cleanup"
+} from "./purge-auth-cleanup.ts"
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status })

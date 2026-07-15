@@ -1,6 +1,7 @@
-"use client";
-import SuperadminAccessGate from "@/components/dashboard/SuperadminAccessGate";
+// src/app/(dashboard)/superadmin/provisioning/page.tsx
+import { redirect } from "next/navigation";
 
+// Provisioning now lives on the Organizations page as a dedicated card.
 export default function SuperadminProvisioningPage() {
-  return <SuperadminAccessGate section="provisioning" />;
+  redirect("/superadmin/organizations");
 }
