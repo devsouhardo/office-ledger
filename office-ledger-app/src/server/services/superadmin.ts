@@ -1,15 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { cookies } from "next/headers"
-import { createHmac, timingSafeEqual } from "crypto"
+import { createHmac } from "crypto"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows"
+import { normalizedText, isUuid, safeEqual, createPurgeToken, validatePurgeToken, hashPurgeToken } from "./purge-token"
+import { cleanupAuthUsers } from "./purge-auth-cleanup"
+import { purgePlatformStatusError } from "./purge-organization-rules"
 
 type AnyRecord = Record<string, any>
 
 const GRACE_PERIOD_DAYS = 3
 const GRACE_PERIOD_MS = GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000
 const SUPERADMIN_LOGIN_ID = "office-ledger-official.org"
-const SUPERADMIN_LOGIN_PASSWORD = "onetrueking"
+const SUPERADMIN_LOGIN_PASSWORD = process.env.SUPERADMIN_LOGIN_PASSWORD ?? ""
 const SUPERADMIN_ACCESS_COOKIE = "office_ledger_superadmin_access"
 const SUPERADMIN_ACCESS_TTL_SECONDS = 8 * 60 * 60
 
@@ -21,17 +24,9 @@ function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status })
 }
 
-function normalizedText(value: unknown) {
-  return typeof value === "string" ? value.trim() : ""
-}
-
 function positivePage(value: string | null, fallback: number) {
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
-}
-
-function isUuid(value: unknown): value is string {
-  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
 }
 
 function superadminAccessKey() {
@@ -44,12 +39,6 @@ function superadminPrincipal() {
 
 function signAccessCookie(principal: string, expiresAt: number) {
   return createHmac("sha256", superadminAccessKey()).update(`${principal}.${expiresAt}`).digest("hex")
-}
-
-function safeEqual(left: string, right: string) {
-  const leftBuffer = Buffer.from(left)
-  const rightBuffer = Buffer.from(right)
-  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer)
 }
 
 async function hasSuperadminAccessCookie() {
@@ -698,5 +687,158 @@ export async function handleSuperadminHealth() {
     return NextResponse.json({ checks, failedPayments: failedPayments.data ?? [] })
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Failed to load system health.", 500)
+  }
+}
+
+export async function handleSuperadminPurgeConfirm(req: NextRequest, organizationId: string) {
+  const auth = await superadminContext()
+  if (!auth.ok) return jsonError(auth.error, auth.status)
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400)
+
+  try {
+    const { data: org, error } = await db()
+      .from("organizations")
+      .select("id, name, platform_status")
+      .eq("id", organizationId)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!org) return jsonError("Organization not found.", 404)
+    const purgeStatusError = purgePlatformStatusError(org.platform_status)
+    if (purgeStatusError) return jsonError(purgeStatusError, 409)
+
+    const body = await req.json().catch(() => ({}))
+    const confirmationSlug = normalizedText(body.confirmationSlug)
+    const reason = normalizedText(body.reason)
+    if (!reason) return jsonError("A reason is required for purge confirmation.", 400)
+    if (confirmationSlug !== org.name) {
+      return jsonError("Confirmation slug does not match organization name.", 400)
+    }
+
+    const { token: confirmationToken, expiresAt } = createPurgeToken(organizationId, superadminAccessKey())
+
+    return NextResponse.json({
+      confirmationToken,
+      expiresAt,
+      organizationName: org.name,
+    })
+  } catch (error) {
+    return jsonError(error instanceof Error ? error.message : "Failed to generate purge confirmation.", 500)
+  }
+}
+
+export async function handleSuperadminPurgeExecute(req: NextRequest, organizationId: string) {
+  const auth = await superadminContext()
+  if (!auth.ok) return jsonError(auth.error, auth.status)
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400)
+
+  let tokenHash: string | null = null
+  let rpcSucceeded = false
+
+  try {
+    const body = await req.json().catch(() => ({}))
+    const rawToken = normalizedText(body.confirmationToken)
+    const reason = normalizedText(body.reason)
+    if (!rawToken) return jsonError("Confirmation token is required.", 400)
+    if (!reason) return jsonError("A reason is required for purge execution.", 400)
+
+    const { data: org, error: orgError } = await db()
+      .from("organizations")
+      .select("id, platform_status")
+      .eq("id", organizationId)
+      .maybeSingle()
+    if (orgError) throw new Error(orgError.message)
+    if (!org) return jsonError("Organization not found.", 404)
+    const purgeStatusError = purgePlatformStatusError(org.platform_status)
+    if (purgeStatusError) return jsonError(purgeStatusError, 409)
+
+    const tokenCheck = validatePurgeToken(rawToken, organizationId, superadminAccessKey())
+    if (!tokenCheck.valid) {
+      return jsonError(tokenCheck.error!, 400)
+    }
+
+    tokenHash = hashPurgeToken(rawToken, superadminAccessKey())
+
+    const { error: insertError } = await db()
+      .from("used_purge_tokens")
+      .insert({ token_hash: tokenHash, organization_id: organizationId })
+    if (insertError) {
+      if (insertError.code === "23505") {
+        return jsonError("Confirmation token has already been used.", 400)
+      }
+      return jsonError(insertError.message, 500)
+    }
+
+    const platformStatusBefore = org.platform_status ?? "active"
+
+    await writePlatformAudit({
+      actorUserId: auth.context.appUser?.id,
+      organizationId,
+      action: "superadmin.organization.purge.initiated",
+      targetType: "organization",
+      targetId: organizationId,
+      reason,
+      before: { platform_status: platformStatusBefore },
+      after: { platform_status: "purging" },
+    })
+
+    const { data: result, error: rpcError } = await db()
+      .rpc("purge_organization", { p_org_id: organizationId })
+
+    if (rpcError) {
+      await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash)
+      await writePlatformAudit({
+        actorUserId: auth.context.appUser?.id,
+        organizationId,
+        action: "superadmin.organization.purge.failed",
+        targetType: "organization",
+        targetId: organizationId,
+        reason: rpcError.message,
+        before: { platform_status: platformStatusBefore },
+        after: { error: rpcError.message },
+      })
+      return jsonError(`Purge failed: ${rpcError.message}`, 500)
+    }
+
+    if (!result?.success) {
+      await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash)
+      await writePlatformAudit({
+        actorUserId: auth.context.appUser?.id,
+        organizationId,
+        action: "superadmin.organization.purge.failed",
+        targetType: "organization",
+        targetId: organizationId,
+        reason: result?.error ?? "Unknown error",
+        before: { platform_status: platformStatusBefore },
+        after: { error: result?.error ?? "Unknown error" },
+      })
+      return jsonError(result?.error ?? "Purge failed.", 500)
+    }
+
+    rpcSucceeded = true
+
+    await writePlatformAudit({
+      actorUserId: auth.context.appUser?.id,
+      organizationId: null,
+      action: "superadmin.organization.purge.completed",
+      targetType: "organization",
+      targetId: organizationId,
+      reason,
+      after: result,
+    })
+
+    const authCleanup = await cleanupAuthUsers(organizationId, db())
+
+    return NextResponse.json({
+      success: true,
+      organizationName: result.organizationName,
+      purgedAt: result.purgedAt,
+      authCleanup,
+    })
+  } catch (error) {
+    // After a successful RPC the org is already gone — keep the used token for replay protection.
+    if (tokenHash && !rpcSucceeded) {
+      await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash).catch(() => null)
+    }
+    return jsonError(error instanceof Error ? error.message : "Failed to purge organization.", 500)
   }
 }

@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
+import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { updateSupabaseSession } from "@/lib/supabase/middleware"
 
 const publicPrefixes = ["/", "/login", "/register", "/auth/callback"]
@@ -15,8 +16,8 @@ function isPublicAsset(pathname: string) {
   return publicAssetExtension.test(pathname)
 }
 
-async function getProfileAndMembership(supabase: Awaited<ReturnType<typeof updateSupabaseSession>>["supabase"], userId: string) {
-  const client = supabase as any
+async function getProfileAndMembership(userId: string) {
+  const client = createSupabaseAdminClient() as any
   const { data: appUser } = await client.from("app_users").select("*").eq("auth_user_id", userId).maybeSingle()
   let membership = null
   if (appUser?.active_membership_id) {
@@ -32,7 +33,7 @@ async function getProfileAndMembership(supabase: Awaited<ReturnType<typeof updat
 
 export default async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname
-  const { response, supabase, user } = await updateSupabaseSession(request)
+  const { response, user } = await updateSupabaseSession(request)
 
   if (pathname === "/" || pathname.startsWith("/auth/callback") || isPublicAsset(pathname)) return response
 
@@ -43,7 +44,7 @@ export default async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url))
   }
 
-  const { appUser, membership } = await getProfileAndMembership(supabase, user.id)
+  const { appUser, membership } = await getProfileAndMembership(user.id)
   const completeProfile = Boolean(appUser?.full_name && appUser?.phone)
   const isSuperadmin = appUser?.system_role === "superadmin"
   const hasActiveMembership = Boolean(membership?.status === "active") || isSuperadmin
