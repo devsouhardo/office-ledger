@@ -199,30 +199,20 @@ export async function requireContext(options: { allowPending?: boolean } = {}): 
       membership = data
     }
 
-    let organization: AnyRecord | null = null
-    let location: AnyRecord | null = null
-
-    if (membership?.organization_id) {
-      const { data, error: orgError } = await admin
-        .from("organizations")
-        .select("*")
-        .eq("id", membership.organization_id)
-        .maybeSingle()
-
-      if (orgError) return { ok: false, response: jsonError(orgError.message, 500) }
-      organization = data
-    }
-
-    if (membership?.location_id) {
-      const { data, error: locationError } = await admin
-        .from("locations")
-        .select("*")
-        .eq("id", membership.location_id)
-        .maybeSingle()
-
-      if (locationError) return { ok: false, response: jsonError(locationError.message, 500) }
-      location = data
-    }
+    // Organization and location lookups depend only on membership and not on each
+    // other, so run them concurrently to save a round-trip on every request.
+    const [orgRes, locRes] = await Promise.all([
+      membership?.organization_id
+        ? admin.from("organizations").select("*").eq("id", membership.organization_id).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      membership?.location_id
+        ? admin.from("locations").select("*").eq("id", membership.location_id).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ])
+    if (orgRes.error) return { ok: false, response: jsonError(orgRes.error.message, 500) }
+    if (locRes.error) return { ok: false, response: jsonError(locRes.error.message, 500) }
+    const organization: AnyRecord | null = orgRes.data
+    const location: AnyRecord | null = locRes.data
 
     const isSuperadmin = appUser?.system_role === "superadmin"
     const owner = Boolean(membership?.is_owner)
@@ -1549,7 +1539,12 @@ export async function handleTaskById(req: Request, taskId: string) {
 
   try {
     const admin = db()
-    const { data: original, error: readError } = await admin.from("tasks").select("*").eq("id", taskId).maybeSingle()
+    // Scope the lookup to the caller's tenant so a foreign task id 404s instead of
+    // being editable cross-org (the admin client bypasses RLS). Superadmins act
+    // platform-wide and have no membership/location, so they skip the scope.
+    let taskQuery = admin.from("tasks").select("*").eq("id", taskId)
+    if (!auth.context.isSuperadmin) taskQuery = taskQuery.eq("location_id", auth.context.membership?.location_id)
+    const { data: original, error: readError } = await taskQuery.maybeSingle()
     if (readError) throw new Error(readError.message)
     if (!original) return jsonError("Task not found.", 404)
     if (!auth.context.isManager && original.assigned_to_membership_id !== auth.context.membership?.id) return jsonError("You cannot update this task.", 403)
@@ -1645,7 +1640,10 @@ export async function handleMeetingById(req: Request, meetingId: string) {
 
   try {
     const admin = db()
-    const { data: original, error: readError } = await admin.from("meetings").select("*").eq("id", meetingId).maybeSingle()
+    // Tenant-scope the lookup (admin client bypasses RLS); superadmins skip it.
+    let meetingQuery = admin.from("meetings").select("*").eq("id", meetingId)
+    if (!auth.context.isSuperadmin) meetingQuery = meetingQuery.eq("location_id", auth.context.membership?.location_id)
+    const { data: original, error: readError } = await meetingQuery.maybeSingle()
     if (readError) throw new Error(readError.message)
     if (!original) return jsonError("Meeting not found.", 404)
 
@@ -1737,7 +1735,10 @@ export async function handleNoticeById(req: Request, noticeId: string) {
 
   try {
     const admin = db()
-    const { data: original, error: readError } = await admin.from("announcements").select("*").eq("id", noticeId).maybeSingle()
+    // Tenant-scope the lookup (admin client bypasses RLS); superadmins skip it.
+    let noticeQuery = admin.from("announcements").select("*").eq("id", noticeId)
+    if (!auth.context.isSuperadmin) noticeQuery = noticeQuery.eq("location_id", auth.context.membership?.location_id)
+    const { data: original, error: readError } = await noticeQuery.maybeSingle()
     if (readError) throw new Error(readError.message)
     if (!original) return jsonError("Announcement not found.", 404)
 
@@ -1937,7 +1938,10 @@ export async function handleHolidayById(req: Request, holidayId: string) {
 
   try {
     const admin = db()
-    const { data: original, error: readError } = await admin.from("office_holidays").select("*").eq("id", holidayId).maybeSingle()
+    // Tenant-scope the lookup (admin client bypasses RLS); superadmins skip it.
+    let holidayQuery = admin.from("office_holidays").select("*").eq("id", holidayId)
+    if (!auth.context.isSuperadmin) holidayQuery = holidayQuery.eq("location_id", auth.context.membership?.location_id)
+    const { data: original, error: readError } = await holidayQuery.maybeSingle()
     if (readError) throw new Error(readError.message)
     if (!original) return jsonError("Holiday not found.", 404)
 
@@ -2006,7 +2010,11 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
     const body = await req.json().catch(() => ({}))
     const decision = normalizedText(body.action) === "reject" ? "rejected" : "approved"
     const admin = db()
-    const { data: request, error: readError } = await admin.from("holiday_change_requests").select("*").eq("id", requestId).maybeSingle()
+    // Tenant-scope so an owner can only act on their own org's requests (admin
+    // client bypasses RLS); superadmins act platform-wide and skip the scope.
+    let requestQuery = admin.from("holiday_change_requests").select("*").eq("id", requestId)
+    if (!auth.context.isSuperadmin) requestQuery = requestQuery.eq("location_id", auth.context.membership?.location_id)
+    const { data: request, error: readError } = await requestQuery.maybeSingle()
     if (readError) throw new Error(readError.message)
     if (!request) return jsonError("Holiday request not found.", 404)
 
@@ -2164,9 +2172,36 @@ export async function handleInbox() {
 }
 
 export async function handleInboxSummary() {
-  const response = await handleInbox()
-  const data = await response.json().catch(() => ({ items: [] }))
-  return NextResponse.json({ unseenCount: data.items?.length ?? 0, total: data.items?.length ?? 0 })
+  const auth = await requireManagerContext()
+  if (!auth.ok) return auth.response
+
+  try {
+    const locationId = auth.context.membership?.location_id
+    const admin = db()
+    // Count-only (head:true) queries — the badge needs a number, not the fully
+    // hydrated inbox rows, so this avoids the member/user joins handleInbox does.
+    const holidayPromise = isOwner(auth.context)
+      ? admin.from("holiday_change_requests").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("status", "pending")
+      : Promise.resolve({ count: 0, error: null })
+
+    const results = await Promise.all([
+      admin.from("memberships").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("status", "pending"),
+      admin.from("attendance_records").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("remote_approval_status", "pending"),
+      admin.from("attendance_records").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("late_review_status", "pending"),
+      admin.from("attendance_records").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("missing_checkout_status", "pending"),
+      admin.from("leave_requests").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("status", "pending"),
+      admin.from("half_day_requests").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("status", "pending"),
+      holidayPromise,
+      admin.from("complaints").select("id", { count: "exact", head: true }).eq("location_id", locationId).in("status", ["new", "reviewing"]),
+    ])
+
+    const failed = results.find((result: AnyRecord) => result.error)
+    if (failed?.error) throw new Error(failed.error.message)
+    const total = results.reduce((sum: number, result: AnyRecord) => sum + (result.count ?? 0), 0)
+    return NextResponse.json({ unseenCount: total, total })
+  } catch (error) {
+    return jsonError(safeMessage(error, "Failed to load inbox summary."), 500)
+  }
 }
 
 export async function handleAuditLog() {

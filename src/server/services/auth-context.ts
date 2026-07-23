@@ -90,30 +90,19 @@ export async function getCurrentAppContext(options: { includePending?: boolean }
     membership = data
   }
 
-  let organization: Organization | null = null
-  let location: Location | null = null
-
-  if (membership?.organization_id) {
-    const { data, error } = await admin
-      .from("organizations")
-      .select("*")
-      .eq("id", membership.organization_id)
-      .maybeSingle()
-
-    if (error) return { ok: false, status: 500, error: error.message }
-    organization = data
-  }
-
-  if (membership?.location_id) {
-    const { data, error } = await admin
-      .from("locations")
-      .select("*")
-      .eq("id", membership.location_id)
-      .maybeSingle()
-
-    if (error) return { ok: false, status: 500, error: error.message }
-    location = data
-  }
+  // Organization and location depend only on membership, not each other — fetch concurrently.
+  const [orgRes, locRes] = await Promise.all([
+    membership?.organization_id
+      ? admin.from("organizations").select("*").eq("id", membership.organization_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    membership?.location_id
+      ? admin.from("locations").select("*").eq("id", membership.location_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ])
+  if (orgRes.error) return { ok: false, status: 500, error: orgRes.error.message }
+  if (locRes.error) return { ok: false, status: 500, error: locRes.error.message }
+  const organization: Organization | null = orgRes.data
+  const location: Location | null = locRes.data
 
   return {
     ok: true,

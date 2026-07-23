@@ -10,6 +10,7 @@ import {
   type CleanupAuthUsersResult,
   type PurgeAuthAdminClient,
 } from "./purge-auth-cleanup.ts"
+import { safeEqual } from "./purge-token.ts"
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status })
@@ -19,7 +20,7 @@ export function cronAuthorized(req: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim()
   if (!secret) return { ok: false as const, status: 500, error: "CRON_SECRET is not configured." }
   const header = req.headers.get("authorization") ?? ""
-  return header === `Bearer ${secret}`
+  return safeEqual(header, `Bearer ${secret}`)
     ? { ok: true as const }
     : { ok: false as const, status: 401, error: "Unauthorized cron request." }
 }

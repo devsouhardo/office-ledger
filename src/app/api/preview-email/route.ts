@@ -78,6 +78,11 @@ type TemplateKey = keyof typeof SAMPLE
 const TEMPLATE_KEYS = Object.keys(SAMPLE) as TemplateKey[]
 
 export async function GET(request: NextRequest) {
+  // Dev-only preview: never expose internal email templates in production.
+  if (process.env.NODE_ENV === "production") {
+    return new Response("Not found", { status: 404 })
+  }
+
   const key = (request.nextUrl.searchParams.get("template") ?? "signup_otp") as TemplateKey
 
   if (!(key in SAMPLE)) {

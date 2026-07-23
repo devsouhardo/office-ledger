@@ -105,6 +105,11 @@ export async function handleSuperadminAccess(req: NextRequest) {
   if (!superadminAccessKey()) {
     return jsonError("SUPERADMIN_ACCESS_KEY is not configured.", 500)
   }
+  // Fail closed if the login password is unset — otherwise the password factor
+  // degenerates to "password === ''" and login collapses onto the access key alone.
+  if (!SUPERADMIN_LOGIN_PASSWORD) {
+    return jsonError("Superadmin login is not configured.", 500)
+  }
 
   if (req.method === "GET") {
     const authenticated = await hasSuperadminAccessCookie()
@@ -949,7 +954,13 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
   } catch (error) {
     // After a successful RPC the org is already gone — keep the used token for replay protection.
     if (tokenHash && !rpcSucceeded) {
-      await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash).catch(() => null)
+      // Best-effort: the query builder has no .catch(), so guard with try/catch —
+      // otherwise a failed rollback would mask the real error with a TypeError.
+      try {
+        await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash)
+      } catch {
+        // best-effort token cleanup; ignore failures
+      }
     }
     return jsonError(error instanceof Error ? error.message : "Failed to purge organization.", 500)
   }

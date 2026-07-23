@@ -7,6 +7,7 @@ import {
   subscriptionLifecycleEvents,
   type SubscriptionLifecycleEventType,
 } from "@/server/services/subscription-lifecycle"
+import { safeEqual } from "@/server/services/purge-token"
 
 type AnyRecord = Record<string, any>
 
@@ -22,33 +23,9 @@ function cronAuthorized(req: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim()
   if (!secret) return { ok: false as const, status: 500, error: "CRON_SECRET is not configured." }
   const header = req.headers.get("authorization") ?? ""
-  return header === `Bearer ${secret}`
+  return safeEqual(header, `Bearer ${secret}`)
     ? { ok: true as const }
     : { ok: false as const, status: 401, error: "Unauthorized cron request." }
-}
-
-async function ownerForOrganization(organization: AnyRecord) {
-  if (!organization.created_by_user_id) return null
-  const { data, error } = await db()
-    .from("app_users")
-    .select("*")
-    .eq("id", organization.created_by_user_id)
-    .maybeSingle()
-
-  if (error) throw new Error(error.message)
-  return data
-}
-
-async function planForSubscription(subscription: AnyRecord) {
-  if (!subscription.plan_id) return null
-  const { data, error } = await db()
-    .from("billing_plans")
-    .select("*")
-    .eq("id", subscription.plan_id)
-    .maybeSingle()
-
-  if (error) throw new Error(error.message)
-  return data
 }
 
 async function logEmailCronIssue(input: { organizationId?: string | null; subscriptionId?: string | null; eventType: string; error: unknown }) {
@@ -137,9 +114,37 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
 
     if (error) throw new Error(error.message)
 
-    for (const subscription of subscriptions ?? []) {
+    const subs: AnyRecord[] = subscriptions ?? []
+
+    // Batch the plan/organization/owner lookups instead of 3 queries per row.
+    const planIds = [...new Set(subs.map((s) => s.plan_id).filter(Boolean))]
+    const plansById = new Map<string, AnyRecord>()
+    if (planIds.length) {
+      const { data, error: planError } = await db().from("billing_plans").select("*").in("id", planIds)
+      if (planError) throw new Error(planError.message)
+      for (const plan of data ?? []) plansById.set(plan.id, plan)
+    }
+
+    const orgIds = [...new Set(subs.map((s) => s.organization_id).filter(Boolean))]
+    const orgsById = new Map<string, AnyRecord>()
+    if (orgIds.length) {
+      const { data, error: orgError } = await db().from("organizations").select("*").in("id", orgIds)
+      if (orgError) throw new Error(orgError.message)
+      for (const org of data ?? []) orgsById.set(org.id, org)
+    }
+
+    // Owners live on the organization rows, so batch them only after orgs load.
+    const ownerIds = [...new Set([...orgsById.values()].map((o) => o.created_by_user_id).filter(Boolean))]
+    const ownersById = new Map<string, AnyRecord>()
+    if (ownerIds.length) {
+      const { data, error: ownerError } = await db().from("app_users").select("*").in("id", ownerIds)
+      if (ownerError) throw new Error(ownerError.message)
+      for (const owner of data ?? []) ownersById.set(owner.id, owner)
+    }
+
+    for (const subscription of subs) {
       summary.scanned += 1
-      const plan = await planForSubscription(subscription)
+      const plan = subscription.plan_id ? plansById.get(subscription.plan_id) ?? null : null
       const events = subscriptionLifecycleEvents({
         id: String(subscription.id),
         status: String(subscription.status),
@@ -149,16 +154,10 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
       }, now)
       if (events.length === 0) continue
 
-      const { data: organization, error: orgError } = await db()
-        .from("organizations")
-        .select("*")
-        .eq("id", subscription.organization_id)
-        .maybeSingle()
-
-      if (orgError) throw new Error(orgError.message)
+      const organization = orgsById.get(subscription.organization_id) ?? null
       if (!organization || organization.platform_status === "deleted" || organization.platform_status === "purging") continue
 
-      const owner = await ownerForOrganization(organization)
+      const owner = organization.created_by_user_id ? ownersById.get(organization.created_by_user_id) ?? null : null
 
       for (const eventType of events) {
         try {

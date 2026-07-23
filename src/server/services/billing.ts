@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
+import { verifyIpnSignature } from "@/server/services/sslcommerz-signature"
 import { sendPaymentReceiptEmail, sendSubscriptionReactivatedEmail } from "@/server/services/email/workflows"
 import { requireActiveMembership, requireOwner } from "@/server/services/auth-context"
 import type { AppContext } from "@/server/services/auth-context"
@@ -30,6 +31,14 @@ function getSiteUrl(req?: Request) {
 
 function getCheckoutLogoUrl(req?: Request) {
   return `${getSiteUrl(req)}/ledgercross-logo.svg`
+}
+
+function easyCheckoutScriptUrl() {
+  const configured = process.env.NEXT_PUBLIC_SSLCOMMERZ_EASY_CHECKOUT_SCRIPT?.trim()
+  if (configured) return configured
+  return process.env.SSLCOMMERZ_ENV === "live"
+    ? "https://securepay.sslcommerz.com/embed.min.js"
+    : "https://sandbox.sslcommerz.com/embed.min.js"
 }
 
 function getSslcommerzEnv() {
@@ -409,8 +418,19 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
 
   await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: `sslcommerz.${source}`, payload })
 
+  // Reject forged callbacks: the signed hash must match when present. The Order
+  // Validation API below is the authoritative check, but this blocks spoofed IPNs
+  // outright (SSLCommerz best practice).
+  const { storePassword } = getSslcommerzEnv()
+  if (normalizedText(payload.verify_sign) && !verifyIpnSignature(payload, storePassword)) {
+    await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "sslcommerz.signature_mismatch", payload: { verify_key: payload.verify_key ?? null } })
+    return { ok: false as const, error: "Payment signature verification failed.", status: 400 }
+  }
+
   if (transaction.status === "valid" || transaction.status === "validated") {
-    await trySendReceiptForTransaction(transaction)
+    // Already finalized by a prior callback (SSLCommerz delivers success + IPN for
+    // the same tran_id). The finalizing call sends the receipt exactly once, so do
+    // not resend here — that only produced duplicate receipts.
     return { ok: true as const, transaction }
   }
 
@@ -441,6 +461,23 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     return { ok: false as const, error: reason, status: 400 }
   }
 
+  // SSLCommerz fraud scoring: a valid-but-risky (risk_level = 1) payment must be
+  // held for manual review instead of auto-activating (SSLCommerz best practice).
+  if (normalizedText(validation.risk_level) === "1") {
+    await db()
+      .from("payment_transactions")
+      .update({
+        val_id: valId,
+        callback_payload: payload,
+        validated_payload: validation,
+        failure_reason: `Held for manual review (risk: ${normalizedText(validation.risk_title) || "flagged"}).`,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", transaction.id)
+    await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "sslcommerz.risk_hold", payload: validation })
+    return { ok: false as const, error: "Payment received and is being verified. Access will be enabled after a quick review.", status: 202 }
+  }
+
   const { data: plan, error: planError } = await db()
     .from("billing_plans")
     .select("*")
@@ -464,10 +501,16 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
       updated_at: now,
     })
     .eq("id", transaction.id)
+    // Atomic compare-and-set: only the first callback to reach here flips the
+    // status out of a non-finalized state. A concurrent success + IPN pair for the
+    // same tran_id can both validate, but only one wins this update — the loser
+    // matches zero rows and must NOT activate again (prevents double billing).
+    .in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"])
     .select("*")
-    .single()
+    .maybeSingle()
 
   if (updateError) throw new Error(updateError.message)
+  if (!updated) return { ok: true as const, transaction }
   const activation = await activateSubscription(updated, plan)
   await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "subscription.activated", payload: { planId: plan.id } })
   if (activation.wasCancelled) {
@@ -534,7 +577,7 @@ export async function handleBillingSubscription() {
       plan: serializePlan(plan),
       subscription: serializeSubscription(subscription, plan),
       latestTransaction: serializeTransaction(latest),
-      easyCheckoutScript: process.env.NEXT_PUBLIC_SSLCOMMERZ_EASY_CHECKOUT_SCRIPT ?? "https://sandbox.sslcommerz.com/embed.min.js",
+      easyCheckoutScript: easyCheckoutScriptUrl(),
     })
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Failed to load billing status.", 500)

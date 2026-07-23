@@ -525,13 +525,10 @@ function ManagerInboxCard() {
     let cancelled = false;
     async function loadInbox() {
       try {
-        const response = await fetch("/api/manager/inbox", { cache: "no-store" });
+        const response = await fetch("/api/manager/inbox/summary", { cache: "no-store" });
         if (!response.ok) return;
         const data = await response.json();
-        const nextCount =
-          (data.needsDecision?.length ?? 0) +
-          (data.needsReview?.length ?? 0) +
-          (data.dailyExceptions?.length ?? 0);
+        const nextCount = data.total ?? data.unseenCount ?? 0;
         if (!cancelled) setCount(nextCount);
       } finally {
         if (!cancelled) setLoading(false);

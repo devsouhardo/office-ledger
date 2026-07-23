@@ -16,6 +16,23 @@ function isPublicAsset(pathname: string) {
   return publicAssetExtension.test(pathname)
 }
 
+// updateSupabaseSession may rotate the Supabase auth cookies onto `response`.
+// A bare NextResponse.redirect would drop those refreshed cookies, so copy them
+// onto every redirect — otherwise a token refresh that coincides with a redirect
+// logs the user out on the next request.
+function redirectWithSession(to: string, request: NextRequest, response: NextResponse) {
+  const redirect = NextResponse.redirect(new URL(to, request.url))
+  for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie)
+  return redirect
+}
+
+function isPrefetchRequest(request: NextRequest) {
+  return (
+    request.headers.get("next-router-prefetch") === "1" ||
+    (request.headers.get("sec-purpose") ?? "").includes("prefetch")
+  )
+}
+
 async function getProfileAndMembership(userId: string) {
   const client = createSupabaseAdminClient() as any
   const { data: appUser } = await client.from("app_users").select("*").eq("auth_user_id", userId).maybeSingle()
@@ -41,8 +58,13 @@ export default async function proxy(request: NextRequest) {
 
   if (!user) {
     if (startsWithAny(pathname, publicPrefixes)) return response
-    return NextResponse.redirect(new URL("/login", request.url))
+    return redirectWithSession("/login", request, response)
   }
+
+  // Prefetches (RSC link-hover) hit the middleware too. Skip the profile/membership
+  // lookups and onboarding redirects for them — the real navigation re-runs this
+  // and redirects correctly, and route handlers enforce authorization regardless.
+  if (isPrefetchRequest(request)) return response
 
   const { appUser, membership } = await getProfileAndMembership(user.id)
   const completeProfile = Boolean(appUser?.full_name && appUser?.phone)
@@ -52,24 +74,24 @@ export default async function proxy(request: NextRequest) {
 
   if (startsWithAny(pathname, authPages)) {
     const target = !completeProfile ? "/complete-profile" : !hasActiveMembership ? "/setup-office" : role === "superadmin" ? "/superadmin" : role === "manager" ? "/manager-dashboard" : "/employee-dashboard"
-    return NextResponse.redirect(new URL(target, request.url))
+    return redirectWithSession(target, request, response)
   }
 
   if (!completeProfile && pathname !== "/complete-profile") {
-    return NextResponse.redirect(new URL("/complete-profile", request.url))
+    return redirectWithSession("/complete-profile", request, response)
   }
 
   if (!hasActiveMembership && pathname !== "/setup-office" && pathname !== "/my-profile" && pathname !== "/complete-profile") {
-    return NextResponse.redirect(new URL("/setup-office", request.url))
+    return redirectWithSession("/setup-office", request, response)
   }
 
   if (role === "employee" && startsWithAny(pathname, employeeBlocked)) {
-    return NextResponse.redirect(new URL("/employee-dashboard", request.url))
+    return redirectWithSession("/employee-dashboard", request, response)
   }
 
   if (role !== "employee" && pathname.startsWith("/employee-dashboard")) {
     if (role === "superadmin" || role === "manager") {
-      return NextResponse.redirect(new URL(role === "superadmin" ? "/superadmin" : "/manager-dashboard", request.url))
+      return redirectWithSession(role === "superadmin" ? "/superadmin" : "/manager-dashboard", request, response)
     }
   }
 
