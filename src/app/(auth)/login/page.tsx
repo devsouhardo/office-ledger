@@ -92,11 +92,13 @@ function LoginPageContent() {
     setLoading(true);
     window.sessionStorage.setItem(SESSION_PENDING_LOGIN_KEY, "1");
     const supabase = createSupabaseBrowserClient();
-    const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
-    const origin = configuredSiteUrl || window.location.origin;
+    // Use the live browser origin (not build-time NEXT_PUBLIC_SITE_URL) so the OAuth
+    // callback returns to the exact host the user is on and matches Supabase's
+    // allow-listed redirect URL. A baked localhost value here sends prod users to a
+    // dead callback, so Supabase falls back to the Site URL (the landing page).
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: `${origin}/auth/callback?next=/complete-profile` },
+      options: { redirectTo: `${window.location.origin}/auth/callback` },
     });
     if (oauthError) {
       window.sessionStorage.removeItem(SESSION_PENDING_LOGIN_KEY);
