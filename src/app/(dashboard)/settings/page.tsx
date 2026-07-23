@@ -169,7 +169,9 @@ export default function SettingsPage() {
                     </Button>
                   </>
                 ) : (
-                  <Button type="button" size="sm" onClick={() => setIsEditing(true)}>Edit</Button>
+                  // Disabled until the real workspace settings have hydrated — saving
+                  // before hydration would overwrite them with seed defaults.
+                  <Button type="button" size="sm" disabled={!snapshot.office.onboardingComplete} onClick={() => setIsEditing(true)}>Edit</Button>
                 )}
               </div>
             </div>

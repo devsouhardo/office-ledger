@@ -49,7 +49,8 @@ role (`newSession` in `e2e/helpers/ui.ts`) and keeps that live context for its t
 - `03` login: wrong password, unknown account, empty submit, success + redirect rules
 - `04` org setup wizard (per-step validation), the 402 subscription paywall on a
   brand-new org, unlock after activation, invite-code card
-- `05` invite-code join: bad/unknown codes, preview, pending state, inbox approval
+- `05` complete-profile onboarding, invite-code join: bad/unknown codes, preview,
+  pending state, inbox approval
 - `06` taskboard: composer validation, create/edit/status-move/archive, role limits
 - `07` attendance: owner exemption, remote check-in / pending approval, roster
 - `08` leave requests: empty + inverted-range validation, submit, manager approval
@@ -57,3 +58,17 @@ role (`newSession` in `e2e/helpers/ui.ts`) and keeps that live context for its t
   employees, IDOR guard, superadmin API lockout
 - `10` billing paywall lock (member lock screen + owner pinned to billing + 402) and
   re-activation
+- `11` announcements: publish validation, publish, employee read-only view, archive
+- `12` calendar: tabs, approved-leave feed, holiday mark/unmark, employee read-only
+- `13` complaints: validation, anonymous submit, manager status change, role gating
+- `14` manager pages: EOD note save, attendance tracker, performance index ranking,
+  employees list + member edit, promote/demote, last-owner deactivation guard,
+  settings scheduled breaks / prayer times persistence, audit tab
+- `15` notifications: header bell dropdown, page list, mark-all-read
+- `16` membership lifecycle: join → reject → rejected state → re-apply → approve →
+  deactivate → locked out
+- `17` billing checkout (SSLCommerz sandbox gateway URL), non-owner redirect,
+  superadmin login (bad + good credentials), org directory/detail, billing action
+  with reason, cookie-gated superadmin APIs, sign out
+- `18` role access matrix: API authorization pinned for employee / non-owner
+  manager / owner / superadmin boundaries (promote-demote round trip included)

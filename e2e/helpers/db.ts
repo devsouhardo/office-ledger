@@ -23,7 +23,21 @@ export const EMPLOYEE = {
   phone: "+8801700000002",
 }
 
+// Second employee: exercised by the join-rejection and deactivation flows
+export const EMPLOYEE2 = {
+  email: "demo.employee2@mail.com",
+  password: "11111111",
+  name: "Demo Second",
+  phone: "+8801700000003",
+}
+
 export const ORG_NAME = "Demo Corp Ltd"
+
+export const SUPERADMIN = {
+  mail: "office-ledger-official.org",
+  password: process.env.SUPERADMIN_LOGIN_PASSWORD ?? "",
+  accessKey: process.env.SUPERADMIN_ACCESS_KEY ?? "",
+}
 export const KNOWN_OTP = "654321"
 
 const AUTH_DIR = path.resolve(__dirname, "../.auth")
@@ -172,19 +186,46 @@ export async function setSubscription(organizationId: string, state: "active" | 
 }
 
 // Admin-API employee seed: the full OTP signup path is already covered by the owner
-// account. Only the auth user is created — no app_users profile — so the employee
-// walks the /complete-profile onboarding screen like an OAuth signup would.
-export async function seedEmployee() {
+// account. Only the auth user is created — no app_users profile — so the first
+// employee walks the /complete-profile onboarding screen like an OAuth signup would.
+// Accounts other than EMPLOYEE get a ready profile (complete-profile is covered once).
+export async function seedEmployee(account: { email: string; password: string; name: string; phone: string } = EMPLOYEE) {
   const db = admin()
-  const existing = await findAuthUserByEmail(EMPLOYEE.email)
-  if (existing) return
-  const { error } = await db.auth.admin.createUser({
-    email: EMPLOYEE.email,
-    password: EMPLOYEE.password,
-    email_confirm: true,
-    user_metadata: { full_name: EMPLOYEE.name },
-  })
+  let authUser = await findAuthUserByEmail(account.email)
+  if (!authUser) {
+    const { data, error } = await db.auth.admin.createUser({
+      email: account.email,
+      password: account.password,
+      email_confirm: true,
+      user_metadata: { full_name: account.name },
+    })
+    if (error) throw new Error(error.message)
+    authUser = data.user
+  }
+  if (account.email !== EMPLOYEE.email) {
+    const { error } = await db
+      .from("app_users")
+      .upsert(
+        { auth_user_id: authUser!.id, full_name: account.name, email: account.email, phone: account.phone },
+        { onConflict: "auth_user_id" },
+      )
+    if (error) throw new Error(error.message)
+  }
+}
+
+export async function getMembershipId(email: string): Promise<string> {
+  const user = await getAppUser(email)
+  if (!user) throw new Error(`${email} has no app user`)
+  const { data, error } = await admin()
+    .from("memberships")
+    .select("id")
+    .eq("user_id", user.id)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
   if (error) throw new Error(error.message)
+  if (!data) throw new Error(`${email} has no membership`)
+  return data.id
 }
 
 export async function purgeDemoData() {
@@ -198,7 +239,7 @@ export async function purgeDemoData() {
   // DEMO first: purging the owner's org cascades every workspace record (incl. the
   // employee's membership, leave requests, attendance) so the user deletes below
   // can't be blocked by lingering FK references.
-  for (const account of [DEMO, EMPLOYEE]) {
+  for (const account of [DEMO, EMPLOYEE, EMPLOYEE2]) {
     const appUser = await getAppUser(account.email)
     if (appUser) {
       const { data: memberships } = await db
@@ -218,8 +259,11 @@ export async function purgeDemoData() {
     }
     const authUser = await findAuthUserByEmail(account.email)
     if (authUser) {
-      const { error: authError } = await db.auth.admin.deleteUser(authUser.id)
-      if (authError) throw new Error(`purge: could not delete auth user ${account.email}: ${authError.message}`)
+      try {
+        await withRetry(() => db.auth.admin.deleteUser(authUser.id))
+      } catch (error) {
+        throw new Error(`purge: could not delete auth user ${account.email}: ${(error as Error).message}`)
+      }
     }
     await db.from("email_otps").delete().eq("email", account.email)
   }
