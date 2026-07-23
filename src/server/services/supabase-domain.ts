@@ -345,6 +345,13 @@ export function serializeMembership(row: AnyRecord | null, user?: AnyRecord | nu
   }
 }
 
+// Keep client-sent weekend days inside what the locations check constraint allows
+// (subset of 0-6, deduped). Empty array = 7-day workweek, which is valid.
+export function sanitizeWeekendDays(value: unknown): number[] | null {
+  if (!Array.isArray(value)) return null
+  return [...new Set(value.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort() as number[]
+}
+
 const SCHEDULE_CATEGORIES = new Set(["prayer", "lunch", "focus", "other"])
 const scheduleTimeRe = /^([01]\d|2[0-3]):[0-5]\d$/
 
@@ -809,7 +816,7 @@ export async function handleSetupOrganization(req: Request) {
       timezone: normalizedText(body.timezone) || "Asia/Dhaka",
       office_start_time: normalizedText(body.officeStartTime) || "09:00",
       office_end_time: normalizedText(body.officeEndTime) || "17:00",
-      weekend_days: Array.isArray(body.weekendDays) ? body.weekendDays : [5, 6],
+      weekend_days: sanitizeWeekendDays(body.weekendDays) ?? [5, 6],
       late_threshold_minutes: numberValue(body.lateThresholdMinutes, 15),
       require_late_reason: Boolean(body.requireLateReason ?? true),
       remote_work_allowed: Boolean(body.remoteWorkAllowed ?? body.remoteWorkEnabled ?? false),
@@ -821,7 +828,11 @@ export async function handleSetupOrganization(req: Request) {
       invite_code: code,
       is_active: true,
     }).select("*").single()
-    if (locationError) throw new Error(locationError.message)
+    if (locationError) {
+      // Don't leave an orphaned organization behind (delete cascades to locations)
+      await admin.from("organizations").delete().eq("id", organization.id)
+      throw new Error(locationError.message)
+    }
 
     const { data: membership, error: membershipError } = await admin.from("memberships").insert({
       user_id: auth.context.appUser.id,
@@ -837,6 +848,7 @@ export async function handleSetupOrganization(req: Request) {
       joining_date: null,
     }).select("*").single()
     if (membershipError) {
+      await admin.from("organizations").delete().eq("id", organization.id)
       // Two concurrent setup requests can pass the existing-membership check above; the
       // unique constraint is the backstop — surface it as a clean 409, not a 500.
       if (isUniqueConstraintError(membershipError)) return jsonError("You already have an open membership.", 409)
@@ -852,7 +864,7 @@ export async function handleSetupOrganization(req: Request) {
     const workspace = serializeLocation(location, organization)
     return NextResponse.json({ workspace: { ...workspace, organizationId: organization.id, membershipId: membership.id, role: "manager", status: "active" } }, { status: 201 })
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to create organization."), 500)
+    return serverError(error, "Failed to create organization.")
   }
 }
 
@@ -888,7 +900,7 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (body.timezone) locPatch.timezone = normalizedText(body.timezone)
       if (body.officeStartTime) locPatch.office_start_time = normalizedText(body.officeStartTime)
       if (body.officeEndTime) locPatch.office_end_time = normalizedText(body.officeEndTime)
-      if (Array.isArray(body.weekendDays)) locPatch.weekend_days = body.weekendDays
+      if (Array.isArray(body.weekendDays)) locPatch.weekend_days = sanitizeWeekendDays(body.weekendDays)
       if (body.lateThresholdMinutes !== undefined) locPatch.late_threshold_minutes = numberValue(body.lateThresholdMinutes, 15)
       if (body.remoteDaysPerWeek !== undefined) locPatch.remote_days_per_week = numberValue(body.remoteDaysPerWeek, 0)
       if (body.remoteWorkAllowed !== undefined) locPatch.remote_work_allowed = Boolean(body.remoteWorkAllowed)
@@ -1599,7 +1611,10 @@ export async function handleTasks(req: NextRequest) {
   try {
     const admin = db()
     if (req.method === "GET") {
-      let query = admin.from("tasks").select("*").eq("location_id", auth.context.membership?.location_id).is("archived_at", null).order("created_at", { ascending: false })
+      // The taskboard requests ?status=archived for the history tab
+      const archived = getUrl(req).searchParams.get("status") === "archived"
+      let query = admin.from("tasks").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false })
+      query = archived ? query.not("archived_at", "is", null) : query.is("archived_at", null)
       if (!auth.context.isManager) query = query.eq("assigned_to_membership_id", auth.context.membership?.id)
       const { data, error } = await query
       if (error) throw new Error(error.message)

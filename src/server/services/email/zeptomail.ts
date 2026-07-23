@@ -34,6 +34,12 @@ export function isTransactionalEmailConfigured() {
 }
 
 export async function sendTransactionalEmail(input: SendTransactionalEmailInput) {
+  // For local/e2e runs: exercise the full email pipeline without calling the
+  // provider (or burning credits). Never set in production.
+  if (process.env.EMAIL_DRY_RUN === "1") {
+    console.log(`[email dry-run] to=${input.to.email} subject="${input.subject}"`)
+    return { dryRun: true }
+  }
   const fromAddress = requiredEnv("ZEPTOMAIL_FROM_EMAIL")
   const fromName = process.env.ZEPTOMAIL_FROM_NAME?.trim() || "LedgerCross"
   const recipientName = input.to.name?.trim() || input.to.email

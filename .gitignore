@@ -55,3 +55,8 @@ package-lock.json
 # Supabase CLI local state
 supabase/.temp/
 supabase/.branches/
+
+# e2e artifacts
+/e2e/.auth/
+/test-results/
+/playwright-report/
