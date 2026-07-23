@@ -1,4 +1,4 @@
-# Office Ledger App
+# Office Ledger App.
 
 This app is the clean Supabase version of Office Ledger.
 
