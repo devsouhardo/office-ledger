@@ -320,6 +320,19 @@ export async function createOfficeNetwork(context: DomainContext, req: NextReque
     return jsonError("Choose current IP or manual network mode.", 400)
   }
 
+  // Reject a duplicate CIDR even when the existing row is disabled (the unique index only
+  // covers active rows) — otherwise re-enabling the old row later collides with the new one.
+  const { data: duplicateRows } = await db()
+    .from("location_allowed_networks")
+    .select("id,status")
+    .eq("location_id", locId)
+    .eq("network_cidr", networkCidr)
+    .neq("status", "deleted")
+    .limit(1)
+  if (duplicateRows && duplicateRows.length > 0) {
+    return jsonError(duplicateRows[0].status === "disabled" ? "This office network already exists but is disabled. Re-enable it instead of adding a duplicate." : "This office network is already active.", 409)
+  }
+
   const payload = {
     organization_id: orgId,
     location_id: locId,

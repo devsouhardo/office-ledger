@@ -35,6 +35,38 @@ export function organizationIdsWithRetryableTasks(tasks: CleanupAuthTask[]): str
   ]
 }
 
+/**
+ * Retry pending/failed auth.users deletions left behind when the inline cleanup at
+ * purge-confirm time hit a transient Supabase admin-API error. The org purge itself is
+ * synchronous (superadmin.ts) — this is only a self-healing retry net, so it needs no
+ * dedicated scheduler: it runs opportunistically from the superadmin dashboard
+ * (handleSuperadminOverview) and, optionally, from the /api/cron/purge-cleanup endpoint.
+ * `maxOrgs` bounds the work when called on a user-facing request path.
+ */
+export async function runPurgeAuthCleanupSweep(
+  admin: PurgeAuthAdminClient,
+  options: { maxOrgs?: number } = {},
+): Promise<{ organizationsProcessed: number; results: Array<{ organizationId: string } & CleanupAuthUsersResult> }> {
+  const { data: tasks, error } = await admin
+    .from("deletion_cleanup_tasks")
+    .select("id, resource_id, status, retry_count, max_retries, organization_id")
+    .eq("resource_type", "auth_user")
+    .in("status", ["pending", "failed"])
+    .limit(500)
+
+  if (error) throw new Error(error.message)
+
+  let orgIds = organizationIdsWithRetryableTasks((tasks ?? []) as CleanupAuthTask[])
+  if (typeof options.maxOrgs === "number") orgIds = orgIds.slice(0, options.maxOrgs)
+
+  const results: Array<{ organizationId: string } & CleanupAuthUsersResult> = []
+  for (const organizationId of orgIds) {
+    const cleanup = await cleanupAuthUsers(organizationId, admin)
+    results.push({ organizationId, ...cleanup })
+  }
+  return { organizationsProcessed: orgIds.length, results }
+}
+
 export async function handlePurgeCleanupCron(
   req: NextRequest,
   admin: PurgeAuthAdminClient = createSupabaseAdminClient() as PurgeAuthAdminClient,
@@ -43,28 +75,8 @@ export async function handlePurgeCleanupCron(
   if (!authorized.ok) return jsonError(authorized.error, authorized.status)
 
   try {
-    const { data: tasks, error } = await admin
-      .from("deletion_cleanup_tasks")
-      .select("id, resource_id, status, retry_count, max_retries, organization_id")
-      .eq("resource_type", "auth_user")
-      .in("status", ["pending", "failed"])
-      .limit(500)
-
-    if (error) throw new Error(error.message)
-
-    const orgIds = organizationIdsWithRetryableTasks((tasks ?? []) as CleanupAuthTask[])
-    const results: Array<{ organizationId: string } & CleanupAuthUsersResult> = []
-
-    for (const organizationId of orgIds) {
-      const cleanup = await cleanupAuthUsers(organizationId, admin)
-      results.push({ organizationId, ...cleanup })
-    }
-
-    return NextResponse.json({
-      success: true,
-      organizationsProcessed: orgIds.length,
-      results,
-    })
+    const summary = await runPurgeAuthCleanupSweep(admin)
+    return NextResponse.json({ success: true, ...summary })
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Purge cleanup cron failed.", 500)
   }

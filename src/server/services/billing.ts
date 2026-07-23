@@ -7,7 +7,9 @@ import type { AppContext } from "@/server/services/auth-context"
 
 type AnyRecord = Record<string, any>
 
-const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_test_5m"
+// Falls back to the real monthly plan, never the 5-minute test plan, so a fresh prod deploy
+// with DEFAULT_BILLING_PLAN_CODE unset can't subscribe a customer to a test plan.
+const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_monthly"
 const VALID_GATEWAY_STATUSES = new Set(["VALID", "VALIDATED"])
 const DEFAULT_GRACE_PERIOD_SECONDS = 3 * 24 * 60 * 60
 
@@ -249,6 +251,22 @@ async function latestTransaction(organizationId: string) {
 
   if (error) throw new Error(error.message)
   return data
+}
+
+/**
+ * Server-side paywall used by the shared feature-route guard (requireActiveContext). Returns
+ * true while the org is paid or within its grace window; a suspended platform_status always
+ * blocks. Reuses the exact logic the billing page trusts so the gate can't disagree with what
+ * the owner sees on /billing.
+ */
+export async function isOrganizationBillingActive(
+  organizationId: string,
+  organization?: AnyRecord | null,
+): Promise<boolean> {
+  if ((organization as AnyRecord | null)?.platform_status === "suspended") return false
+  const subscription = await getOrganizationSubscription(organizationId)
+  const plan = await planForSubscription(subscription)
+  return subscriptionAccess(subscription, new Date(), plan).isActive
 }
 
 async function getOrganizationSubscription(organizationId: string) {
@@ -580,7 +598,8 @@ export async function handleBillingSubscription() {
       easyCheckoutScript: easyCheckoutScriptUrl(),
     })
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load billing status.", 500)
+    console.error("[billing] failed to load billing status", error)
+    return jsonError("Failed to load billing status.", 500)
   }
 }
 
@@ -628,7 +647,8 @@ export async function handleBillingAccess() {
       platformStatus: (auth.context.organization as AnyRecord | null)?.platform_status ?? "active",
     })
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load billing access.", 500)
+    console.error("[billing] failed to load billing access", error)
+    return jsonError("Failed to load billing access.", 500)
   }
 }
 
@@ -721,7 +741,8 @@ export async function handleBillingCheckout(req: NextRequest) {
 
     return NextResponse.json({ status: "success", data: gateway.GatewayPageURL, logo: getCheckoutLogoUrl(req) })
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to start checkout.", 500)
+    console.error("[billing] failed to start checkout", error)
+    return jsonError("Failed to start checkout.", 500)
   }
 }
 
@@ -732,7 +753,9 @@ export async function handleBillingSuccess(req: NextRequest) {
     if (!result.ok) return redirectToBilling(req, { payment: "failed", reason: result.error })
     return redirectToBilling(req, { payment: "success" })
   } catch (error) {
-    return redirectToBilling(req, { payment: "failed", reason: error instanceof Error ? error.message : "Payment validation failed." })
+    // Log the raw error server-side; never reflect internal messages into the user-facing URL.
+    console.error("[billing] payment success callback failed", error)
+    return redirectToBilling(req, { payment: "failed", reason: "Payment validation failed." })
   }
 }
 
@@ -743,7 +766,8 @@ export async function handleBillingIpn(req: NextRequest) {
     if (!result.ok) return jsonError(result.error, result.status)
     return NextResponse.json({ ok: true })
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Payment validation failed.", 500)
+    console.error("[billing] IPN validation failed", error)
+    return jsonError("Payment validation failed.", 500)
   }
 }
 
@@ -754,13 +778,18 @@ export async function handleBillingFailure(req: NextRequest, status: "failed" | 
   if (tranId) {
     const { data: transaction } = await db().from("payment_transactions").select("*").eq("tran_id", tranId).maybeSingle()
     if (transaction) {
-      await db().from("payment_transactions").update({
+      // Never overwrite an already-finalized (valid/validated) payment: a duplicate/late
+      // or forged fail|cancel callback must not flip a paid, receipted transaction. The
+      // status filter is an atomic guard; if it matches nothing we also skip the event log.
+      const { data: changed } = await db().from("payment_transactions").update({
         status,
         callback_payload: payload,
         failure_reason: normalizedText(payload.error) || normalizedText(payload.failedreason) || status,
         updated_at: new Date().toISOString(),
-      }).eq("id", transaction.id)
-      await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: `sslcommerz.${status}`, payload })
+      }).eq("id", transaction.id).in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"]).select("id")
+      if (changed && changed.length > 0) {
+        await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: `sslcommerz.${status}`, payload })
+      }
     }
   }
 

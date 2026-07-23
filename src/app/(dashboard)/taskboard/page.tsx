@@ -88,6 +88,22 @@ export default function TaskboardPage() {
     return () => { cancelled = true; };
   }, [archiveView, setSnapshot]);
 
+  // Managers assign by name; load real member names so the assignee field resolves to a
+  // membership server-side (a free-typed name that matches no one stays team-wide/unassigned).
+  const [memberNames, setMemberNames] = useState<string[]>([]);
+  useEffect(() => {
+    if (!canManageTasks) return;
+    let cancelled = false;
+    void (async () => {
+      const response = await fetch("/api/manager/masterchart?status=active&pageSize=200", { cache: "no-store" });
+      if (!response.ok || cancelled) return;
+      const data = await response.json();
+      const names = Array.isArray(data.data) ? data.data.map((m: { name?: string }) => m.name).filter((n: unknown): n is string => typeof n === "string" && n.length > 0) : [];
+      if (!cancelled) setMemberNames(Array.from(new Set(names)));
+    })();
+    return () => { cancelled = true; };
+  }, [canManageTasks]);
+
   useEffect(() => { setSelectedTaskId(null); setShowComposer(false); }, [archiveView]);
 
   useEffect(() => {
@@ -194,6 +210,11 @@ export default function TaskboardPage() {
 
   return (
     <PageContainer variant="wide">
+      {/* Shared by the composer and the edit drawer; a datalist is matched globally by id. */}
+      <datalist id="assignee-options">
+        <option value="Workspace team" />
+        {memberNames.map((name) => <option key={name} value={name} />)}
+      </datalist>
       <PageHeader
         eyebrow="Taskboard"
         title={canManageTasks ? "Taskboard" : "My Tasks"}
@@ -238,7 +259,8 @@ export default function TaskboardPage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="c-assignee">Assignee</Label>
-                  <Input id="c-assignee" value={composer.assignedToName} onChange={(e) => setComposer((c) => ({ ...c, assignedToName: e.target.value }))} placeholder="Workspace team" />
+                  <Input id="c-assignee" list="assignee-options" value={composer.assignedToName} onChange={(e) => setComposer((c) => ({ ...c, assignedToName: e.target.value }))} placeholder="Workspace team" />
+                  <p className="text-xs text-[var(--color-muted-foreground)]">Pick a member to assign, or leave “Workspace team” for an unassigned task.</p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="c-deadline">Deadline</Label>
@@ -412,7 +434,7 @@ export default function TaskboardPage() {
                   </div>
                   <div className="space-y-1.5">
                     <Label>Assignee</Label>
-                    <Input disabled={!canEditSelectedTask} value={issueDraft.assignedToName} onChange={(e) => setIssueDraft((c) => ({ ...c, assignedToName: e.target.value }))} />
+                    <Input list="assignee-options" disabled={!canEditSelectedTask} value={issueDraft.assignedToName} onChange={(e) => setIssueDraft((c) => ({ ...c, assignedToName: e.target.value }))} />
                   </div>
                   <div className="space-y-1.5">
                     <Label>Deadline</Label>

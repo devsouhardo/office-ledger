@@ -642,7 +642,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             fetch("/api/tasks", { cache: "no-store" }),
             fetch("/api/meetings", { cache: "no-store" }),
           ]);
-          if (!workspaceRes.ok) { if (!cancelled) setSyncError(true); return; }
+          // 402 = billing gate (unpaid org); that's handled by the /billing redirect, not a sync
+          // failure, so don't alarm the user with an un-dismissable "Sync failed" banner.
+          if (!workspaceRes.ok) { if (workspaceRes.status !== 402 && !cancelled) setSyncError(true); return; }
           const data = await workspaceRes.json();
           const attendanceData = attendanceRes.ok ? await attendanceRes.json() : { attendance: [] };
           const noticesData = noticesRes.ok ? await noticesRes.json() : { notices: [] };

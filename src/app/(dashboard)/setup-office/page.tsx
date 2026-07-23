@@ -78,7 +78,22 @@ export default function SetupOfficePage() {
     router.replace(getDashboardPathForRole(activeMembership.role, true));
   }, [activeMembership, router, session?.user?.isSupermanager]);
 
+  // Prefill billing email with the signed-in account so it is a real value, not just a placeholder the user overlooks.
+  useEffect(() => {
+    const email = session?.user?.email;
+    if (email) setCreateForm((c) => (c.billingEmail ? c : { ...c, billingEmail: email }));
+  }, [session?.user?.email]);
+
   const updateCreateForm = (patch: Partial<typeof createForm>) => { setError(""); setCreateForm((c) => ({ ...c, ...patch })); };
+
+  // The Company step holds every server-required field; validate it before advancing or creating.
+  const companyStepError = () => {
+    if (!createForm.companyName.trim()) return "Company name is required.";
+    if (!createForm.billingEmail.trim()) return "Billing email is required.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(createForm.billingEmail.trim())) return "Enter a valid billing email address.";
+    if (!createForm.address.trim()) return "Office address is required.";
+    return "";
+  };
   const toggleWeekendDay = (day: WeekendDay) => {
     setCreateForm((c) => {
       const exists = c.weekendDays.includes(day);
@@ -120,6 +135,8 @@ export default function SetupOfficePage() {
   };
 
   const submitCreate = async () => {
+    const stepError = companyStepError();
+    if (stepError) { setError(stepError); setCreateStep(0); return; }
     setError(""); setLoading(true);
     try {
       const response = await fetch("/api/organizations/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...createForm, workspaceName: createForm.companyName, lateThresholdMinutes: Number(createForm.lateThresholdMinutes), remoteDaysPerWeek: createForm.remoteWorkAllowed ? Number(createForm.remoteDaysPerWeek) : 0, paidSickLeavesPerYear: createForm.paidLeaveEnabled ? Number(createForm.paidSickLeavesPerYear) : 0, paidCasualLeavesPerYear: createForm.paidLeaveEnabled ? Number(createForm.paidCasualLeavesPerYear) : 0, capacity: createForm.capacity ? Number(createForm.capacity) : undefined }) });
@@ -393,7 +410,10 @@ export default function SetupOfficePage() {
             <div className="flex justify-between gap-3 pt-2">
               <Button variant="outline" onClick={() => setCreateStep((s) => Math.max(0, s - 1))} disabled={createStep === 0}>Back</Button>
               {createStep < steps.length - 1 ? (
-                <Button onClick={() => setCreateStep((s) => Math.min(steps.length - 1, s + 1))}>Next</Button>
+                <Button onClick={() => {
+                  if (createStep === 0) { const err = companyStepError(); if (err) { setError(err); return; } }
+                  setCreateStep((s) => Math.min(steps.length - 1, s + 1));
+                }}>Next</Button>
               ) : (
                 <Button disabled={loading} onClick={submitCreate}>
                   <Building2 className="h-4 w-4" />

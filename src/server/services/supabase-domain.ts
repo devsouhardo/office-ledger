@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server"
 import type { AppSession } from "@/lib/use-app-session"
 import { sendSignupOtpEmail, sendWelcomeEmail } from "@/server/services/email/workflows"
 import { ensureOfficeNetworkForCheckIn, getOfficeNetworkStatus, logCheckInAttempt } from "@/server/services/office-network"
+import { isOrganizationBillingActive } from "@/server/services/billing"
 import { resolveRequestIp, maskIp } from "@/server/services/request-ip"
 
 export type AnyRecord = Record<string, any>
@@ -41,12 +42,31 @@ export function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status })
 }
 
+// Log the real error server-side but return a generic message, so raw DB/Supabase
+// internals never leak to clients (especially on unauthenticated endpoints).
+export function serverError(error: unknown, fallback: string) {
+  console.error(`[server] ${fallback}`, error)
+  return jsonError(fallback, 500)
+}
+
 export function normalizedText(value: unknown) {
   return typeof value === "string" ? value.trim() : ""
 }
 
 export function normalizeEmail(value: unknown) {
   return normalizedText(value).toLowerCase()
+}
+
+// Pragmatic address check: a single @, non-empty local part, and a dotted domain.
+export function isValidEmail(value: unknown) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(value))
+}
+
+// "a", "a and b", "a, b, and c"
+export function formatList(items: string[]) {
+  if (items.length <= 1) return items.join("")
+  if (items.length === 2) return `${items[0]} and ${items[1]}`
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`
 }
 
 function normalizeBloodGroup(value: unknown) {
@@ -234,6 +254,22 @@ export async function requireActiveContext() {
   if (!auth.context.appUser?.full_name || !auth.context.appUser?.phone) return { ok: false as const, response: jsonError("Complete your profile before continuing.", 403) }
   if (auth.context.isSuperadmin) return auth
   if (!auth.context.membership || auth.context.membership.status !== "active") return { ok: false as const, response: jsonError("You need an active organization membership to access this feature.", 403) }
+  // Server-side paywall. The client also redirects unpaid owners to /billing, but that gate is
+  // browser-only — feature-data routes must not be reachable by direct API calls when the org
+  // has no active/grace subscription. Billing, profile, onboarding, and auth routes use other
+  // guards, so paying to get unblocked still works. Fail OPEN on a lookup error so a transient
+  // billing glitch never locks out a paying customer.
+  // ponytail: one subscription lookup per feature request; make requireContext fetch it in its
+  // existing parallel org/location batch if this ever shows up in latency.
+  const organizationId = auth.context.membership.organization_id
+  if (organizationId) {
+    try {
+      const active = await isOrganizationBillingActive(organizationId, auth.context.organization)
+      if (!active) return { ok: false as const, response: jsonError("An active subscription is required to use this workspace.", 402) }
+    } catch (error) {
+      console.error("[billing-gate] subscription lookup failed; allowing access", error)
+    }
+  }
   return auth
 }
 
@@ -309,6 +345,25 @@ export function serializeMembership(row: AnyRecord | null, user?: AnyRecord | nu
   }
 }
 
+const SCHEDULE_CATEGORIES = new Set(["prayer", "lunch", "focus", "other"])
+const scheduleTimeRe = /^([01]\d|2[0-3]):[0-5]\d$/
+
+// Sanitize the settings editor's scheduled breaks / prayer times into a clean jsonb array.
+// Invalid entries are dropped (not rejected) so one bad row can't fail the whole save.
+export function sanitizeScheduledBreaks(value: unknown): AnyRecord[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((s: AnyRecord) => s && typeof s === "object" && scheduleTimeRe.test(normalizedText(s.start)) && scheduleTimeRe.test(normalizedText(s.end)) && SCHEDULE_CATEGORIES.has(normalizedText(s.category)))
+    .slice(0, 50)
+    .map((s: AnyRecord) => ({
+      id: normalizedText(s.id) || generateInviteCode(),
+      name: normalizedText(s.name).slice(0, 80) || (normalizedText(s.category) === "prayer" ? "Prayer time" : "Break"),
+      start: normalizedText(s.start),
+      end: normalizedText(s.end),
+      category: normalizedText(s.category),
+    }))
+}
+
 export function serializeLocation(location: AnyRecord | null, organization?: AnyRecord | null) {
   if (!location) return null
   return {
@@ -336,6 +391,7 @@ export function serializeLocation(location: AnyRecord | null, organization?: Any
     officeNetworkCheckinEnabled: Boolean(location.office_network_checkin_enabled),
     paidSickLeavesPerYear: location.paid_sick_leaves_per_year ?? 0,
     paidCasualLeavesPerYear: location.paid_casual_leaves_per_year ?? 0,
+    scheduledBreaks: Array.isArray(location.scheduled_breaks) ? location.scheduled_breaks : [],
   }
 }
 
@@ -510,6 +566,7 @@ async function validateRegisterPayload(body: AnyRecord) {
   if (!fullName || !email || !phone || password.length < 6) {
     return { ok: false as const, response: jsonError("Full name, email, phone, and a 6 character password are required.") }
   }
+  if (!isValidEmail(email)) return { ok: false as const, response: jsonError("Enter a valid email address.") }
 
   const { data: existingProfile, error } = await db()
     .from("app_users")
@@ -517,7 +574,7 @@ async function validateRegisterPayload(body: AnyRecord) {
     .eq("email", email)
     .maybeSingle()
 
-  if (error) return { ok: false as const, response: jsonError(error.message, 500) }
+  if (error) return { ok: false as const, response: serverError(error, "Registration failed.") }
   if (existingProfile) return { ok: false as const, response: jsonError("An account with this email already exists.", 409) }
 
   return { ok: true as const, email, password, fullName, phone }
@@ -584,7 +641,7 @@ export async function handleRegisterRequestOtp(req: Request) {
 
     return NextResponse.json({ ok: true, otpRequired: true, expiresAt, expiresInMinutes: SIGNUP_OTP_EXPIRES_MINUTES, resendAfterSeconds: SIGNUP_OTP_RESEND_SECONDS })
   } catch (error) {
-    return jsonError(safeMessage(error, "Could not send verification code."), 500)
+    return serverError(error, "Could not send verification code.")
   }
 }
 
@@ -674,7 +731,7 @@ export async function handleRegisterVerify(req: Request) {
 
     return NextResponse.json({ ok: true })
   } catch (error) {
-    return jsonError(safeMessage(error, "Registration failed."), 500)
+    return serverError(error, "Registration failed.")
   }
 }
 
@@ -688,7 +745,9 @@ export async function handleCompleteProfile(req: Request) {
     const body = await req.json()
     const fullName = normalizedText(body.fullName ?? body.name)
     const phone = normalizedText(body.phone)
-    const email = normalizeEmail(body.email ?? auth.context.authUser.email)
+    // Bind the email to the verified auth identity — never let the client claim someone
+    // else's address (which would block the real owner and hijack their billing mail).
+    const email = normalizeEmail(auth.context.authUser.email ?? auth.context.appUser?.email)
 
     if (!fullName || !phone || !email) return jsonError("Full name, email, and phone are required.")
 
@@ -718,9 +777,17 @@ export async function handleSetupOrganization(req: Request) {
   try {
     const body = await req.json()
     const companyName = normalizedText(body.companyName ?? body.name)
-    const billingEmail = normalizeEmail(body.billingEmail ?? auth.context.appUser.email ?? auth.context.authUser.email)
+    // Fall back to the account email when the form leaves billing email blank (empty string, so `??` won't catch it).
+    const billingEmail = normalizeEmail(body.billingEmail) || normalizeEmail(auth.context.appUser.email ?? auth.context.authUser.email)
     const address = normalizedText(body.address)
-    if (!companyName || !billingEmail || !address) return jsonError("Company name, billing email, and office address are required.")
+
+    const missing = [
+      !companyName && "company name",
+      !billingEmail && "billing email",
+      !address && "office address",
+    ].filter((field): field is string => Boolean(field))
+    if (missing.length) return jsonError(`Please provide the ${formatList(missing)} before creating the organization.`)
+    if (!isValidEmail(billingEmail)) return jsonError("Enter a valid billing email address.")
 
     const admin = db()
     const { data: existingOpen, error: existingError } = await admin.from("memberships").select("id,status").eq("user_id", auth.context.appUser.id).in("status", ["pending", "active"]).limit(1).maybeSingle()
@@ -769,7 +836,12 @@ export async function handleSetupOrganization(req: Request) {
       designation: "Organization Owner",
       joining_date: null,
     }).select("*").single()
-    if (membershipError) throw new Error(membershipError.message)
+    if (membershipError) {
+      // Two concurrent setup requests can pass the existing-membership check above; the
+      // unique constraint is the backstop — surface it as a clean 409, not a 500.
+      if (isUniqueConstraintError(membershipError)) return jsonError("You already have an open membership.", 409)
+      throw new Error(membershipError.message)
+    }
 
     const { error: updateError } = await admin.from("app_users").update({ active_membership_id: membership.id }).eq("id", auth.context.appUser.id)
     if (updateError) throw new Error(updateError.message)
@@ -808,7 +880,10 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       const locPatch: AnyRecord = {}
 
       if (body.companyName ?? body.name) orgPatch.name = normalizedText(body.companyName ?? body.name)
-      if (body.billingEmail) orgPatch.billing_email = normalizeEmail(body.billingEmail)
+      if (body.billingEmail) {
+        if (!isValidEmail(body.billingEmail)) return jsonError("Enter a valid billing email address.")
+        orgPatch.billing_email = normalizeEmail(body.billingEmail)
+      }
       if (body.address) locPatch.address = normalizedText(body.address)
       if (body.timezone) locPatch.timezone = normalizedText(body.timezone)
       if (body.officeStartTime) locPatch.office_start_time = normalizedText(body.officeStartTime)
@@ -822,6 +897,7 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (body.requireLateReason !== undefined) locPatch.require_late_reason = Boolean(body.requireLateReason)
       if (body.paidSickLeavesPerYear !== undefined) locPatch.paid_sick_leaves_per_year = numberValue(body.paidSickLeavesPerYear, 0)
       if (body.paidCasualLeavesPerYear !== undefined) locPatch.paid_casual_leaves_per_year = numberValue(body.paidCasualLeavesPerYear, 0)
+      if (Array.isArray(body.scheduledBreaks)) locPatch.scheduled_breaks = sanitizeScheduledBreaks(body.scheduledBreaks)
 
       const admin = db()
       if (Object.keys(orgPatch).length > 0) {
@@ -951,6 +1027,9 @@ export async function handleMembershipAction(req: Request, membershipId: string)
     if (targetError) throw new Error(targetError.message)
     if (!target) return jsonError("Membership not found.", 404)
     if (!canManageTarget(auth.context, target)) return jsonError("You do not have permission to update this member.", 403)
+    // Approve/reject are join-request decisions. Without a pending-status guard a manager
+    // could reject an active employee (locking them out) or approve a deactivated one.
+    if ((action === "approve" || action === "reject") && target.status !== "pending") return jsonError("Only pending join requests can be approved or rejected.", 409)
 
     const patch: AnyRecord = {}
     const now = new Date().toISOString()
@@ -1255,6 +1334,9 @@ export async function handleAttendance(req: NextRequest) {
       const { data: original, error: readError } = await admin.from("attendance_records").select("*").eq("id", attendanceId).maybeSingle()
       if (readError) throw new Error(readError.message)
       if (!original) return jsonError("Attendance record not found.", 404)
+      // Tenant-scope: the admin client bypasses RLS, so a foreign attendance id must 404
+      // rather than be checkout-able / reviewable cross-tenant. Superadmins act platform-wide.
+      if (!auth.context.isSuperadmin && original.location_id !== auth.context.membership?.location_id) return jsonError("Attendance record not found.", 404)
 
       if (body.action === "checkout" || !body.action) {
         if (original.membership_id !== auth.context.membership?.id) return jsonError("You can only check out your own attendance.", 403)
@@ -1401,6 +1483,7 @@ export async function handleLeaveRequests(req: NextRequest) {
     const endDate = normalizedText(body.endDate || body.startDate)
     const leaveType = normalizedText(body.leaveType || "casual")
     if (!startDate || !endDate || !["sick", "casual"].includes(leaveType)) return jsonError("Valid leave type, start date, and end date are required.")
+    if (endDate < startDate) return jsonError("End date must be on or after the start date.")
 
     const days = dateDiffDays(startDate, endDate)
     const { data, error } = await db().from("leave_requests").insert({
@@ -1436,6 +1519,8 @@ export async function handleLeaveRequestAction(req: Request, requestId: string) 
     const { data: original, error: readError } = await admin.from(table).select("*").eq("id", requestId).maybeSingle()
     if (readError) throw new Error(readError.message)
     if (!original) return jsonError("Request not found.", 404)
+    // Terminal-state guard: a settled request must not be re-transitioned by a replayed PATCH.
+    if ((action === "approve" || action === "reject") && original.status !== "pending") return jsonError("This request has already been reviewed.", 409)
 
     const targetMembershipId = original[idColumn]
     const { data: targetMembership, error: targetError } = await admin.from("memberships").select("*").eq("id", targetMembershipId).maybeSingle()
@@ -1494,6 +1579,19 @@ export function serializeTask(row: AnyRecord, assignee?: AnyRecord | null, assig
   }
 }
 
+// The composer submits a membership id when a member is picked; older/free-text callers
+// send `assignedToName`. Resolve to a membership id (unique active-member name match),
+// falling back to null (unassigned / whole team) for "Workspace team", blanks, or ambiguity.
+async function resolveAssigneeMembershipId(locationId: string | null | undefined, body: AnyRecord): Promise<string | null> {
+  const explicit = body.assignedToMembershipId ?? body.assignedTo
+  if (isUuid(explicit)) return explicit
+  const name = normalizedText(body.assignedToName)
+  if (!name || name.toLowerCase() === "workspace team") return null
+  const members = await getMembershipsForLocation(locationId, ["active"])
+  const matches = members.filter((m: AnyRecord) => String(m.name ?? "").trim().toLowerCase() === name.toLowerCase())
+  return matches.length === 1 ? matches[0].id : null
+}
+
 export async function handleTasks(req: NextRequest) {
   const auth = await requireActiveContext()
   if (!auth.ok) return auth.response
@@ -1522,12 +1620,14 @@ export async function handleTasks(req: NextRequest) {
       status: normalizeTaskStatus(body.status),
       priority: normalizedText(body.priority) || "medium",
       deadline: normalizedText(body.deadline) || null,
-      assigned_to_membership_id: isUuid(body.assignedToMembershipId ?? body.assignedTo) ? (body.assignedToMembershipId ?? body.assignedTo) : null,
+      assigned_to_membership_id: await resolveAssigneeMembershipId(auth.context.membership?.location_id, body),
       assigned_by_membership_id: auth.context.membership?.id,
     }).select("*").single()
     if (error) throw new Error(error.message)
     await audit(auth.context, { action: "task.created", targetType: "task", targetId: data.id, after: data })
-    return NextResponse.json({ task: serializeTask(data) }, { status: 201 })
+    const members = await getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
+    const map = new Map<string, AnyRecord>(members.map((m: AnyRecord) => [m.id, m]))
+    return NextResponse.json({ task: serializeTask(data, map.get(data.assigned_to_membership_id), map.get(data.assigned_by_membership_id)) }, { status: 201 })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to process task."), 500)
   }
@@ -1563,13 +1663,15 @@ export async function handleTaskById(req: Request, taskId: string) {
     if (body.description !== undefined && auth.context.isManager) patch.description = normalizedText(body.description) || null
     if (body.priority !== undefined && auth.context.isManager) patch.priority = normalizedText(body.priority)
     if (body.deadline !== undefined && auth.context.isManager) patch.deadline = normalizedText(body.deadline) || null
-    if (body.assignedToMembershipId !== undefined && auth.context.isManager) patch.assigned_to_membership_id = isUuid(body.assignedToMembershipId) ? body.assignedToMembershipId : null
+    if ((body.assignedToMembershipId !== undefined || body.assignedToName !== undefined || body.assignedTo !== undefined) && auth.context.isManager) patch.assigned_to_membership_id = await resolveAssigneeMembershipId(auth.context.membership?.location_id, body)
     if (body.status !== undefined) patch.status = normalizeTaskStatus(body.status)
 
     const { data, error } = await admin.from("tasks").update(patch).eq("id", taskId).select("*").single()
     if (error) throw new Error(error.message)
     await audit(auth.context, { action: "task.updated", targetType: "task", targetId: data.id, before: original, after: data })
-    return NextResponse.json({ task: serializeTask(data) })
+    const members = await getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
+    const map = new Map<string, AnyRecord>(members.map((m: AnyRecord) => [m.id, m]))
+    return NextResponse.json({ task: serializeTask(data, map.get(data.assigned_to_membership_id), map.get(data.assigned_by_membership_id)) })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to update task."), 500)
   }
@@ -1656,8 +1758,16 @@ export async function handleMeetingById(req: Request, meetingId: string) {
 
     const body = await req.json()
     const patch: AnyRecord = {}
-    if (body.title !== undefined) patch.title = normalizedText(body.title)
-    if (body.date !== undefined || body.meetingDate !== undefined) patch.meeting_date = normalizedText(body.date ?? body.meetingDate)
+    if (body.title !== undefined) {
+      const title = normalizedText(body.title)
+      if (!title) return jsonError("Meeting title cannot be empty.")
+      patch.title = title
+    }
+    if (body.date !== undefined || body.meetingDate !== undefined) {
+      const meetingDate = normalizedText(body.date ?? body.meetingDate)
+      if (!meetingDate) return jsonError("Meeting date cannot be empty.")
+      patch.meeting_date = meetingDate
+    }
     if (body.startTime !== undefined) patch.start_time = normalizedText(body.startTime)
     if (body.endTime !== undefined) patch.end_time = normalizedText(body.endTime)
     if (body.description !== undefined) patch.description = normalizedText(body.description) || null
@@ -1700,7 +1810,14 @@ export async function handleNotices(req: NextRequest) {
       if (!auth.context.isManager) query = query.is("archived_at", null)
       const { data, error } = await query
       if (error) throw new Error(error.message)
-      return NextResponse.json({ notices: (data ?? []).map(serializeAnnouncement), announcements: (data ?? []).map(serializeAnnouncement) })
+      // Enforce department targeting on read: a "department" notice only reaches members of
+      // that department (managers see everything). Filter in JS to avoid PostgREST .or() injection.
+      let rows = (data ?? []) as AnyRecord[]
+      if (!auth.context.isManager) {
+        const dept = normalizedText(auth.context.membership?.department)
+        rows = rows.filter((row) => row.audience !== "department" || (dept && normalizedText(row.department) === dept))
+      }
+      return NextResponse.json({ notices: rows.map(serializeAnnouncement), announcements: rows.map(serializeAnnouncement) })
     }
 
     if (!auth.context.isManager) return jsonError("Only managers can create announcements.", 403)
@@ -1751,8 +1868,16 @@ export async function handleNoticeById(req: Request, noticeId: string) {
 
     const body = await req.json()
     const patch: AnyRecord = {}
-    if (body.title !== undefined) patch.title = normalizedText(body.title)
-    if (body.content !== undefined) patch.content = normalizedText(body.content)
+    if (body.title !== undefined) {
+      const title = normalizedText(body.title)
+      if (!title) return jsonError("Announcement title cannot be empty.")
+      patch.title = title
+    }
+    if (body.content !== undefined) {
+      const content = normalizedText(body.content)
+      if (!content) return jsonError("Announcement content cannot be empty.")
+      patch.content = content
+    }
     if (body.audience !== undefined) patch.audience = normalizedText(body.audience)
     if (body.department !== undefined) patch.department = normalizedText(body.department) || null
     if (body.isPinned !== undefined) patch.is_pinned = Boolean(body.isPinned)
@@ -1848,6 +1973,13 @@ export async function handleComplaints(req: Request) {
       const complaintId = normalizedText(body.complaintId ?? body.id)
       const status = normalizedText(body.status)
       if (!complaintId || !["reviewing", "resolved"].includes(status)) return jsonError("Complaint id and valid status are required.")
+      // Tenant-scope: admin client bypasses RLS, so confirm the complaint belongs to the
+      // reviewer's location before mutating (superadmins act platform-wide).
+      let scopeQuery = admin.from("complaints").select("id").eq("id", complaintId)
+      if (!auth.context.isSuperadmin) scopeQuery = scopeQuery.eq("location_id", auth.context.membership?.location_id)
+      const { data: scoped, error: scopeError } = await scopeQuery.maybeSingle()
+      if (scopeError) throw new Error(scopeError.message)
+      if (!scoped) return jsonError("Complaint not found.", 404)
       const patch: AnyRecord = { status, reviewed_by_membership_id: auth.context.membership?.id, reviewed_at: new Date().toISOString() }
       if (status === "resolved") {
         patch.resolved_at = new Date().toISOString()
@@ -1953,7 +2085,7 @@ export async function handleHolidayById(req: Request, holidayId: string) {
         return NextResponse.json({ holiday: serializeHoliday(data) })
       }
       const body = await req.json()
-      const patch = { holiday_date: normalizedText(body.date ?? body.holidayDate), title: normalizedText(body.title), note: normalizedText(body.note) || null }
+      const patch = { holiday_date: normalizedText(body.date ?? body.holidayDate) || original.holiday_date, title: normalizedText(body.title) || original.title, note: normalizedText(body.note) || null }
       const { data, error } = await admin.from("office_holidays").update(patch).eq("id", holidayId).select("*").single()
       if (error) throw new Error(error.message)
       await audit(auth.context, { action: "holiday.updated", targetType: "office_holiday", targetId: data.id, before: original, after: data })
@@ -2017,6 +2149,17 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
     const { data: request, error: readError } = await requestQuery.maybeSingle()
     if (readError) throw new Error(readError.message)
     if (!request) return jsonError("Holiday request not found.", 404)
+    // Fast terminal-state guard (clear error before doing any work).
+    if (request.status !== "pending") return jsonError("This holiday request has already been reviewed.", 409)
+
+    // Atomically claim the request (CAS on status=pending) BEFORE the side effect, so two
+    // concurrent double-click submits can't both insert the holiday — only the winner
+    // matches a row here; the loser gets 0 rows and stops.
+    const patch: AnyRecord = { status: decision, reviewed_by_membership_id: auth.context.membership?.id, reviewed_at: new Date().toISOString() }
+    if (decision === "rejected") patch.rejection_note = normalizedText(body.rejectionNote ?? body.note) || "Rejected by owner."
+    const { data, error } = await admin.from("holiday_change_requests").update(patch).eq("id", requestId).eq("status", "pending").select("*").maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data) return jsonError("This holiday request has already been reviewed.", 409)
 
     if (decision === "approved") {
       if (request.action === "create") {
@@ -2030,10 +2173,6 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
       }
     }
 
-    const patch: AnyRecord = { status: decision, reviewed_by_membership_id: auth.context.membership?.id, reviewed_at: new Date().toISOString() }
-    if (decision === "rejected") patch.rejection_note = normalizedText(body.rejectionNote ?? body.note) || "Rejected by owner."
-    const { data, error } = await admin.from("holiday_change_requests").update(patch).eq("id", requestId).select("*").single()
-    if (error) throw new Error(error.message)
     await audit(auth.context, { action: `holiday_request.${decision}`, targetType: "holiday_change_request", targetId: data.id, before: request, after: data })
     await markSourceNotificationsRead("holiday_change_request", data.id)
     return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) })
@@ -2090,8 +2229,9 @@ export async function handleNotificationById(_req: Request, notificationId: stri
   if (!auth.ok) return auth.response
 
   try {
-    const { data, error } = await db().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notificationId).eq("recipient_membership_id", auth.context.membership?.id).select("*").single()
+    const { data, error } = await db().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notificationId).eq("recipient_membership_id", auth.context.membership?.id).select("*").maybeSingle()
     if (error) throw new Error(error.message)
+    if (!data) return jsonError("Notification not found.", 404)
     return NextResponse.json({ notification: serializeNotification(data) })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to update notification."), 500)
@@ -2253,8 +2393,16 @@ export async function handleProfile(req: Request) {
     const userPatch: AnyRecord = {}
     const membershipPatch: AnyRecord = {}
 
-    if (body.fullName !== undefined || body.name !== undefined) userPatch.full_name = normalizedText(body.fullName ?? body.name)
-    if (body.phone !== undefined) userPatch.phone = normalizedText(body.phone)
+    if (body.fullName !== undefined || body.name !== undefined) {
+      const fullName = normalizedText(body.fullName ?? body.name)
+      if (!fullName) return jsonError("Full name cannot be empty.", 400)
+      userPatch.full_name = fullName
+    }
+    if (body.phone !== undefined) {
+      const phone = normalizedText(body.phone)
+      if (!phone) return jsonError("Phone number cannot be empty.", 400)
+      userPatch.phone = phone
+    }
     if (body.address !== undefined) membershipPatch.address = normalizedText(body.address) || null
     if (body.bloodGroup !== undefined || body.blood_group !== undefined) {
       const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group)
@@ -2355,8 +2503,9 @@ export async function handleEmployeeProfile(userId: string) {
 
   try {
     const admin = db()
-    let query = admin.from("memberships").select("*").eq("location_id", auth.context.membership?.location_id)
-    if (isUuid(userId)) query = query.or(`id.eq.${userId},user_id.eq.${userId}`)
+    // A non-UUID id previously skipped the id filter and returned an arbitrary member; reject it.
+    if (!isUuid(userId)) return jsonError("Employee not found.", 404)
+    const query = admin.from("memberships").select("*").eq("location_id", auth.context.membership?.location_id).or(`id.eq.${userId},user_id.eq.${userId}`)
     const { data: member, error } = await query.limit(1).maybeSingle()
     if (error) throw new Error(error.message)
     if (!member) return jsonError("Employee not found.", 404)
@@ -2609,7 +2758,8 @@ export async function handleDailyTracker(req: NextRequest) {
 
 type DayCorrectionPayload = {
   membershipId: string
-  correctionDate: string
+  workDate: string
+  correctionDate?: string
   dayStatus: string
   expectedWorkFraction: number
   workedFraction: number
@@ -2703,7 +2853,8 @@ export async function handlePerformanceCorrection(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({})) as Partial<DayCorrectionPayload>
     const membershipId = normalizedText(body.membershipId)
-    const correctionDate = normalizedText(body.correctionDate)
+    // The client sends `workDate`; keep `correctionDate` as a fallback for older payloads.
+    const correctionDate = normalizedText(body.workDate ?? body.correctionDate)
     const reason = normalizedText(body.reason)
     const dayStatus = normalizedText(body.dayStatus)
 

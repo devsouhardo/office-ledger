@@ -116,7 +116,7 @@ export default function BillingPage() {
     if (!billing) return null;
     return availablePlans.find((item) => item.code === selectedPlanCode) ?? billing.plan ?? availablePlans[0] ?? null;
   }, [availablePlans, billing, selectedPlanCode]);
-  const checkoutPostData = useMemo(() => JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_test_5m" }), [billing?.plan.code, selectedPlan?.code]);
+  const checkoutPostData = useMemo(() => JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_monthly" }), [billing?.plan.code, selectedPlan?.code]);
 
   useEffect(() => {
     setSiteOrigin(window.location.origin);
@@ -168,7 +168,7 @@ export default function BillingPage() {
       const response = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_test_5m" }),
+        body: JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_monthly" }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.data) throw new Error(data?.error || "Failed to start checkout.");
@@ -260,7 +260,7 @@ export default function BillingPage() {
           </div>
 
           <div className="grid gap-5 lg:grid-cols-[1.1fr_0.9fr]">
-            <SectionCard title="Workspace subscription" description="Sandbox payments are validated server-side before subscription status changes.">
+            <SectionCard title="Workspace subscription" description="Payments are validated server-side before subscription status changes.">
               <div className="space-y-4">
                 <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

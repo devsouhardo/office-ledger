@@ -4,7 +4,9 @@ import { createHmac } from "crypto"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows"
 import { normalizedText, isUuid, safeEqual, createPurgeToken, validatePurgeToken, hashPurgeToken } from "./purge-token"
+import { after } from "next/server"
 import { cleanupAuthUsers } from "./purge-auth-cleanup"
+import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron"
 import { purgePlatformStatusError } from "./purge-organization-rules"
 
 type AnyRecord = Record<string, any>
@@ -262,6 +264,17 @@ export async function handleSuperadminOverview() {
 
   try {
     const admin = db()
+    // Opportunistic self-heal: retry any auth-user deletions that failed during a prior org
+    // purge (the purge itself is synchronous — this is only a retry net). Runs AFTER the
+    // response via after(), so it never slows the dashboard and still completes on Vercel
+    // serverless (where a bare fire-and-forget promise would be frozen post-response) as well
+    // as on a long-running self-hosted Node server. Bounded + best-effort. Removes the need
+    // for a scheduled purge-cleanup cron on any host.
+    after(() =>
+      runPurgeAuthCleanupSweep(admin, { maxOrgs: 5 }).catch((error) => {
+        console.error("[superadmin] opportunistic purge cleanup failed", error)
+      }),
+    )
     const [
       orgs,
       users,
@@ -317,12 +330,20 @@ export async function handleSuperadminOrganizations(req: NextRequest) {
     const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 20), 100)
     const from = (page - 1) * pageSize
     const to = from + pageSize - 1
+    const hasBillingFilter = Boolean(billingStatus && billingStatus !== "all")
 
     let query = db().from("organizations").select("*", { count: "exact" }).order("created_at", { ascending: false })
-    if (search) query = query.or(`name.ilike.%${search}%,billing_email.ilike.%${search}%`)
+    if (search) {
+      // Strip PostgREST filter-grouping chars so a comma/paren in the term can't break .or() parsing (or inject filter syntax).
+      const safeSearch = search.replace(/[(),]/g, " ").trim()
+      if (safeSearch) query = query.or(`name.ilike.%${safeSearch}%,billing_email.ilike.%${safeSearch}%`)
+    }
     if (platformStatus && platformStatus !== "all") query = query.eq("platform_status", platformStatus)
 
-    const { data: rawRows, error, count } = await query.range(from, to)
+    // billingStatus is a computed field (effectiveStatus), so it must be applied AFTER
+    // serialization. When it is active we fetch the full matching set and paginate in JS —
+    // SQL .range() would slice before the filter and yield incomplete pages + wrong totals.
+    const { data: rawRows, error, count } = hasBillingFilter ? await query : await query.range(from, to)
     if (error) throw new Error(error.message)
     const rows = rawRows ?? []
     const orgIds = rows.map((row: AnyRecord) => row.id)
@@ -340,13 +361,16 @@ export async function handleSuperadminOrganizations(req: NextRequest) {
       subscription: subscriptionMap.get(row.id),
     }))
 
-    if (billingStatus && billingStatus !== "all") {
+    let totalItems = count ?? organizations.length
+    if (hasBillingFilter) {
       organizations = organizations.filter((org: AnyRecord) => org.subscription.effectiveStatus === billingStatus)
+      totalItems = organizations.length
+      organizations = organizations.slice(from, to + 1)
     }
 
     return NextResponse.json({
       organizations,
-      pagination: { page, pageSize, totalItems: count ?? organizations.length, totalPages: Math.max(1, Math.ceil((count ?? 0) / pageSize)) },
+      pagination: { page, pageSize, totalItems, totalPages: Math.max(1, Math.ceil(totalItems / pageSize)) },
     })
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Failed to load organizations.", 500)
@@ -620,6 +644,8 @@ export async function handleSuperadminProvision(req: NextRequest) {
       if (!isUuid(organizationId)) return jsonError("Select a valid organization first.", 400)
     } else if (!organizationName || !billingEmail) {
       return jsonError("Organization name and billing email are required when creating a new organization.", 400)
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingEmail)) {
+      return jsonError("Enter a valid billing email address.", 400)
     }
 
     const admin = db()
