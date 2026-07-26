@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
+import { clearUserRecordsCache } from "@/server/services/user-records"
 
 // Behind the Dokploy/Traefik proxy `request.url` resolves to the container's own
 // origin (http://localhost:3000), so `new URL(path, request.url)` sends OAuth users
@@ -63,6 +64,7 @@ async function ensureAppUser(user: any) {
     .single()
 
   if (error) throw new Error(error.message)
+  clearUserRecordsCache()
   return data
 }
 

@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
+import { getVerifiedAuthUser } from "./auth-user"
 import type { Database } from "./database.types"
 import { getSupabaseServerEnv } from "./env"
 
@@ -22,9 +23,9 @@ export async function updateSupabaseSession(request: NextRequest) {
     },
   })
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  // Verified locally against the project JWKS — expired sessions are still refreshed,
+  // so `setAll` above keeps rotating the cookies onto `response`.
+  const user = await getVerifiedAuthUser(supabase)
 
   return { response, supabase, user }
 }

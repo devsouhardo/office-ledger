@@ -2,6 +2,8 @@ import { createHmac, randomInt, timingSafeEqual } from "node:crypto"
 import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
+import { getVerifiedAuthUser } from "@/lib/supabase/auth-user"
+import { clearUserRecordsCache, loadUserRecords } from "@/server/services/user-records"
 import type { AppSession } from "@/lib/use-app-session"
 import { sendSignupOtpEmail, sendWelcomeEmail } from "@/server/services/email/workflows"
 import { ensureOfficeNetworkForCheckIn, getOfficeNetworkStatus, logCheckInAttempt } from "@/server/services/office-network"
@@ -178,61 +180,14 @@ function canManageTarget(context: DomainContext, target: AnyRecord) {
 export async function requireContext(options: { allowPending?: boolean } = {}): Promise<any> {
   try {
     const supabase = await createSupabaseServerClient()
-    const { data: { user }, error } = await supabase.auth.getUser()
+    const user = await getVerifiedAuthUser(supabase)
 
-    if (error || !user) return { ok: false, response: jsonError("Please sign in to continue.", 401) }
+    if (!user) return { ok: false, response: jsonError("Please sign in to continue.", 401) }
 
-    const admin = db()
-    const { data: appUser, error: appError } = await admin
-      .from("app_users")
-      .select("*")
-      .eq("auth_user_id", user.id)
-      .maybeSingle()
+    const loaded = await loadUserRecords(user.id, Boolean(options.allowPending))
+    if (!loaded.ok) return { ok: false, response: jsonError(loaded.error, 500) }
 
-    if (appError) return { ok: false, response: jsonError(appError.message, 500) }
-
-    let membership: AnyRecord | null = null
-
-    if (appUser?.active_membership_id) {
-      const { data, error: membershipError } = await admin
-        .from("memberships")
-        .select("*")
-        .eq("id", appUser.active_membership_id)
-        .maybeSingle()
-
-      if (membershipError) return { ok: false, response: jsonError(membershipError.message, 500) }
-      membership = data
-    }
-
-    if (!membership && appUser?.id) {
-      const statuses = options.allowPending ? ["active", "pending", "rejected", "deactivated"] : ["active"]
-      const { data, error: membershipError } = await admin
-        .from("memberships")
-        .select("*")
-        .eq("user_id", appUser.id)
-        .in("status", statuses)
-        .order("updated_at", { ascending: false })
-        .limit(1)
-        .maybeSingle()
-
-      if (membershipError) return { ok: false, response: jsonError(membershipError.message, 500) }
-      membership = data
-    }
-
-    // Organization and location lookups depend only on membership and not on each
-    // other, so run them concurrently to save a round-trip on every request.
-    const [orgRes, locRes] = await Promise.all([
-      membership?.organization_id
-        ? admin.from("organizations").select("*").eq("id", membership.organization_id).maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
-      membership?.location_id
-        ? admin.from("locations").select("*").eq("id", membership.location_id).maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
-    ])
-    if (orgRes.error) return { ok: false, response: jsonError(orgRes.error.message, 500) }
-    if (locRes.error) return { ok: false, response: jsonError(locRes.error.message, 500) }
-    const organization: AnyRecord | null = orgRes.data
-    const location: AnyRecord | null = locRes.data
+    const { appUser, membership, organization, location } = loaded.records
 
     const isSuperadmin = appUser?.system_role === "superadmin"
     const owner = Boolean(membership?.is_owner)
@@ -733,6 +688,7 @@ export async function handleRegisterVerify(req: Request) {
       .select("*")
       .single()
     if (profileError) throw new Error(profileError.message)
+    clearUserRecordsCache()
 
     await sendWelcomeEmail({ userId: appUser.id, email: payload.email, name: payload.fullName }).catch(() => null)
 
@@ -769,6 +725,7 @@ export async function handleCompleteProfile(req: Request) {
 
     const { error } = await db().from("app_users").upsert(payload, { onConflict: "auth_user_id" })
     if (error) throw new Error(error.message)
+    clearUserRecordsCache()
 
     return NextResponse.json({ ok: true })
   } catch (error) {
@@ -857,6 +814,7 @@ export async function handleSetupOrganization(req: Request) {
 
     const { error: updateError } = await admin.from("app_users").update({ active_membership_id: membership.id }).eq("id", auth.context.appUser.id)
     if (updateError) throw new Error(updateError.message)
+    clearUserRecordsCache()
 
     const nextContext: DomainContext = { ...auth.context, appUser: auth.context.appUser, membership, organization, location, isManager: true, isOwner: true, role: "manager" }
     await audit(nextContext, { action: "organization.created", targetType: "organization", targetId: organization.id, after: organization })
@@ -1017,6 +975,7 @@ export async function handleJoinWorkspace(req: Request) {
       }
       throw new Error(membershipError.message)
     }
+    clearUserRecordsCache()
 
     const managerIds = await managerMembershipIds(location.id)
     await notifyMembers({ ...auth.context, membership, organization, location, role: "onboarding" }, managerIds, { title: "New join request", message: `${auth.context.appUser.full_name} requested access.`, sourceType: "membership", sourceId: membership.id, href: "/inbox" })
@@ -1104,6 +1063,8 @@ export async function handleMembershipAction(req: Request, membershipId: string)
 
     if (updated.status === "active") await admin.from("app_users").update({ active_membership_id: updated.id }).eq("id", updated.user_id)
     if (["rejected", "deactivated"].includes(updated.status)) await admin.from("app_users").update({ active_membership_id: null }).eq("id", updated.user_id).eq("active_membership_id", updated.id)
+    // Role/status/owner changes land here — the target user's cached context must go.
+    clearUserRecordsCache()
 
     await audit(auth.context, { action: `membership.${action || "updated"}`, targetType: "membership", targetId: updated.id, before: target, after: updated, note: normalizedText(body.reviewNote ?? body.note) })
     await markSourceNotificationsRead("membership", updated.id)
@@ -2449,6 +2410,7 @@ export async function handleProfile(req: Request) {
       await audit({ ...auth.context, membership }, { action: "profile.employee_details_updated", targetType: "membership", targetId: membership.id, after: membershipPatch })
     }
 
+    clearUserRecordsCache()
     return NextResponse.json({ user, membership: serializeMembership(membership, user) })
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to update profile."), 500)

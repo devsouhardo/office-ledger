@@ -8,6 +8,7 @@ import { after } from "next/server"
 import { cleanupAuthUsers } from "./purge-auth-cleanup"
 import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron"
 import { purgePlatformStatusError } from "./purge-organization-rules"
+import { clearUserRecordsCache } from "./user-records"
 
 type AnyRecord = Record<string, any>
 
@@ -768,6 +769,7 @@ export async function handleSuperadminProvision(req: NextRequest) {
         .update({ active_membership_id: membershipRow.id })
         .eq("id", profile.id)
       if (activeMembershipError) throw new Error(activeMembershipError.message)
+      clearUserRecordsCache()
     } catch (error) {
       // Supabase builders are thenable but not Promise instances — don't chain .catch().
       try { await admin.auth.admin.deleteUser(authUserId) } catch { /* best-effort rollback */ }
@@ -783,6 +785,7 @@ export async function handleSuperadminProvision(req: NextRequest) {
       if (organizationMode === "new" && organization?.id) {
         try { await admin.from("organizations").delete().eq("id", organization.id) } catch { /* best-effort rollback */ }
       }
+      clearUserRecordsCache()
       throw error
     }
 
@@ -926,6 +929,9 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
 
     const { data: result, error: rpcError } = await db()
       .rpc("purge_organization", { p_org_id: organizationId })
+
+    // The purge deletes memberships/app_users wholesale, so nothing cached survives it.
+    clearUserRecordsCache()
 
     if (rpcError) {
       await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash)

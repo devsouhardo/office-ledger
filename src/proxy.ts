@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { updateSupabaseSession } from "@/lib/supabase/middleware"
+import { loadUserRecords } from "@/server/services/user-records"
 
 const publicPrefixes = ["/", "/login", "/register", "/auth/callback"]
 const superadminPrefixes = ["/superadmin", "/superadmin-dashboard"]
@@ -33,21 +33,6 @@ function isPrefetchRequest(request: NextRequest) {
   )
 }
 
-async function getProfileAndMembership(userId: string) {
-  const client = createSupabaseAdminClient() as any
-  const { data: appUser } = await client.from("app_users").select("*").eq("auth_user_id", userId).maybeSingle()
-  let membership = null
-  if (appUser?.active_membership_id) {
-    const result = await client.from("memberships").select("*").eq("id", appUser.active_membership_id).maybeSingle()
-    membership = result.data
-  }
-  if (!membership && appUser?.id) {
-    const result = await client.from("memberships").select("*").eq("user_id", appUser.id).in("status", ["active", "pending"]).order("updated_at", { ascending: false }).limit(1).maybeSingle()
-    membership = result.data
-  }
-  return { appUser, membership }
-}
-
 export default async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname
   const { response, user } = await updateSupabaseSession(request)
@@ -66,7 +51,11 @@ export default async function proxy(request: NextRequest) {
   // and redirects correctly, and route handlers enforce authorization regardless.
   if (isPrefetchRequest(request)) return response
 
-  const { appUser, membership } = await getProfileAndMembership(user.id)
+  // Shares the cached lookup with the route handlers, so a navigation plus the API
+  // calls it triggers derive this once instead of a dozen times.
+  const loaded = await loadUserRecords(user.id, true)
+  if (!loaded.ok) return response
+  const { appUser, membership } = loaded.records
   const completeProfile = Boolean(appUser?.full_name && appUser?.phone)
   const isSuperadmin = appUser?.system_role === "superadmin"
   const hasActiveMembership = Boolean(membership?.status === "active") || isSuperadmin

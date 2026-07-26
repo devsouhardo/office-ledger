@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
+import { loadUserRecords } from "@/server/services/user-records"
 
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}))
@@ -18,37 +18,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: error?.message ?? "Could not sync the Supabase session." }, { status: 401 })
   }
 
-  const admin = createSupabaseAdminClient() as any
-  const { data: appUser, error: appUserError } = await admin
-    .from("app_users")
-    .select("*")
-    .eq("auth_user_id", data.user.id)
-    .maybeSingle()
-
-  if (appUserError) {
-    return NextResponse.json({ error: appUserError.message }, { status: 500 })
-  }
-
-  let membership = null
-  if (appUser?.active_membership_id) {
-    const result = await admin.from("memberships").select("*").eq("id", appUser.active_membership_id).maybeSingle()
-    if (result.error) return NextResponse.json({ error: result.error.message }, { status: 500 })
-    membership = result.data
-  }
-
-  if (!membership && appUser?.id) {
-    const result = await admin
-      .from("memberships")
-      .select("*")
-      .eq("user_id", appUser.id)
-      .in("status", ["active", "pending"])
-      .order("updated_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-
-    if (result.error) return NextResponse.json({ error: result.error.message }, { status: 500 })
-    membership = result.data
-  }
+  const loaded = await loadUserRecords(data.user.id, true)
+  if (!loaded.ok) return NextResponse.json({ error: loaded.error }, { status: 500 })
+  const { appUser, membership } = loaded.records
 
   const isSuperadmin = appUser?.system_role === "superadmin"
   const role = isSuperadmin ? "superadmin" : membership?.status === "active" ? membership.role : "onboarding"
