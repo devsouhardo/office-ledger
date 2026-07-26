@@ -2,6 +2,14 @@ import { NextResponse, type NextRequest } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 
+// Behind the Dokploy/Traefik proxy `request.url` resolves to the container's own
+// origin (http://localhost:3000), so `new URL(path, request.url)` sends OAuth users
+// to a dead localhost URL. A relative Location is resolved by the browser against
+// the URL it actually requested, so it is correct on any host.
+function redirectTo(path: string) {
+  return new NextResponse(null, { status: 307, headers: { location: path } })
+}
+
 function dashboardTarget(appUser: any, membership: any) {
   if (!appUser?.full_name || !appUser?.phone) return "/complete-profile"
   if (appUser.system_role === "superadmin") return "/superadmin"
@@ -88,25 +96,25 @@ export async function GET(request: NextRequest) {
   const supabase = await createSupabaseServerClient()
 
   if (oauthError) {
-    return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(oauthError)}`, request.url))
+    return redirectTo(`/login?error=${encodeURIComponent(oauthError)}`)
   }
 
   if (code) {
     const { error } = await supabase.auth.exchangeCodeForSession(code)
     if (error) {
-      return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(error.message)}`, request.url))
+      return redirectTo(`/login?error=${encodeURIComponent(error.message)}`)
     }
   }
 
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.redirect(new URL("/login", request.url))
+  if (!user) return redirectTo("/login")
 
   try {
     const appUser = await ensureAppUser(user)
     const membership = await getMembership(appUser)
-    return NextResponse.redirect(new URL(dashboardTarget(appUser, membership), request.url))
+    return redirectTo(dashboardTarget(appUser, membership))
   } catch (error) {
     const message = error instanceof Error ? error.message : "Google sign in failed."
-    return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(message)}`, request.url))
+    return redirectTo(`/login?error=${encodeURIComponent(message)}`)
   }
 }

@@ -39,6 +39,16 @@ test.describe("public access & auth gating", () => {
     expect([401, 403]).toContain(write.status())
   })
 
+  // Regression: absolute redirects built from request.url leak the container's
+  // localhost origin behind a reverse proxy, so OAuth users land on localhost:3000.
+  test("auth redirects use host-relative Location headers", async ({ request }) => {
+    for (const route of ["/auth/callback", "/api/auth/error"]) {
+      const response = await request.get(route, { maxRedirects: 0 })
+      expect(response.status()).toBe(307)
+      expect(response.headers().location, `${route} must redirect host-relative`).toMatch(/^\/login/)
+    }
+  })
+
   test("preview-email dev route is not exposed as HTML content leak", async ({ request }) => {
     const response = await request.get("/api/preview-email")
     expect(response.status()).not.toBe(500)
