@@ -75,7 +75,7 @@ type HeaderNotificationItem = {
   sourceId?: string | null;
   createdAt: string;
 };
-type BillingAccessState = {
+export type BillingAccessState = {
   status: string;
   effectiveStatus?: string;
   isActive: boolean;
@@ -388,7 +388,13 @@ function useHeaderDropdownA11y(
   }, [open, setOpen, containerRef, panelRef, triggerRef]);
 }
 
-export default function AppShell({ children }: { children: React.ReactNode }) {
+export default function AppShell({
+  children,
+  initialBillingAccess = null,
+}: {
+  children: React.ReactNode;
+  initialBillingAccess?: BillingAccessState | null;
+}) {
 
   const pathname = usePathname();
   const router = useRouter();
@@ -407,8 +413,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [noticeDropdownOpen, setNoticeDropdownOpen] = useState(false);
   const [sessionLifecycleAccepted, setSessionLifecycleAccepted] = useState(false);
   const [syncError, setSyncError] = useState(false);
-  const [billingAccess, setBillingAccess] = useState<BillingAccessState | null>(null);
+  const [billingAccess, setBillingAccess] = useState<BillingAccessState | null>(initialBillingAccess);
   const [billingAccessLoading, setBillingAccessLoading] = useState(false);
+  // Server-rendered billing access for this page load; consumed once so the gate does
+  // not spend a round trip re-asking for what the layout already resolved.
+  const pendingBillingAccessRef = useRef(initialBillingAccess);
   const notificationDropdownRef = useRef<HTMLDivElement>(null);
   const noticeDropdownRef = useRef<HTMLDivElement>(null);
   const notificationTriggerRef = useRef<HTMLButtonElement>(null);
@@ -427,6 +436,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const currentMembershipId = session?.user?.activeMembershipId;
   const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
   const requiresWorkspaceSetup = status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
+  // The shell reads sessionStorage/localStorage while rendering, which the server
+  // cannot see. Now that the layout hands down a session, the server would render the
+  // signed-in shell and the first client render would disagree with it — so hold the
+  // skeleton for one render and let the effects below settle the client-only state.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
   const hasAcceptedSession = status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
   const requiresBillingGate = status === "authenticated" && role !== "superadmin" && hasActiveMembership;
   const platformSuspended = billingAccess?.platformStatus === "suspended" || billingAccess?.effectiveStatus === "suspended";
@@ -476,6 +491,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!requiresBillingGate || !hasAcceptedSession) {
       setBillingAccess(null);
+      setBillingAccessLoading(false);
+      return;
+    }
+
+    const seeded = pendingBillingAccessRef.current;
+    if (seeded) {
+      pendingBillingAccessRef.current = null;
+      setBillingAccess(seeded);
       setBillingAccessLoading(false);
       return;
     }
@@ -760,7 +783,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (isPublicRoute) return <>{children}</>;
 
-  if (status === "loading" || !hasAcceptedSession || (status === "authenticated" && hasActiveMembership && !role)) {
+  if (!mounted || status === "loading" || !hasAcceptedSession || (status === "authenticated" && hasActiveMembership && !role)) {
     return (
       <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
         <aside className="fixed inset-y-0 left-0 z-30 hidden h-dvh w-[var(--sidebar-width)] border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] text-[var(--color-sidebar-foreground)] lg:flex lg:flex-col">
