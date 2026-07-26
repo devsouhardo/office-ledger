@@ -8,9 +8,7 @@ import { PageContainer, PageHeader, SectionCard, StatCard } from "@/components/a
 import { getJson } from "@/components/dashboard/superadmin/org-types";
 import { Button } from "@/components/ui/button";
 
-export type SuperadminConsoleSection = "overview";
-
-export default function SuperadminManagerConsole({}: { section?: SuperadminConsoleSection } = {}) {
+export default function SuperadminManagerConsole() {
   const [overview, setOverview] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");

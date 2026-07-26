@@ -240,7 +240,7 @@ export async function requireActiveContext() {
       response: jsonError("Complete your profile before continuing.", 403),
     };
   if (auth.context.isSuperadmin) return auth;
-  if (!auth.context.membership || auth.context.membership.status !== "active")
+  if (auth.context.membership?.status !== "active")
     return {
       ok: false as const,
       response: jsonError(
@@ -3107,19 +3107,17 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
 
     if (decision === "approved") {
       if (request.action === "create") {
-        await admin
-          .from("office_holidays")
-          .insert({
-            organization_id: request.organization_id,
-            location_id: request.location_id,
-            holiday_date: request.requested_date,
-            title: request.requested_title,
-            note: request.requested_note,
-            created_by_membership_id: request.requested_by_membership_id,
-            approved_by_membership_id: auth.context.membership?.id,
-            approved_at: new Date().toISOString(),
-            is_active: true,
-          });
+        await admin.from("office_holidays").insert({
+          organization_id: request.organization_id,
+          location_id: request.location_id,
+          holiday_date: request.requested_date,
+          title: request.requested_title,
+          note: request.requested_note,
+          created_by_membership_id: request.requested_by_membership_id,
+          approved_by_membership_id: auth.context.membership?.id,
+          approved_at: new Date().toISOString(),
+          is_active: true,
+        });
       }
       if (request.action === "edit" && request.holiday_id) {
         await admin

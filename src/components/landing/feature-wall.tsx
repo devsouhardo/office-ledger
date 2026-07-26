@@ -170,6 +170,7 @@ function LeaveApprovalDemo() {
                     <svg
                       viewBox="0 0 24 24"
                       className="h-3.5 w-3.5"
+                      aria-hidden="true"
                       fill="none"
                       stroke="currentColor"
                       strokeWidth="3.5"

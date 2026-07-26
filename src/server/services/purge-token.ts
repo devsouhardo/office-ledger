@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const PURGE_CONFIRM_TTL_SECONDS = 300; // 5 minutes
 

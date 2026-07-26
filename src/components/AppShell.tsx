@@ -329,6 +329,7 @@ function SidebarContent({
           <Tooltip delayDuration={0}>
             <TooltipTrigger asChild>
               <button
+                type="button"
                 onClick={onLogout}
                 aria-label="Sign out"
                 className="flex h-8 w-full items-center justify-center rounded-md text-[var(--color-sidebar-foreground)] transition-colors hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-foreground)]"

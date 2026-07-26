@@ -227,7 +227,9 @@ const serverSnapshot = normalizeSnapshot(buildSeedSnapshot());
 let cachedSnapshot = serverSnapshot;
 
 function emitChange() {
-  listeners.forEach((listener) => listener());
+  listeners.forEach((listener) => {
+    listener();
+  });
 }
 
 function subscribe(listener: () => void) {

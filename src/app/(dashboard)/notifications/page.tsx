@@ -294,6 +294,7 @@ export default function NotificationsPage() {
         icon={Bell}
         className="overflow-hidden"
         action={
+          // biome-ignore lint/a11y/useSemanticElements: a labelled group of toggle buttons, not a form field set
           <div
             className="inline-flex rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/40 p-0.5"
             role="group"

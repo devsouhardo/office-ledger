@@ -48,6 +48,7 @@ function createMockAdmin(tasks: StoreRow[]) {
           limit() {
             return Promise.resolve({ data: filtered(), error: null });
           },
+          // biome-ignore lint/suspicious/noThenProperty: mocks Supabase PostgrestBuilder, which is intentionally thenable
           then(resolve: (v: unknown) => void, reject?: (e: unknown) => void) {
             return Promise.resolve({ data: filtered(), error: null }).then(resolve, reject);
           },

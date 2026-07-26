@@ -240,7 +240,7 @@ function DrawnCheck({ className }: { className?: string }) {
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
-      aria-hidden
+      aria-hidden="true"
     >
       <path d="M5 12.5l4.5 4.5L19 7" pathLength={1} className="animate-draw-check" />
     </svg>

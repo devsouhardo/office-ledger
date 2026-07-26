@@ -628,7 +628,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
 
 function redirectToBilling(req: NextRequest, params: Record<string, string>) {
   const url = new URL("/billing", getSiteUrl(req));
-  Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
   return NextResponse.redirect(url, { status: 303 });
 }
 

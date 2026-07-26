@@ -214,17 +214,15 @@ export async function seedEmployee(
     authUser = data.user;
   }
   if (account.email !== EMPLOYEE.email) {
-    const { error } = await db
-      .from("app_users")
-      .upsert(
-        {
-          auth_user_id: authUser!.id,
-          full_name: account.name,
-          email: account.email,
-          phone: account.phone,
-        },
-        { onConflict: "auth_user_id" },
-      );
+    const { error } = await db.from("app_users").upsert(
+      {
+        auth_user_id: authUser!.id,
+        full_name: account.name,
+        email: account.email,
+        phone: account.phone,
+      },
+      { onConflict: "auth_user_id" },
+    );
     if (error) throw new Error(error.message);
   }
 }

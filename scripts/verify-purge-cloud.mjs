@@ -4,9 +4,9 @@
  * Usage: pnpm dev (separate terminal) then pnpm tsx scripts/verify-purge-cloud.mjs
  */
 
+import { createHmac, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { createHmac, randomUUID } from "crypto";
-import { readFileSync } from "fs";
 
 const ORG_NAME = "PURGE-TEST-VERIFY";
 const MEMBER_EMAIL = "purge-member-test@example.com";

@@ -1,4 +1,4 @@
-import { createHmac } from "crypto";
+import { createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { after, type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -249,7 +249,7 @@ async function trySendSubscriptionCancellationEmail(input: {
 
 async function countByOrg(table: string, organizationIds: string[]) {
   const result = new Map<string, number>();
-  organizationIds.forEach((id) => result.set(id, 0));
+  for (const id of organizationIds) result.set(id, 0);
   if (organizationIds.length === 0) return result;
 
   const { data, error } = await db()

@@ -89,7 +89,7 @@ export async function requireActiveMembership() {
   const result = await requireCompletedProfile();
   if (!result.ok) return result;
 
-  if (!result.context.membership || result.context.membership.status !== "active") {
+  if (result.context.membership?.status !== "active") {
     return {
       ok: false as const,
       status: 403,

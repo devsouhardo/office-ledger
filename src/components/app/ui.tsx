@@ -658,6 +658,7 @@ export function FilterField({
   className?: string;
 }) {
   return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in as children
     <label
       className={cn(
         "flex flex-col gap-1.5",

@@ -82,7 +82,9 @@ export function AutoCursor({ steps, active = true }: { steps: CursorStep[]; acti
       timers.forEach(clearTimeout);
       // Stop any in-flight glides so they don't keep driving motion values
       // (and holding a reference to this unmounted component) until they finish.
-      anims.forEach((a) => a.stop());
+      anims.forEach((a) => {
+        a.stop();
+      });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reduce, active, steps.length]);

@@ -533,7 +533,7 @@ function CreateWorkspaceDemo() {
         <DemoTag tone="dark" className="ml-auto" />
       </div>
 
-      <label className="mb-1.5 block text-xs font-medium text-white/55">Workspace name</label>
+      <div className="mb-1.5 block text-xs font-medium text-white/55">Workspace name</div>
       <div className="flex items-center rounded-lg border border-white/15 bg-white/5 px-3 py-2.5 text-sm text-white">
         {WS_NAME.slice(0, n)}
         {!reduce && phase === "typing" && n < WS_NAME.length && (
@@ -556,6 +556,7 @@ function CreateWorkspaceDemo() {
           <svg
             viewBox="0 0 24 24"
             className="h-4 w-4"
+            aria-hidden="true"
             fill="none"
             stroke="currentColor"
             strokeWidth="3.5"

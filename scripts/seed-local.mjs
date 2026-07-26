@@ -12,9 +12,9 @@
  *   - .env.local pointing to local Supabase
  */
 
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { execSync } from "child_process";
-import { readFileSync } from "fs";
 
 // --- Load .env.local ---
 function loadEnv() {

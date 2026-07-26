@@ -189,7 +189,9 @@ export function ShaderBg({ className }: { className?: string }) {
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
-      cleanups.forEach((fn) => fn());
+      cleanups.forEach((fn) => {
+        fn();
+      });
     };
   }, [reduce]);
 

@@ -89,7 +89,6 @@ function MasterchartTable({
             <tr
               key={row.membershipId ?? row.userId}
               tabIndex={0}
-              role="button"
               onClick={() => onOpenEmployee(row.membershipId ?? row.userId)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {

@@ -40,6 +40,7 @@ function createMockAdmin(options: {
       },
       limit() {
         return {
+          // biome-ignore lint/suspicious/noThenProperty: mocks Supabase PostgrestBuilder, which is intentionally thenable
           then(resolve: (v: unknown) => void) {
             const rows = [...taskStore.values()].filter((t) =>
               state.statusIn ? state.statusIn.includes(t.status) : true,

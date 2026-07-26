@@ -229,6 +229,7 @@ export function EmployeeWorkdayCard() {
                 animate={started ? { opacity: 1, x: 0 } : undefined}
                 transition={{ duration: 0.35, ease: EASE_EXPO, delay: reduce ? 0 : 0.15 + i * 0.1 }}
               >
+                {/* biome-ignore lint/a11y/useSemanticElements: ARIA APG custom checkbox — a native input cannot carry this animated mark */}
                 <button
                   type="button"
                   role="checkbox"
@@ -403,6 +404,7 @@ export function AnalyticsBoard() {
             return (
               <button
                 key={s.key}
+                type="button"
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setActive(s.key)}

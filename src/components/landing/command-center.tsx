@@ -61,6 +61,7 @@ export function CommandCenter({ booted }: { booted: boolean }) {
             {(["manager", "employee"] as const).map((r) => (
               <button
                 key={r}
+                type="button"
                 role="tab"
                 aria-selected={role === r}
                 onClick={() => setRole(r)}
