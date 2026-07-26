@@ -1,3 +1,3 @@
-import { handleBillingSubscription } from "@/server/services/billing"
+import { handleBillingSubscription } from "@/server/services/billing";
 
-export const GET = handleBillingSubscription
+export const GET = handleBillingSubscription;

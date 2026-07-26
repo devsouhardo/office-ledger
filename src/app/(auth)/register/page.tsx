@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { AuthLayout } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,7 +34,9 @@ function RegisterPageContent() {
     if (!response.ok) throw new Error(data.error || "Could not send verification code.");
     setStep("otp");
     setOtp("");
-    setMessage(`We sent a 6 digit verification code to ${form.email}. It is valid for ${Number(data.expiresInMinutes ?? 3)} minutes.`);
+    setMessage(
+      `We sent a 6 digit verification code to ${form.email}. It is valid for ${Number(data.expiresInMinutes ?? 3)} minutes.`,
+    );
     setResendIn(Number(data.resendAfterSeconds ?? 60));
   };
 
@@ -55,7 +57,10 @@ function RegisterPageContent() {
         body: JSON.stringify({ ...form, otp }),
       });
       const data = await response.json();
-      if (!response.ok) { setError(data.error || "Something went wrong."); return; }
+      if (!response.ok) {
+        setError(data.error || "Something went wrong.");
+        return;
+      }
       router.push("/login?registered=true");
     } catch (error) {
       setError(error instanceof Error ? error.message : "Failed to connect to server.");
@@ -84,7 +89,10 @@ function RegisterPageContent() {
       footer={
         <p>
           Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-[var(--color-primary-text)] hover:underline">
+          <Link
+            href="/login"
+            className="font-semibold text-[var(--color-primary-text)] hover:underline"
+          >
             Sign in
           </Link>
         </p>
@@ -158,16 +166,18 @@ function RegisterPageContent() {
           </div>
         ) : null}
 
-        {message ? (
-          <p className="text-sm text-[var(--color-success-text)]">{message}</p>
-        ) : null}
+        {message ? <p className="text-sm text-[var(--color-success-text)]">{message}</p> : null}
 
-        {error ? (
-          <p className="text-sm text-[var(--color-danger-text)]">{error}</p>
-        ) : null}
+        {error ? <p className="text-sm text-[var(--color-danger-text)]">{error}</p> : null}
 
         <Button type="submit" className="w-full" disabled={loading}>
-          {loading ? (step === "otp" ? "Verifying..." : "Sending code...") : step === "otp" ? "Verify and create account" : "Send verification code"}
+          {loading
+            ? step === "otp"
+              ? "Verifying..."
+              : "Sending code..."
+            : step === "otp"
+              ? "Verify and create account"
+              : "Send verification code"}
         </Button>
         {step === "otp" ? (
           <div className="flex items-center justify-between text-sm text-[var(--color-muted-foreground)]">

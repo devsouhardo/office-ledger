@@ -1,19 +1,30 @@
-import { NextResponse, type NextRequest } from "next/server"
-import { updateSupabaseSession } from "@/lib/supabase/middleware"
-import { loadUserRecords } from "@/server/services/user-records"
+import { type NextRequest, NextResponse } from "next/server";
+import { updateSupabaseSession } from "@/lib/supabase/middleware";
+import { loadUserRecords } from "@/server/services/user-records";
 
-const publicPrefixes = ["/", "/login", "/register", "/auth/callback"]
-const superadminPrefixes = ["/superadmin", "/superadmin-dashboard"]
-const authPages = ["/login", "/register"]
-const employeeBlocked = ["/manager-dashboard", "/employees", "/employee-masterchart", "/attendance-tracker", "/daily-tracker", "/inbox", "/settings", "/eod-summary", "/summary", "/performance-index"]
-const publicAssetExtension = /\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt|xml|json|webmanifest)$/i
+const publicPrefixes = ["/", "/login", "/register", "/auth/callback"];
+const superadminPrefixes = ["/superadmin", "/superadmin-dashboard"];
+const authPages = ["/login", "/register"];
+const employeeBlocked = [
+  "/manager-dashboard",
+  "/employees",
+  "/employee-masterchart",
+  "/attendance-tracker",
+  "/daily-tracker",
+  "/inbox",
+  "/settings",
+  "/eod-summary",
+  "/summary",
+  "/performance-index",
+];
+const publicAssetExtension = /\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt|xml|json|webmanifest)$/i;
 
 function startsWithAny(pathname: string, prefixes: string[]) {
-  return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+  return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
 function isPublicAsset(pathname: string) {
-  return publicAssetExtension.test(pathname)
+  return publicAssetExtension.test(pathname);
 }
 
 // updateSupabaseSession may rotate the Supabase auth cookies onto `response`.
@@ -21,72 +32,92 @@ function isPublicAsset(pathname: string) {
 // onto every redirect — otherwise a token refresh that coincides with a redirect
 // logs the user out on the next request.
 function redirectWithSession(to: string, request: NextRequest, response: NextResponse) {
-  const redirect = NextResponse.redirect(new URL(to, request.url))
-  for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie)
-  return redirect
+  const redirect = NextResponse.redirect(new URL(to, request.url));
+  for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+  return redirect;
 }
 
 function isPrefetchRequest(request: NextRequest) {
   return (
     request.headers.get("next-router-prefetch") === "1" ||
     (request.headers.get("sec-purpose") ?? "").includes("prefetch")
-  )
+  );
 }
 
 export default async function proxy(request: NextRequest) {
-  const pathname = request.nextUrl.pathname
-  const { response, user } = await updateSupabaseSession(request)
+  const pathname = request.nextUrl.pathname;
+  const { response, user } = await updateSupabaseSession(request);
 
-  if (pathname === "/" || pathname.startsWith("/auth/callback") || isPublicAsset(pathname)) return response
+  if (pathname === "/" || pathname.startsWith("/auth/callback") || isPublicAsset(pathname))
+    return response;
 
-  if (startsWithAny(pathname, superadminPrefixes)) return response
+  if (startsWithAny(pathname, superadminPrefixes)) return response;
 
   if (!user) {
-    if (startsWithAny(pathname, publicPrefixes)) return response
-    return redirectWithSession("/login", request, response)
+    if (startsWithAny(pathname, publicPrefixes)) return response;
+    return redirectWithSession("/login", request, response);
   }
 
   // Prefetches (RSC link-hover) hit the middleware too. Skip the profile/membership
   // lookups and onboarding redirects for them — the real navigation re-runs this
   // and redirects correctly, and route handlers enforce authorization regardless.
-  if (isPrefetchRequest(request)) return response
+  if (isPrefetchRequest(request)) return response;
 
   // Shares the cached lookup with the route handlers, so a navigation plus the API
   // calls it triggers derive this once instead of a dozen times.
-  const loaded = await loadUserRecords(user.id, true)
-  if (!loaded.ok) return response
-  const { appUser, membership } = loaded.records
-  const completeProfile = Boolean(appUser?.full_name && appUser?.phone)
-  const isSuperadmin = appUser?.system_role === "superadmin"
-  const hasActiveMembership = Boolean(membership?.status === "active") || isSuperadmin
-  const role = isSuperadmin ? "superadmin" : membership?.role
+  const loaded = await loadUserRecords(user.id, true);
+  if (!loaded.ok) return response;
+  const { appUser, membership } = loaded.records;
+  const completeProfile = Boolean(appUser?.full_name && appUser?.phone);
+  const isSuperadmin = appUser?.system_role === "superadmin";
+  const hasActiveMembership = Boolean(membership?.status === "active") || isSuperadmin;
+  const role = isSuperadmin ? "superadmin" : membership?.role;
 
   if (startsWithAny(pathname, authPages)) {
-    const target = !completeProfile ? "/complete-profile" : !hasActiveMembership ? "/setup-office" : role === "superadmin" ? "/superadmin" : role === "manager" ? "/manager-dashboard" : "/employee-dashboard"
-    return redirectWithSession(target, request, response)
+    const target = !completeProfile
+      ? "/complete-profile"
+      : !hasActiveMembership
+        ? "/setup-office"
+        : role === "superadmin"
+          ? "/superadmin"
+          : role === "manager"
+            ? "/manager-dashboard"
+            : "/employee-dashboard";
+    return redirectWithSession(target, request, response);
   }
 
   if (!completeProfile && pathname !== "/complete-profile") {
-    return redirectWithSession("/complete-profile", request, response)
+    return redirectWithSession("/complete-profile", request, response);
   }
 
-  if (!hasActiveMembership && pathname !== "/setup-office" && pathname !== "/my-profile" && pathname !== "/complete-profile") {
-    return redirectWithSession("/setup-office", request, response)
+  if (
+    !hasActiveMembership &&
+    pathname !== "/setup-office" &&
+    pathname !== "/my-profile" &&
+    pathname !== "/complete-profile"
+  ) {
+    return redirectWithSession("/setup-office", request, response);
   }
 
   if (role === "employee" && startsWithAny(pathname, employeeBlocked)) {
-    return redirectWithSession("/employee-dashboard", request, response)
+    return redirectWithSession("/employee-dashboard", request, response);
   }
 
   if (role !== "employee" && pathname.startsWith("/employee-dashboard")) {
     if (role === "superadmin" || role === "manager") {
-      return redirectWithSession(role === "superadmin" ? "/superadmin" : "/manager-dashboard", request, response)
+      return redirectWithSession(
+        role === "superadmin" ? "/superadmin" : "/manager-dashboard",
+        request,
+        response,
+      );
     }
   }
 
-  return response
+  return response;
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt|xml|json|webmanifest)$).*)"],
-}
+  matcher: [
+    "/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt|xml|json|webmanifest)$).*)",
+  ],
+};

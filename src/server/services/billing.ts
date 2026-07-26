@@ -1,114 +1,132 @@
-import { NextResponse, type NextRequest } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase/admin"
-import { verifyIpnSignature } from "@/server/services/sslcommerz-signature"
-import { sendPaymentReceiptEmail, sendSubscriptionReactivatedEmail } from "@/server/services/email/workflows"
-import { requireActiveMembership, requireOwner } from "@/server/services/auth-context"
-import type { AppContext } from "@/server/services/auth-context"
+import { type NextRequest, NextResponse } from "next/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { AppContext } from "@/server/services/auth-context";
+import { requireActiveMembership, requireOwner } from "@/server/services/auth-context";
+import {
+  sendPaymentReceiptEmail,
+  sendSubscriptionReactivatedEmail,
+} from "@/server/services/email/workflows";
+import { verifyIpnSignature } from "@/server/services/sslcommerz-signature";
 
-type AnyRecord = Record<string, any>
+type AnyRecord = Record<string, any>;
 
 // Falls back to the real monthly plan, never the 5-minute test plan, so a fresh prod deploy
 // with DEFAULT_BILLING_PLAN_CODE unset can't subscribe a customer to a test plan.
-const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_monthly"
-const VALID_GATEWAY_STATUSES = new Set(["VALID", "VALIDATED"])
-const DEFAULT_GRACE_PERIOD_SECONDS = 3 * 24 * 60 * 60
+const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_monthly";
+const VALID_GATEWAY_STATUSES = new Set(["VALID", "VALIDATED"]);
+const DEFAULT_GRACE_PERIOD_SECONDS = 3 * 24 * 60 * 60;
 
 function db() {
-  return createSupabaseAdminClient() as any
+  return createSupabaseAdminClient() as any;
 }
 
 function jsonError(message: string, status = 400) {
-  return NextResponse.json({ error: message }, { status })
+  return NextResponse.json({ error: message }, { status });
 }
 
 function getSiteUrl(req?: Request) {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "")
-  if (configured) return configured
+  const configured = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
+  if (configured) return configured;
   if (req) {
-    const url = new URL(req.url)
-    return `${url.protocol}//${url.host}`
+    const url = new URL(req.url);
+    return `${url.protocol}//${url.host}`;
   }
-  return "http://localhost:3000"
+  return "http://localhost:3000";
 }
 
 function getCheckoutLogoUrl(req?: Request) {
-  return `${getSiteUrl(req)}/ledgercross-logo.svg`
+  return `${getSiteUrl(req)}/ledgercross-logo.svg`;
 }
 
 function easyCheckoutScriptUrl() {
-  const configured = process.env.NEXT_PUBLIC_SSLCOMMERZ_EASY_CHECKOUT_SCRIPT?.trim()
-  if (configured) return configured
+  const configured = process.env.NEXT_PUBLIC_SSLCOMMERZ_EASY_CHECKOUT_SCRIPT?.trim();
+  if (configured) return configured;
   return process.env.SSLCOMMERZ_ENV === "live"
     ? "https://securepay.sslcommerz.com/embed.min.js"
-    : "https://sandbox.sslcommerz.com/embed.min.js"
+    : "https://sandbox.sslcommerz.com/embed.min.js";
 }
 
 function getSslcommerzEnv() {
-  const storeId = process.env.SSLCOMMERZ_STORE_ID
-  const storePassword = process.env.SSLCOMMERZ_STORE_PASSWORD
-  const env = process.env.SSLCOMMERZ_ENV === "live" ? "live" : "sandbox"
-  const baseUrl = (env === "live" ? process.env.SSLCOMMERZ_LIVE_BASE_URL : process.env.SSLCOMMERZ_SANDBOX_BASE_URL) ??
-    (env === "live" ? "https://securepay.sslcommerz.com" : "https://sandbox.sslcommerz.com")
+  const storeId = process.env.SSLCOMMERZ_STORE_ID;
+  const storePassword = process.env.SSLCOMMERZ_STORE_PASSWORD;
+  const env = process.env.SSLCOMMERZ_ENV === "live" ? "live" : "sandbox";
+  const baseUrl =
+    (env === "live"
+      ? process.env.SSLCOMMERZ_LIVE_BASE_URL
+      : process.env.SSLCOMMERZ_SANDBOX_BASE_URL) ??
+    (env === "live" ? "https://securepay.sslcommerz.com" : "https://sandbox.sslcommerz.com");
 
   if (!storeId || !storePassword) {
-    throw new Error("Missing SSLCommerz store credentials.")
+    throw new Error("Missing SSLCommerz store credentials.");
   }
 
-  return { storeId, storePassword, baseUrl: baseUrl.replace(/\/$/, "") }
+  return { storeId, storePassword, baseUrl: baseUrl.replace(/\/$/, "") };
 }
 
 function normalizedText(value: unknown) {
-  return typeof value === "string" ? value.trim() : ""
+  return typeof value === "string" ? value.trim() : "";
 }
 
 function decimalAmount(value: unknown) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0;
 }
 
 function amountsMatch(left: unknown, right: unknown) {
-  return Math.round(decimalAmount(left) * 100) === Math.round(decimalAmount(right) * 100)
+  return Math.round(decimalAmount(left) * 100) === Math.round(decimalAmount(right) * 100);
 }
 
 function planIntervalUnit(plan?: AnyRecord | null) {
-  return plan?.interval_unit ?? plan?.interval ?? "month"
+  return plan?.interval_unit ?? plan?.interval ?? "month";
 }
 
 function planIntervalCount(plan?: AnyRecord | null) {
-  const parsed = Number(plan?.interval_count ?? 1)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 1
+  const parsed = Number(plan?.interval_count ?? 1);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 1;
 }
 
 function planGraceSeconds(plan?: AnyRecord | null) {
-  const parsed = Number(plan?.grace_period_seconds ?? DEFAULT_GRACE_PERIOD_SECONDS)
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_GRACE_PERIOD_SECONDS
+  const parsed = Number(plan?.grace_period_seconds ?? DEFAULT_GRACE_PERIOD_SECONDS);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_GRACE_PERIOD_SECONDS;
 }
 
 function periodEndFor(plan: AnyRecord, start: Date) {
-  const next = new Date(start)
-  const count = planIntervalCount(plan)
-  const unit = planIntervalUnit(plan)
-  if (unit === "minute") next.setTime(next.getTime() + count * 60 * 1000)
-  else if (unit === "day") next.setUTCDate(next.getUTCDate() + count)
-  else if (unit === "year") next.setFullYear(next.getFullYear() + count)
-  else next.setMonth(next.getMonth() + count)
-  return next
+  const next = new Date(start);
+  const count = planIntervalCount(plan);
+  const unit = planIntervalUnit(plan);
+  if (unit === "minute") next.setTime(next.getTime() + count * 60 * 1000);
+  else if (unit === "day") next.setUTCDate(next.getUTCDate() + count);
+  else if (unit === "year") next.setFullYear(next.getFullYear() + count);
+  else next.setMonth(next.getMonth() + count);
+  return next;
 }
 
 function subscriptionAccess(row: AnyRecord | null, now = new Date(), plan?: AnyRecord | null) {
-  const status = row?.status ?? "inactive"
-  const periodEnd = row?.current_period_end ? new Date(row.current_period_end) : null
-  const periodEndTime = periodEnd?.getTime() ?? NaN
-  const hasValidPeriodEnd = Number.isFinite(periodEndTime)
-  const gracePeriodSeconds = planGraceSeconds(plan)
-  const graceEndsAt = hasValidPeriodEnd ? new Date(periodEndTime + gracePeriodSeconds * 1000) : null
-  const graceEndsTime = graceEndsAt?.getTime() ?? NaN
-  const paidActive = status === "active" && hasValidPeriodEnd && periodEndTime > now.getTime()
-  const inGrace = status === "active" && hasValidPeriodEnd && periodEndTime <= now.getTime() && graceEndsTime > now.getTime()
+  const status = row?.status ?? "inactive";
+  const periodEnd = row?.current_period_end ? new Date(row.current_period_end) : null;
+  const periodEndTime = periodEnd?.getTime() ?? NaN;
+  const hasValidPeriodEnd = Number.isFinite(periodEndTime);
+  const gracePeriodSeconds = planGraceSeconds(plan);
+  const graceEndsAt = hasValidPeriodEnd
+    ? new Date(periodEndTime + gracePeriodSeconds * 1000)
+    : null;
+  const graceEndsTime = graceEndsAt?.getTime() ?? NaN;
+  const paidActive = status === "active" && hasValidPeriodEnd && periodEndTime > now.getTime();
+  const inGrace =
+    status === "active" &&
+    hasValidPeriodEnd &&
+    periodEndTime <= now.getTime() &&
+    graceEndsTime > now.getTime();
 
   return {
     storedStatus: status,
-    effectiveStatus: paidActive ? "active" : inGrace ? "grace" : status === "active" ? "expired" : status,
+    effectiveStatus: paidActive
+      ? "active"
+      : inGrace
+        ? "grace"
+        : status === "active"
+          ? "expired"
+          : status,
     isActive: paidActive || inGrace,
     canCheckout: !paidActive,
     inGrace,
@@ -116,11 +134,11 @@ function subscriptionAccess(row: AnyRecord | null, now = new Date(), plan?: AnyR
     gracePeriodSeconds,
     graceEndsAt: graceEndsAt?.toISOString() ?? null,
     currentPeriodEnd: row?.current_period_end ?? null,
-  }
+  };
 }
 
 function serializePlan(row: AnyRecord | null) {
-  if (!row) return null
+  if (!row) return null;
   return {
     id: row.id,
     code: row.code,
@@ -133,11 +151,11 @@ function serializePlan(row: AnyRecord | null) {
     intervalUnit: planIntervalUnit(row),
     gracePeriodSeconds: planGraceSeconds(row),
     reminderBeforeSeconds: Number(row.reminder_before_seconds ?? DEFAULT_GRACE_PERIOD_SECONDS),
-  }
+  };
 }
 
 function serializeSubscription(row: AnyRecord | null, plan?: AnyRecord | null) {
-  const access = subscriptionAccess(row, new Date(), plan)
+  const access = subscriptionAccess(row, new Date(), plan);
   if (!row) {
     return {
       status: "inactive",
@@ -152,7 +170,7 @@ function serializeSubscription(row: AnyRecord | null, plan?: AnyRecord | null) {
       currentPeriodEnd: null,
       latestTransactionId: null,
       plan: plan ? serializePlan(plan) : null,
-    }
+    };
   }
 
   return {
@@ -169,11 +187,11 @@ function serializeSubscription(row: AnyRecord | null, plan?: AnyRecord | null) {
     currentPeriodEnd: row.current_period_end,
     latestTransactionId: row.latest_transaction_id,
     plan: plan ? serializePlan(plan) : null,
-  }
+  };
 }
 
 function serializeTransaction(row: AnyRecord | null) {
-  if (!row) return null
+  if (!row) return null;
   return {
     id: row.id,
     tranId: row.tran_id,
@@ -183,24 +201,29 @@ function serializeTransaction(row: AnyRecord | null) {
     createdAt: row.created_at,
     validatedAt: row.validated_at,
     failureReason: row.failure_reason ?? null,
-  }
+  };
 }
 
 async function readGatewayPayload(req: NextRequest): Promise<AnyRecord> {
-  const contentType = req.headers.get("content-type") ?? ""
+  const contentType = req.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
-    return await req.json().catch(() => ({}))
+    return await req.json().catch(() => ({}));
   }
   if (contentType.includes("form")) {
-    const form = await req.formData().catch(() => null)
-    if (!form) return {}
-    return Object.fromEntries(Array.from(form.entries()).map(([key, value]) => [key, typeof value === "string" ? value : value.name]))
+    const form = await req.formData().catch(() => null);
+    if (!form) return {};
+    return Object.fromEntries(
+      Array.from(form.entries()).map(([key, value]) => [
+        key,
+        typeof value === "string" ? value : value.name,
+      ]),
+    );
   }
 
-  const url = new URL(req.url)
-  const fromQuery = Object.fromEntries(url.searchParams.entries())
-  if (Object.keys(fromQuery).length > 0) return fromQuery
-  return {}
+  const url = new URL(req.url);
+  const fromQuery = Object.fromEntries(url.searchParams.entries());
+  if (Object.keys(fromQuery).length > 0) return fromQuery;
+  return {};
 }
 
 async function getActivePlans() {
@@ -208,36 +231,36 @@ async function getActivePlans() {
     .from("billing_plans")
     .select("*")
     .eq("is_active", true)
-    .order("amount", { ascending: true })
+    .order("amount", { ascending: true });
 
-  if (error) throw new Error(error.message)
-  return data ?? []
+  if (error) throw new Error(error.message);
+  return data ?? [];
 }
 
 async function getPlanByCode(planCode: unknown) {
-  const code = normalizedText(planCode) || DEFAULT_PLAN_CODE
+  const code = normalizedText(planCode) || DEFAULT_PLAN_CODE;
   const { data, error } = await db()
     .from("billing_plans")
     .select("*")
     .eq("code", code)
     .eq("is_active", true)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (error) throw new Error(error.message)
-  if (!data) throw new Error("Selected billing plan is not available.")
-  return data
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("Selected billing plan is not available.");
+  return data;
 }
 
 async function planForSubscription(subscription?: AnyRecord | null) {
-  if (!subscription?.plan_id) return null
+  if (!subscription?.plan_id) return null;
   const { data, error } = await db()
     .from("billing_plans")
     .select("*")
     .eq("id", subscription.plan_id)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (error) throw new Error(error.message)
-  return data
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 async function latestTransaction(organizationId: string) {
@@ -247,10 +270,10 @@ async function latestTransaction(organizationId: string) {
     .eq("organization_id", organizationId)
     .order("created_at", { ascending: false })
     .limit(1)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (error) throw new Error(error.message)
-  return data
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 /**
@@ -263,10 +286,10 @@ export async function isOrganizationBillingActive(
   organizationId: string,
   organization?: AnyRecord | null,
 ): Promise<boolean> {
-  if ((organization as AnyRecord | null)?.platform_status === "suspended") return false
-  const subscription = await getOrganizationSubscription(organizationId)
-  const plan = await planForSubscription(subscription)
-  return subscriptionAccess(subscription, new Date(), plan).isActive
+  if ((organization as AnyRecord | null)?.platform_status === "suspended") return false;
+  const subscription = await getOrganizationSubscription(organizationId);
+  const plan = await planForSubscription(subscription);
+  return subscriptionAccess(subscription, new Date(), plan).isActive;
 }
 
 async function getOrganizationSubscription(organizationId: string) {
@@ -274,70 +297,74 @@ async function getOrganizationSubscription(organizationId: string) {
     .from("organization_subscriptions")
     .select("*")
     .eq("organization_id", organizationId)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (error) throw new Error(error.message)
-  return data
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 async function getTransactionPlan(transaction: AnyRecord) {
-  if (!transaction.plan_id) return null
+  if (!transaction.plan_id) return null;
   const { data, error } = await db()
     .from("billing_plans")
     .select("*")
     .eq("id", transaction.plan_id)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (error) throw new Error(error.message)
-  return data
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 async function getTransactionRecipientUser(transaction: AnyRecord) {
-  if (!transaction.initiated_by_membership_id) return null
+  if (!transaction.initiated_by_membership_id) return null;
   const { data: membership, error: membershipError } = await db()
     .from("memberships")
     .select("user_id")
     .eq("id", transaction.initiated_by_membership_id)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (membershipError) throw new Error(membershipError.message)
-  if (!membership?.user_id) return null
+  if (membershipError) throw new Error(membershipError.message);
+  if (!membership?.user_id) return null;
 
   const { data: user, error: userError } = await db()
     .from("app_users")
     .select("*")
     .eq("id", membership.user_id)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (userError) throw new Error(userError.message)
-  return user
+  if (userError) throw new Error(userError.message);
+  return user;
 }
 
 async function sendReceiptForTransaction(transaction: AnyRecord, planOverride?: AnyRecord | null) {
-  const [{ data: organization, error: orgError }, plan, subscription, recipientUser] = await Promise.all([
-    db().from("organizations").select("*").eq("id", transaction.organization_id).maybeSingle(),
-    planOverride ? Promise.resolve(planOverride) : getTransactionPlan(transaction),
-    getOrganizationSubscription(transaction.organization_id),
-    getTransactionRecipientUser(transaction),
-  ])
+  const [{ data: organization, error: orgError }, plan, subscription, recipientUser] =
+    await Promise.all([
+      db().from("organizations").select("*").eq("id", transaction.organization_id).maybeSingle(),
+      planOverride ? Promise.resolve(planOverride) : getTransactionPlan(transaction),
+      getOrganizationSubscription(transaction.organization_id),
+      getTransactionRecipientUser(transaction),
+    ]);
 
-  if (orgError) throw new Error(orgError.message)
-  if (!organization) throw new Error("Payment receipt organization was not found.")
-  if (!plan) throw new Error("Payment receipt plan was not found.")
+  if (orgError) throw new Error(orgError.message);
+  if (!organization) throw new Error("Payment receipt organization was not found.");
+  if (!plan) throw new Error("Payment receipt plan was not found.");
 
-  return sendPaymentReceiptEmail({ organization, plan, transaction, subscription, recipientUser })
+  return sendPaymentReceiptEmail({ organization, plan, transaction, subscription, recipientUser });
 }
 
-async function trySendReceiptForTransaction(transaction: AnyRecord, planOverride?: AnyRecord | null) {
+async function trySendReceiptForTransaction(
+  transaction: AnyRecord,
+  planOverride?: AnyRecord | null,
+) {
   try {
-    await sendReceiptForTransaction(transaction, planOverride)
+    await sendReceiptForTransaction(transaction, planOverride);
   } catch (error) {
     await logPaymentEvent({
       organizationId: transaction.organization_id,
       transactionId: transaction.id,
       eventType: "email.payment_receipt_failed",
       payload: { error: error instanceof Error ? error.message : "Payment receipt email failed." },
-    })
+    });
   }
 }
 
@@ -346,56 +373,78 @@ async function trySendReactivationForTransaction(transaction: AnyRecord, subscri
     const [{ data: organization, error: orgError }, recipientUser] = await Promise.all([
       db().from("organizations").select("*").eq("id", transaction.organization_id).maybeSingle(),
       getTransactionRecipientUser(transaction),
-    ])
+    ]);
 
-    if (orgError) throw new Error(orgError.message)
-    if (!organization) throw new Error("Subscription reactivation organization was not found.")
+    if (orgError) throw new Error(orgError.message);
+    if (!organization) throw new Error("Subscription reactivation organization was not found.");
 
-    await sendSubscriptionReactivatedEmail({ organization, subscription, transaction, recipientUser })
+    await sendSubscriptionReactivatedEmail({
+      organization,
+      subscription,
+      transaction,
+      recipientUser,
+    });
   } catch (error) {
     await logPaymentEvent({
       organizationId: transaction.organization_id,
       transactionId: transaction.id,
       eventType: "email.subscription_reactivated_failed",
-      payload: { error: error instanceof Error ? error.message : "Subscription reactivation email failed." },
-    })
+      payload: {
+        error: error instanceof Error ? error.message : "Subscription reactivation email failed.",
+      },
+    });
   }
 }
 
-async function logPaymentEvent(input: { organizationId?: string | null; transactionId?: string | null; eventType: string; payload?: AnyRecord | null }) {
-  await db().from("payment_events").insert({
-    organization_id: input.organizationId ?? null,
-    transaction_id: input.transactionId ?? null,
-    event_type: input.eventType,
-    payload: input.payload ?? null,
-  })
+async function logPaymentEvent(input: {
+  organizationId?: string | null;
+  transactionId?: string | null;
+  eventType: string;
+  payload?: AnyRecord | null;
+}) {
+  await db()
+    .from("payment_events")
+    .insert({
+      organization_id: input.organizationId ?? null,
+      transaction_id: input.transactionId ?? null,
+      event_type: input.eventType,
+      payload: input.payload ?? null,
+    });
 }
 
 async function validateWithSslcommerz(valId: string) {
-  const { storeId, storePassword, baseUrl } = getSslcommerzEnv()
+  const { storeId, storePassword, baseUrl } = getSslcommerzEnv();
   const params = new URLSearchParams({
     val_id: valId,
     store_id: storeId,
     store_passwd: storePassword,
     v: "1",
     format: "json",
-  })
-  const response = await fetch(`${baseUrl}/validator/api/validationserverAPI.php?${params.toString()}`, { cache: "no-store" })
-  const data = await response.json().catch(() => null)
-  if (!response.ok || !data) throw new Error("SSLCommerz validation failed.")
-  return data as AnyRecord
+  });
+  const response = await fetch(
+    `${baseUrl}/validator/api/validationserverAPI.php?${params.toString()}`,
+    { cache: "no-store" },
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error("SSLCommerz validation failed.");
+  return data as AnyRecord;
 }
 
 async function activateSubscription(transaction: AnyRecord, plan: AnyRecord) {
-  const now = new Date()
-  const currentSubscription = await getOrganizationSubscription(transaction.organization_id)
-  const currentPlan = await planForSubscription(currentSubscription)
-  const currentAccess = subscriptionAccess(currentSubscription, now, currentPlan)
-  const currentPeriodEndTime = currentSubscription?.current_period_end ? new Date(currentSubscription.current_period_end).getTime() : NaN
-  const startsAt = currentAccess.isActive && Number.isFinite(currentPeriodEndTime) && currentPeriodEndTime > now.getTime()
-    ? new Date(currentPeriodEndTime)
-    : now
-  const periodEnd = periodEndFor(plan, startsAt)
+  const now = new Date();
+  const currentSubscription = await getOrganizationSubscription(transaction.organization_id);
+  const currentPlan = await planForSubscription(currentSubscription);
+  const currentAccess = subscriptionAccess(currentSubscription, now, currentPlan);
+  const currentPeriodEndTime = currentSubscription?.current_period_end
+    ? new Date(currentSubscription.current_period_end).getTime()
+    : NaN;
+  const startsAt =
+    currentAccess.isActive &&
+    Number.isFinite(currentPeriodEndTime) &&
+    currentPeriodEndTime > now.getTime()
+      ? new Date(currentPeriodEndTime)
+      : now;
+  const periodEnd = periodEndFor(plan, startsAt);
 
   const payload = {
     organization_id: transaction.organization_id,
@@ -405,64 +454,83 @@ async function activateSubscription(transaction: AnyRecord, plan: AnyRecord) {
     current_period_end: periodEnd.toISOString(),
     latest_transaction_id: transaction.id,
     updated_at: now.toISOString(),
-  }
+  };
 
   const { data: subscription, error } = await db()
     .from("organization_subscriptions")
     .upsert(payload, { onConflict: "organization_id" })
     .select("*")
-    .single()
+    .single();
 
-  if (error) throw new Error(error.message)
+  if (error) throw new Error(error.message);
   return {
     subscription,
     wasCancelled: currentSubscription?.status === "cancelled",
-  }
+  };
 }
 
 async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | "ipn") {
-  const tranId = normalizedText(payload.tran_id)
-  const valId = normalizedText(payload.val_id)
-  if (!tranId || !valId) return { ok: false as const, error: "Missing SSLCommerz transaction or validation id.", status: 400 }
+  const tranId = normalizedText(payload.tran_id);
+  const valId = normalizedText(payload.val_id);
+  if (!tranId || !valId)
+    return {
+      ok: false as const,
+      error: "Missing SSLCommerz transaction or validation id.",
+      status: 400,
+    };
 
   const { data: transaction, error: transactionError } = await db()
     .from("payment_transactions")
     .select("*")
     .eq("tran_id", tranId)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (transactionError) throw new Error(transactionError.message)
-  if (!transaction) return { ok: false as const, error: "Payment transaction was not found.", status: 404 }
+  if (transactionError) throw new Error(transactionError.message);
+  if (!transaction)
+    return { ok: false as const, error: "Payment transaction was not found.", status: 404 };
 
-  await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: `sslcommerz.${source}`, payload })
+  await logPaymentEvent({
+    organizationId: transaction.organization_id,
+    transactionId: transaction.id,
+    eventType: `sslcommerz.${source}`,
+    payload,
+  });
 
   // Reject forged callbacks: the signed hash must match when present. The Order
   // Validation API below is the authoritative check, but this blocks spoofed IPNs
   // outright (SSLCommerz best practice).
-  const { storePassword } = getSslcommerzEnv()
+  const { storePassword } = getSslcommerzEnv();
   if (normalizedText(payload.verify_sign) && !verifyIpnSignature(payload, storePassword)) {
-    await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "sslcommerz.signature_mismatch", payload: { verify_key: payload.verify_key ?? null } })
-    return { ok: false as const, error: "Payment signature verification failed.", status: 400 }
+    await logPaymentEvent({
+      organizationId: transaction.organization_id,
+      transactionId: transaction.id,
+      eventType: "sslcommerz.signature_mismatch",
+      payload: { verify_key: payload.verify_key ?? null },
+    });
+    return { ok: false as const, error: "Payment signature verification failed.", status: 400 };
   }
 
   if (transaction.status === "valid" || transaction.status === "validated") {
     // Already finalized by a prior callback (SSLCommerz delivers success + IPN for
     // the same tran_id). The finalizing call sends the receipt exactly once, so do
     // not resend here — that only produced duplicate receipts.
-    return { ok: true as const, transaction }
+    return { ok: true as const, transaction };
   }
 
-  const validation = await validateWithSslcommerz(valId)
-  const gatewayStatus = normalizedText(validation.status || payload.status).toUpperCase()
-  const validationTranId = normalizedText(validation.tran_id || payload.tran_id)
-  const validationCurrency = normalizedText(validation.currency || payload.currency).toUpperCase()
-  const isValid = VALID_GATEWAY_STATUSES.has(gatewayStatus)
-  const matches = validationTranId === transaction.tran_id &&
+  const validation = await validateWithSslcommerz(valId);
+  const gatewayStatus = normalizedText(validation.status || payload.status).toUpperCase();
+  const validationTranId = normalizedText(validation.tran_id || payload.tran_id);
+  const validationCurrency = normalizedText(validation.currency || payload.currency).toUpperCase();
+  const isValid = VALID_GATEWAY_STATUSES.has(gatewayStatus);
+  const matches =
+    validationTranId === transaction.tran_id &&
     amountsMatch(validation.amount || validation.store_amount, transaction.amount) &&
-    validationCurrency === transaction.currency
+    validationCurrency === transaction.currency;
 
   if (!isValid || !matches) {
-    const reason = !isValid ? `Invalid gateway status: ${gatewayStatus || "unknown"}` : "Gateway validation did not match local transaction."
+    const reason = !isValid
+      ? `Invalid gateway status: ${gatewayStatus || "unknown"}`
+      : "Gateway validation did not match local transaction.";
     const { error } = await db()
       .from("payment_transactions")
       .update({
@@ -473,10 +541,15 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
         failure_reason: reason,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", transaction.id)
-    if (error) throw new Error(error.message)
-    await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "sslcommerz.validation_rejected", payload: validation })
-    return { ok: false as const, error: reason, status: 400 }
+      .eq("id", transaction.id);
+    if (error) throw new Error(error.message);
+    await logPaymentEvent({
+      organizationId: transaction.organization_id,
+      transactionId: transaction.id,
+      eventType: "sslcommerz.validation_rejected",
+      payload: validation,
+    });
+    return { ok: false as const, error: reason, status: 400 };
   }
 
   // SSLCommerz fraud scoring: a valid-but-risky (risk_level = 1) payment must be
@@ -491,22 +564,31 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
         failure_reason: `Held for manual review (risk: ${normalizedText(validation.risk_title) || "flagged"}).`,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", transaction.id)
-    await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "sslcommerz.risk_hold", payload: validation })
-    return { ok: false as const, error: "Payment received and is being verified. Access will be enabled after a quick review.", status: 202 }
+      .eq("id", transaction.id);
+    await logPaymentEvent({
+      organizationId: transaction.organization_id,
+      transactionId: transaction.id,
+      eventType: "sslcommerz.risk_hold",
+      payload: validation,
+    });
+    return {
+      ok: false as const,
+      error: "Payment received and is being verified. Access will be enabled after a quick review.",
+      status: 202,
+    };
   }
 
   const { data: plan, error: planError } = await db()
     .from("billing_plans")
     .select("*")
     .eq("id", transaction.plan_id)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (planError) throw new Error(planError.message)
-  if (!plan) return { ok: false as const, error: "Payment plan was not found.", status: 404 }
+  if (planError) throw new Error(planError.message);
+  if (!plan) return { ok: false as const, error: "Payment plan was not found.", status: 404 };
 
-  const now = new Date().toISOString()
-  const nextStatus = gatewayStatus === "VALIDATED" ? "validated" : "valid"
+  const now = new Date().toISOString();
+  const nextStatus = gatewayStatus === "VALIDATED" ? "validated" : "valid";
   const { data: updated, error: updateError } = await db()
     .from("payment_transactions")
     .update({
@@ -525,34 +607,43 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     // matches zero rows and must NOT activate again (prevents double billing).
     .in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"])
     .select("*")
-    .maybeSingle()
+    .maybeSingle();
 
-  if (updateError) throw new Error(updateError.message)
-  if (!updated) return { ok: true as const, transaction }
-  const activation = await activateSubscription(updated, plan)
-  await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: "subscription.activated", payload: { planId: plan.id } })
+  if (updateError) throw new Error(updateError.message);
+  if (!updated) return { ok: true as const, transaction };
+  const activation = await activateSubscription(updated, plan);
+  await logPaymentEvent({
+    organizationId: transaction.organization_id,
+    transactionId: transaction.id,
+    eventType: "subscription.activated",
+    payload: { planId: plan.id },
+  });
   if (activation.wasCancelled) {
-    await trySendReactivationForTransaction(updated, activation.subscription)
+    await trySendReactivationForTransaction(updated, activation.subscription);
   }
-  await trySendReceiptForTransaction(updated, plan)
+  await trySendReceiptForTransaction(updated, plan);
 
-  return { ok: true as const, transaction: updated }
+  return { ok: true as const, transaction: updated };
 }
 
 function redirectToBilling(req: NextRequest, params: Record<string, string>) {
-  const url = new URL("/billing", getSiteUrl(req))
-  Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value))
-  return NextResponse.redirect(url, { status: 303 })
+  const url = new URL("/billing", getSiteUrl(req));
+  Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
+  return NextResponse.redirect(url, { status: 303 });
 }
 
 function customerProfile(context: AppContext) {
-  const appUser = context.appUser
-  const organization = context.organization
-  const location = context.location
-  const name = appUser?.full_name || organization?.name || "Office Ledger Customer"
-  const email = organization?.billing_email || appUser?.email || context.authUser.email || "billing@example.com"
-  const phone = appUser?.phone || "01700000000"
-  const address = location?.address || "Dhaka"
+  const appUser = context.appUser;
+  const organization = context.organization;
+  const location = context.location;
+  const name = appUser?.full_name || organization?.name || "Office Ledger Customer";
+  const email =
+    organization?.billing_email ||
+    appUser?.email ||
+    context.authUser.email ||
+    "billing@example.com";
+  const phone = appUser?.phone || "01700000000";
+  const address = location?.address || "Dhaka";
 
   return {
     cus_name: name,
@@ -572,47 +663,48 @@ function customerProfile(context: AppContext) {
     ship_state: "Dhaka",
     ship_postcode: "1000",
     ship_country: "Bangladesh",
-  }
+  };
 }
 
 export async function handleBillingSubscription() {
-  const auth = await requireOwner()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
+  const auth = await requireOwner();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
 
-  const organizationId = auth.context.organization?.id ?? auth.context.membership?.organization_id
-  if (!organizationId) return jsonError("Active organization is required.", 400)
+  const organizationId = auth.context.organization?.id ?? auth.context.membership?.organization_id;
+  if (!organizationId) return jsonError("Active organization is required.", 400);
 
   try {
-    const plans = await getActivePlans()
-    const fallbackPlan = plans.find((item: AnyRecord) => item.code === DEFAULT_PLAN_CODE) ?? plans[0] ?? null
-    if (!fallbackPlan) throw new Error("No active billing plan is configured.")
-    const subscription = await getOrganizationSubscription(organizationId)
-    const subscriptionPlan = await planForSubscription(subscription)
-    const plan = subscriptionPlan ?? fallbackPlan
-    const latest = await latestTransaction(organizationId)
+    const plans = await getActivePlans();
+    const fallbackPlan =
+      plans.find((item: AnyRecord) => item.code === DEFAULT_PLAN_CODE) ?? plans[0] ?? null;
+    if (!fallbackPlan) throw new Error("No active billing plan is configured.");
+    const subscription = await getOrganizationSubscription(organizationId);
+    const subscriptionPlan = await planForSubscription(subscription);
+    const plan = subscriptionPlan ?? fallbackPlan;
+    const latest = await latestTransaction(organizationId);
     return NextResponse.json({
       plans: plans.map(serializePlan),
       plan: serializePlan(plan),
       subscription: serializeSubscription(subscription, plan),
       latestTransaction: serializeTransaction(latest),
       easyCheckoutScript: easyCheckoutScriptUrl(),
-    })
+    });
   } catch (error) {
-    console.error("[billing] failed to load billing status", error)
-    return jsonError("Failed to load billing status.", 500)
+    console.error("[billing] failed to load billing status", error);
+    return jsonError("Failed to load billing status.", 500);
   }
 }
 
 export async function handleBillingAccess() {
-  const auth = await requireActiveMembership()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
+  const auth = await requireActiveMembership();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
 
   if (auth.context.permissions.isSuperadmin) {
-    return NextResponse.json({ status: "active", isActive: true, canManageBilling: true })
+    return NextResponse.json({ status: "active", isActive: true, canManageBilling: true });
   }
 
-  const organizationId = auth.context.organization?.id ?? auth.context.membership?.organization_id
-  if (!organizationId) return jsonError("Active organization is required.", 400)
+  const organizationId = auth.context.organization?.id ?? auth.context.membership?.organization_id;
+  if (!organizationId) return jsonError("Active organization is required.", 400);
 
   try {
     if ((auth.context.organization as AnyRecord | null)?.platform_status === "suspended") {
@@ -627,13 +719,13 @@ export async function handleBillingAccess() {
         canManageBilling: Boolean(auth.context.permissions.isOwner),
         currentPeriodEnd: null,
         platformStatus: "suspended",
-      })
+      });
     }
 
-    const subscription = await getOrganizationSubscription(organizationId)
-    const plan = await planForSubscription(subscription)
-    const access = subscriptionAccess(subscription, new Date(), plan)
-    const status = subscription?.status ?? "inactive"
+    const subscription = await getOrganizationSubscription(organizationId);
+    const plan = await planForSubscription(subscription);
+    const access = subscriptionAccess(subscription, new Date(), plan);
+    const status = subscription?.status ?? "inactive";
     return NextResponse.json({
       status,
       effectiveStatus: access.effectiveStatus,
@@ -645,33 +737,34 @@ export async function handleBillingAccess() {
       canManageBilling: Boolean(auth.context.permissions.isOwner),
       currentPeriodEnd: subscription?.current_period_end ?? null,
       platformStatus: (auth.context.organization as AnyRecord | null)?.platform_status ?? "active",
-    })
+    });
   } catch (error) {
-    console.error("[billing] failed to load billing access", error)
-    return jsonError("Failed to load billing access.", 500)
+    console.error("[billing] failed to load billing access", error);
+    return jsonError("Failed to load billing access.", 500);
   }
 }
 
 export async function handleBillingCheckout(req: NextRequest) {
-  const auth = await requireOwner()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
+  const auth = await requireOwner();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
 
-  const organizationId = auth.context.organization?.id ?? auth.context.membership?.organization_id
-  if (!organizationId || !auth.context.membership?.id) return jsonError("Active owner membership is required.", 400)
+  const organizationId = auth.context.organization?.id ?? auth.context.membership?.organization_id;
+  if (!organizationId || !auth.context.membership?.id)
+    return jsonError("Active owner membership is required.", 400);
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const plan = await getPlanByCode(body?.planCode)
-    const subscription = await getOrganizationSubscription(organizationId)
-    const currentPlan = await planForSubscription(subscription)
-    const access = subscriptionAccess(subscription, new Date(), currentPlan)
+    const body = await req.json().catch(() => ({}));
+    const plan = await getPlanByCode(body?.planCode);
+    const subscription = await getOrganizationSubscription(organizationId);
+    const currentPlan = await planForSubscription(subscription);
+    const access = subscriptionAccess(subscription, new Date(), currentPlan);
     if (!access.canCheckout) {
-      return jsonError("This workspace subscription is already active.", 409)
+      return jsonError("This workspace subscription is already active.", 409);
     }
 
-    const { storeId, storePassword, baseUrl } = getSslcommerzEnv()
-    const tranId = `OL-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
-    const siteUrl = getSiteUrl(req)
+    const { storeId, storePassword, baseUrl } = getSslcommerzEnv();
+    const tranId = `OL-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const siteUrl = getSiteUrl(req);
 
     const { data: transaction, error: insertError } = await db()
       .from("payment_transactions")
@@ -685,9 +778,9 @@ export async function handleBillingCheckout(req: NextRequest) {
         status: "initiated",
       })
       .select("*")
-      .single()
+      .single();
 
-    if (insertError) throw new Error(insertError.message)
+    if (insertError) throw new Error(insertError.message);
 
     const requestPayload: Record<string, string> = {
       store_id: storeId,
@@ -709,89 +802,124 @@ export async function handleBillingCheckout(req: NextRequest) {
       value_c: transaction.id,
       value_d: "office-ledger",
       ...customerProfile(auth.context),
-    }
+    };
 
     const response = await fetch(`${baseUrl}/gwprocess/v4/api.php`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(requestPayload),
       cache: "no-store",
-    })
-    const gateway = await response.json().catch(() => null) as AnyRecord | null
+    });
+    const gateway = (await response.json().catch(() => null)) as AnyRecord | null;
     if (!response.ok || !gateway || gateway.status !== "SUCCESS" || !gateway.GatewayPageURL) {
-      const reason = normalizedText(gateway?.failedreason) || "SSLCommerz session creation failed."
-      await db().from("payment_transactions").update({
-        status: "failed",
-        sslcommerz_payload: gateway,
-        failure_reason: reason,
-        updated_at: new Date().toISOString(),
-      }).eq("id", transaction.id)
-      await logPaymentEvent({ organizationId, transactionId: transaction.id, eventType: "sslcommerz.session_failed", payload: gateway ?? { status: response.status } })
-      return jsonError(reason, 502)
+      const reason = normalizedText(gateway?.failedreason) || "SSLCommerz session creation failed.";
+      await db()
+        .from("payment_transactions")
+        .update({
+          status: "failed",
+          sslcommerz_payload: gateway,
+          failure_reason: reason,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", transaction.id);
+      await logPaymentEvent({
+        organizationId,
+        transactionId: transaction.id,
+        eventType: "sslcommerz.session_failed",
+        payload: gateway ?? { status: response.status },
+      });
+      return jsonError(reason, 502);
     }
 
-    await db().from("payment_transactions").update({
-      status: "pending",
-      session_key: gateway.sessionkey ?? null,
-      gateway_page_url: gateway.GatewayPageURL,
-      sslcommerz_payload: gateway,
-      updated_at: new Date().toISOString(),
-    }).eq("id", transaction.id)
-    await logPaymentEvent({ organizationId, transactionId: transaction.id, eventType: "sslcommerz.session_created", payload: { sessionkey: gateway.sessionkey } })
+    await db()
+      .from("payment_transactions")
+      .update({
+        status: "pending",
+        session_key: gateway.sessionkey ?? null,
+        gateway_page_url: gateway.GatewayPageURL,
+        sslcommerz_payload: gateway,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", transaction.id);
+    await logPaymentEvent({
+      organizationId,
+      transactionId: transaction.id,
+      eventType: "sslcommerz.session_created",
+      payload: { sessionkey: gateway.sessionkey },
+    });
 
-    return NextResponse.json({ status: "success", data: gateway.GatewayPageURL, logo: getCheckoutLogoUrl(req) })
+    return NextResponse.json({
+      status: "success",
+      data: gateway.GatewayPageURL,
+      logo: getCheckoutLogoUrl(req),
+    });
   } catch (error) {
-    console.error("[billing] failed to start checkout", error)
-    return jsonError("Failed to start checkout.", 500)
+    console.error("[billing] failed to start checkout", error);
+    return jsonError("Failed to start checkout.", 500);
   }
 }
 
 export async function handleBillingSuccess(req: NextRequest) {
   try {
-    const payload = await readGatewayPayload(req)
-    const result = await finalizeValidatedPayment(payload, "success")
-    if (!result.ok) return redirectToBilling(req, { payment: "failed", reason: result.error })
-    return redirectToBilling(req, { payment: "success" })
+    const payload = await readGatewayPayload(req);
+    const result = await finalizeValidatedPayment(payload, "success");
+    if (!result.ok) return redirectToBilling(req, { payment: "failed", reason: result.error });
+    return redirectToBilling(req, { payment: "success" });
   } catch (error) {
     // Log the raw error server-side; never reflect internal messages into the user-facing URL.
-    console.error("[billing] payment success callback failed", error)
-    return redirectToBilling(req, { payment: "failed", reason: "Payment validation failed." })
+    console.error("[billing] payment success callback failed", error);
+    return redirectToBilling(req, { payment: "failed", reason: "Payment validation failed." });
   }
 }
 
 export async function handleBillingIpn(req: NextRequest) {
   try {
-    const payload = await readGatewayPayload(req)
-    const result = await finalizeValidatedPayment(payload, "ipn")
-    if (!result.ok) return jsonError(result.error, result.status)
-    return NextResponse.json({ ok: true })
+    const payload = await readGatewayPayload(req);
+    const result = await finalizeValidatedPayment(payload, "ipn");
+    if (!result.ok) return jsonError(result.error, result.status);
+    return NextResponse.json({ ok: true });
   } catch (error) {
-    console.error("[billing] IPN validation failed", error)
-    return jsonError("Payment validation failed.", 500)
+    console.error("[billing] IPN validation failed", error);
+    return jsonError("Payment validation failed.", 500);
   }
 }
 
 export async function handleBillingFailure(req: NextRequest, status: "failed" | "cancelled") {
-  const payload = await readGatewayPayload(req)
-  const tranId = normalizedText(payload.tran_id)
+  const payload = await readGatewayPayload(req);
+  const tranId = normalizedText(payload.tran_id);
 
   if (tranId) {
-    const { data: transaction } = await db().from("payment_transactions").select("*").eq("tran_id", tranId).maybeSingle()
+    const { data: transaction } = await db()
+      .from("payment_transactions")
+      .select("*")
+      .eq("tran_id", tranId)
+      .maybeSingle();
     if (transaction) {
       // Never overwrite an already-finalized (valid/validated) payment: a duplicate/late
       // or forged fail|cancel callback must not flip a paid, receipted transaction. The
       // status filter is an atomic guard; if it matches nothing we also skip the event log.
-      const { data: changed } = await db().from("payment_transactions").update({
-        status,
-        callback_payload: payload,
-        failure_reason: normalizedText(payload.error) || normalizedText(payload.failedreason) || status,
-        updated_at: new Date().toISOString(),
-      }).eq("id", transaction.id).in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"]).select("id")
+      const { data: changed } = await db()
+        .from("payment_transactions")
+        .update({
+          status,
+          callback_payload: payload,
+          failure_reason:
+            normalizedText(payload.error) || normalizedText(payload.failedreason) || status,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", transaction.id)
+        .in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"])
+        .select("id");
       if (changed && changed.length > 0) {
-        await logPaymentEvent({ organizationId: transaction.organization_id, transactionId: transaction.id, eventType: `sslcommerz.${status}`, payload })
+        await logPaymentEvent({
+          organizationId: transaction.organization_id,
+          transactionId: transaction.id,
+          eventType: `sslcommerz.${status}`,
+          payload,
+        });
       }
     }
   }
 
-  return redirectToBilling(req, { payment: status })
+  return redirectToBilling(req, { payment: status });
 }

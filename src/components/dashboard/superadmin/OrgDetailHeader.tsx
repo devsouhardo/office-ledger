@@ -1,8 +1,8 @@
 // src/components/dashboard/superadmin/OrgDetailHeader.tsx
 "use client";
 
-import Link from "next/link";
 import { ArrowLeft, RefreshCw } from "lucide-react";
+import Link from "next/link";
 import { PageHeader } from "@/components/app/ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,9 @@ export default function OrgDetailHeader({
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={statusVariant(org.platformStatus)}>{org.platformStatus}</Badge>
-          <Badge variant={statusVariant(org.subscription.effectiveStatus)}>{org.subscription.effectiveStatus}</Badge>
+          <Badge variant={statusVariant(org.subscription.effectiveStatus)}>
+            {org.subscription.effectiveStatus}
+          </Badge>
           <Button asChild variant="outline" size="sm">
             <Link href="/superadmin/organizations">
               <ArrowLeft className="h-4 w-4" />

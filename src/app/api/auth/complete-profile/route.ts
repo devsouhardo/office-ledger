@@ -1,2 +1,2 @@
-import { handleCompleteProfile } from "@/server/services/supabase-domain"
-export const POST = handleCompleteProfile
+import { handleCompleteProfile } from "@/server/services/supabase-domain";
+export const POST = handleCompleteProfile;

@@ -1,16 +1,31 @@
 "use client";
 
+import { BarChart2, TrendingUp } from "lucide-react";
 import {
-  Area, AreaChart, CartesianGrid, Cell, Pie, PieChart,
-  ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
-import { TrendingUp } from "lucide-react";
 import { SectionCard } from "@/components/app/ui";
 import { Badge } from "@/components/ui/badge";
-import { BarChart2 } from "lucide-react";
 
-interface TrendEntry { day: string; attendance: number; target: number; }
-interface MixEntry { name: string; value: number; fill: string; }
+interface TrendEntry {
+  day: string;
+  attendance: number;
+  target: number;
+}
+interface MixEntry {
+  name: string;
+  value: number;
+  fill: string;
+}
 
 const CHART_TOOLTIP_STYLE = {
   borderRadius: 8,
@@ -53,11 +68,33 @@ export default function CommandCenterAnalytics({
                 </linearGradient>
               </defs>
               <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }} />
-              <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }} />
+              <XAxis
+                dataKey="day"
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }}
+              />
+              <YAxis
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }}
+              />
               <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
-              <Area type="monotone" dataKey="target" stroke="var(--color-border)" strokeDasharray="5 5" fill="transparent" strokeWidth={1.5} />
-              <Area type="monotone" dataKey="attendance" stroke="var(--color-chart-1)" strokeWidth={2.5} fill="url(#attendanceFill)" />
+              <Area
+                type="monotone"
+                dataKey="target"
+                stroke="var(--color-border)"
+                strokeDasharray="5 5"
+                fill="transparent"
+                strokeWidth={1.5}
+              />
+              <Area
+                type="monotone"
+                dataKey="attendance"
+                stroke="var(--color-chart-1)"
+                strokeWidth={2.5}
+                fill="url(#attendanceFill)"
+              />
             </AreaChart>
           </ResponsiveContainer>
         </div>
@@ -78,7 +115,14 @@ export default function CommandCenterAnalytics({
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
-                  <Pie data={operationsMix} dataKey="value" nameKey="name" innerRadius={54} outerRadius={76} paddingAngle={3}>
+                  <Pie
+                    data={operationsMix}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={54}
+                    outerRadius={76}
+                    paddingAngle={3}
+                  >
                     {operationsMix.map((entry) => (
                       <Cell key={entry.name} fill={entry.fill} />
                     ))}
@@ -90,10 +134,15 @@ export default function CommandCenterAnalytics({
               {operationsMix.map((entry) => (
                 <div key={entry.name} className="flex items-center justify-between text-sm">
                   <span className="flex items-center gap-2 text-[var(--color-muted-foreground)]">
-                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: entry.fill }} />
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: entry.fill }}
+                    />
                     {entry.name}
                   </span>
-                  <span className="font-semibold text-[var(--color-foreground)]">{entry.value}</span>
+                  <span className="font-semibold text-[var(--color-foreground)]">
+                    {entry.value}
+                  </span>
                 </div>
               ))}
             </div>

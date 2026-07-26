@@ -25,7 +25,9 @@ interface CliOptions {
 
 function printUsage() {
   const command = basename(process.argv[1] ?? "process-performance-index.ts");
-  console.error(`Usage: ${command} <input_csv> [--output <path>] [--format csv|json] [--rank-by performance_index|attendance_percentage|productivity_index] [--daily-office-hours <number>] [--expected-working-days <number>]`);
+  console.error(
+    `Usage: ${command} <input_csv> [--output <path>] [--format csv|json] [--rank-by performance_index|attendance_percentage|productivity_index] [--daily-office-hours <number>] [--expected-working-days <number>]`,
+  );
 }
 
 function readOptionValue(args: string[], index: number, flag: string) {
@@ -73,8 +75,14 @@ function parseCliOptions(args: string[]): CliOptions {
 
     if (arg === "--rank-by") {
       const value = readOptionValue(args, index, arg);
-      if (value !== "performance_index" && value !== "attendance_percentage" && value !== "productivity_index") {
-        throw new Error("--rank-by must be performance_index, attendance_percentage, or productivity_index.");
+      if (
+        value !== "performance_index" &&
+        value !== "attendance_percentage" &&
+        value !== "productivity_index"
+      ) {
+        throw new Error(
+          "--rank-by must be performance_index, attendance_percentage, or productivity_index.",
+        );
       }
       rankBy = value;
       index += 1;
@@ -141,9 +149,9 @@ function splitCsvRecord(record: string) {
     const char = record[index];
     const next = record[index + 1];
 
-    if (char === "\"") {
-      if (quoted && next === "\"") {
-        cell += "\"";
+    if (char === '"') {
+      if (quoted && next === '"') {
+        cell += '"';
         index += 1;
       } else {
         quoted = !quoted;
@@ -173,9 +181,9 @@ function splitCsvRecords(content: string) {
     const char = content[index];
     const next = content[index + 1];
 
-    if (char === "\"") {
+    if (char === '"') {
       record += char;
-      if (quoted && next === "\"") {
+      if (quoted && next === '"') {
         record += next;
         index += 1;
       } else {
@@ -227,7 +235,7 @@ function parseCsv(content: string) {
 
 function escapeCsvCell(value: string) {
   if (/[",\r\n]/.test(value)) {
-    return `"${value.replaceAll("\"", "\"\"")}"`;
+    return `"${value.replaceAll('"', '""')}"`;
   }
   return value;
 }
@@ -245,7 +253,11 @@ function toCsv(rows: CsvRow[]) {
   return `${lines.join("\n")}\n`;
 }
 
-function calculateMetrics(row: CsvRow, dailyOfficeHoursOverride?: number, expectedWorkingDaysOverride?: number) {
+function calculateMetrics(
+  row: CsvRow,
+  dailyOfficeHoursOverride?: number,
+  expectedWorkingDaysOverride?: number,
+) {
   const present = parseNumber(row["Present (Count)"]);
   const late = parseNumber(row["Late (Count)"]);
   const halfDay = parseNumber(row["Half_Day (Count)"]);
@@ -262,12 +274,15 @@ function calculateMetrics(row: CsvRow, dailyOfficeHoursOverride?: number, expect
     parseNumber(row["Daily_Office_Hours (A constant input, e.g., 8)"] || row.Daily_Office_Hours);
   const expectedWorkingDays =
     expectedWorkingDaysOverride ??
-    parseInteger(row["Expected_Working_Days (A constant input, e.g., 26)"] || row.Expected_Working_Days);
+    parseInteger(
+      row["Expected_Working_Days (A constant input, e.g., 26)"] || row.Expected_Working_Days,
+    );
 
   const approvedLeaves = paidLeave + sickLeave + casualLeave;
   const unapprovedLeave = absent + unpaidLeave;
   const latePenalty = Math.floor(late / 3);
-  const attendanceScore = present + late + halfDay - (latePenalty + halfDay * 0.5 + unapprovedLeave);
+  const attendanceScore =
+    present + late + halfDay - (latePenalty + halfDay * 0.5 + unapprovedLeave);
   const effectiveExpectedDays = Math.max(expectedWorkingDays - approvedLeaves, 0);
   const attendancePercentage =
     effectiveExpectedDays > 0 ? (attendanceScore / effectiveExpectedDays) * 100 : 0;
@@ -332,8 +347,14 @@ function main() {
   }
 
   const rows = parseCsv(readFileSync(options.inputCsv, "utf8"));
-  const processed = processRows(rows, options.rankBy, options.dailyOfficeHours, options.expectedWorkingDays);
-  const output = options.format === "json" ? `${JSON.stringify(processed, null, 2)}\n` : toCsv(processed);
+  const processed = processRows(
+    rows,
+    options.rankBy,
+    options.dailyOfficeHours,
+    options.expectedWorkingDays,
+  );
+  const output =
+    options.format === "json" ? `${JSON.stringify(processed, null, 2)}\n` : toCsv(processed);
 
   if (options.output) {
     writeFileSync(options.output, output, "utf8");

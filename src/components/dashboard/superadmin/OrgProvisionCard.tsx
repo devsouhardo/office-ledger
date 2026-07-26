@@ -1,11 +1,9 @@
 // src/components/dashboard/superadmin/OrgProvisionCard.tsx
 "use client";
 
-import { useState } from "react";
 import { Rocket, ServerCog } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -14,6 +12,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import type { OrgRow } from "./org-types";
 
 type ProvisionFormState = {
@@ -128,7 +128,10 @@ export default function OrgProvisionCard({
             New workspace
           </Button>
         </div>
-        <div className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/10 blur-2xl" aria-hidden />
+        <div
+          className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/10 blur-2xl"
+          aria-hidden
+        />
       </div>
 
       <Dialog
@@ -147,7 +150,8 @@ export default function OrgProvisionCard({
             <DialogHeader>
               <DialogTitle>Provision workspace</DialogTitle>
               <DialogDescription>
-                Create a tenant, manager owner, and first office. Credentials are handed to the manager for first login.
+                Create a tenant, manager owner, and first office. Credentials are handed to the
+                manager for first login.
               </DialogDescription>
             </DialogHeader>
 
@@ -167,7 +171,9 @@ export default function OrgProvisionCard({
                 <select
                   className={SELECT_CLASS}
                   value={form.organizationMode}
-                  onChange={(event) => update("organizationMode", event.target.value as "existing" | "new")}
+                  onChange={(event) =>
+                    update("organizationMode", event.target.value as "existing" | "new")
+                  }
                 >
                   <option value="new">Create new</option>
                   <option value="existing">Use existing</option>
@@ -193,47 +199,95 @@ export default function OrgProvisionCard({
               ) : (
                 <>
                   <Field label="Organization name">
-                    <Input value={form.organizationName} onChange={(event) => update("organizationName", event.target.value)} required />
+                    <Input
+                      value={form.organizationName}
+                      onChange={(event) => update("organizationName", event.target.value)}
+                      required
+                    />
                   </Field>
                   <Field label="Billing email">
-                    <Input type="email" value={form.billingEmail} onChange={(event) => update("billingEmail", event.target.value)} required />
+                    <Input
+                      type="email"
+                      value={form.billingEmail}
+                      onChange={(event) => update("billingEmail", event.target.value)}
+                      required
+                    />
                   </Field>
                 </>
               )}
             </div>
 
             <div className="space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Manager owner</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">
+                Manager owner
+              </p>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Manager name">
-                  <Input value={form.managerName} onChange={(event) => update("managerName", event.target.value)} required />
+                  <Input
+                    value={form.managerName}
+                    onChange={(event) => update("managerName", event.target.value)}
+                    required
+                  />
                 </Field>
                 <Field label="Manager email">
-                  <Input type="email" value={form.managerEmail} onChange={(event) => update("managerEmail", event.target.value)} required />
+                  <Input
+                    type="email"
+                    value={form.managerEmail}
+                    onChange={(event) => update("managerEmail", event.target.value)}
+                    required
+                  />
                 </Field>
                 <Field label="Employee ID">
-                  <Input value={form.managerEmployeeId} onChange={(event) => update("managerEmployeeId", event.target.value)} required />
+                  <Input
+                    value={form.managerEmployeeId}
+                    onChange={(event) => update("managerEmployeeId", event.target.value)}
+                    required
+                  />
                 </Field>
                 <Field label="Phone">
-                  <Input type="tel" value={form.managerPhone} onChange={(event) => update("managerPhone", event.target.value)} required />
+                  <Input
+                    type="tel"
+                    value={form.managerPhone}
+                    onChange={(event) => update("managerPhone", event.target.value)}
+                    required
+                  />
                 </Field>
                 <Field label="Temporary password">
-                  <Input type="password" value={form.managerPassword} onChange={(event) => update("managerPassword", event.target.value)} required />
+                  <Input
+                    type="password"
+                    value={form.managerPassword}
+                    onChange={(event) => update("managerPassword", event.target.value)}
+                    required
+                  />
                 </Field>
               </div>
             </div>
 
             <div className="space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">First office</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">
+                First office
+              </p>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Office name">
-                  <Input value={form.officeName} onChange={(event) => update("officeName", event.target.value)} required />
+                  <Input
+                    value={form.officeName}
+                    onChange={(event) => update("officeName", event.target.value)}
+                    required
+                  />
                 </Field>
                 <Field label="Office address">
-                  <Input value={form.officeAddress} onChange={(event) => update("officeAddress", event.target.value)} required />
+                  <Input
+                    value={form.officeAddress}
+                    onChange={(event) => update("officeAddress", event.target.value)}
+                    required
+                  />
                 </Field>
                 <Field label="Timezone">
-                  <Input value={form.officeTimezone} onChange={(event) => update("officeTimezone", event.target.value)} required />
+                  <Input
+                    value={form.officeTimezone}
+                    onChange={(event) => update("officeTimezone", event.target.value)}
+                    required
+                  />
                 </Field>
                 <Field label="Capacity">
                   <Input
@@ -246,7 +300,12 @@ export default function OrgProvisionCard({
             </div>
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setOpen(false)}
+                disabled={busy}
+              >
                 Cancel
               </Button>
               <Button type="submit" disabled={busy}>

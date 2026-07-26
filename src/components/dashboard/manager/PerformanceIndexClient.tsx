@@ -1,7 +1,19 @@
 "use client";
 
+import {
+  Activity,
+  AlertTriangle,
+  CalendarRange,
+  Eye,
+  Gauge,
+  RefreshCw,
+  Save,
+  Search,
+  ShieldCheck,
+  Trophy,
+  X,
+} from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, AlertTriangle, CalendarRange, Eye, Gauge, RefreshCw, Save, Search, ShieldCheck, Trophy, X } from "lucide-react";
 import {
   DataTable,
   EmptyState,
@@ -18,12 +30,23 @@ import {
   StatusBadge,
   TableSkeleton,
 } from "@/components/app/ui";
+import {
+  formatDateLabel,
+  formatDateTimeLabel,
+  PaginationControls,
+} from "@/components/dashboard/manager/manager-report-ui";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatDateLabel, formatDateTimeLabel, PaginationControls } from "@/components/dashboard/manager/manager-report-ui";
 import type {
   PerformanceIndexResponse,
   PerformanceIndexRow,
@@ -100,9 +123,19 @@ const EMPTY_RESPONSE: PerformanceIndexResponse = {
 };
 
 const CORRECTABLE_STATUSES = [
-  "present", "absent", "late", "late_excused", "remote_approved",
-  "remote_rejected", "remote_pending", "missing_checkout",
-  "approved_leave", "half_day_present", "half_day_absent", "holiday", "weekend",
+  "present",
+  "absent",
+  "late",
+  "late_excused",
+  "remote_approved",
+  "remote_rejected",
+  "remote_pending",
+  "missing_checkout",
+  "approved_leave",
+  "half_day_present",
+  "half_day_absent",
+  "holiday",
+  "weekend",
 ];
 
 /* ── Helpers ───────────────────────────────────────────────── */
@@ -132,8 +165,11 @@ function prettyStatus(status: string | null | undefined) {
   return String(status ?? "unknown").replaceAll("_", " ");
 }
 
-function dayStatusTone(status: string): "success" | "warning" | "caution" | "danger" | "info" | "muted" {
-  if (["present", "remote_approved", "late_excused", "half_day_present"].includes(status)) return "success";
+function dayStatusTone(
+  status: string,
+): "success" | "warning" | "caution" | "danger" | "info" | "muted" {
+  if (["present", "remote_approved", "late_excused", "half_day_present"].includes(status))
+    return "success";
   if (["late", "late_pending"].includes(status)) return "caution";
   if (["remote_pending", "missing_checkout", "half_day_absent"].includes(status)) return "warning";
   if (["absent", "remote_rejected"].includes(status)) return "danger";
@@ -156,7 +192,10 @@ function correctionInitial(day: PerformanceDayRow): CorrectionForm {
   };
 }
 
-interface AppliedTimeline { startDate: string; endDate: string; }
+interface AppliedTimeline {
+  startDate: string;
+  endDate: string;
+}
 
 /* ── Ranking Table ─────────────────────────────────────────── */
 
@@ -210,7 +249,11 @@ function PerformanceIndexTable({
                 </th>
                 <th
                   className="sticky-col-2 py-3 pr-4 align-middle font-semibold"
-                  style={{ left: RANK_COLUMN_WIDTH, width: EMPLOYEE_COLUMN_WIDTH, minWidth: EMPLOYEE_COLUMN_WIDTH }}
+                  style={{
+                    left: RANK_COLUMN_WIDTH,
+                    width: EMPLOYEE_COLUMN_WIDTH,
+                    minWidth: EMPLOYEE_COLUMN_WIDTH,
+                  }}
                 >
                   Employee
                 </th>
@@ -236,7 +279,10 @@ function PerformanceIndexTable({
             </thead>
             <tbody className="divide-y divide-[var(--color-border)]">
               {rows.map((row, index) => (
-                <tr key={row.userId} className="transition-colors hover:bg-[var(--color-primary-muted)]/50">
+                <tr
+                  key={row.userId}
+                  className="transition-colors hover:bg-[var(--color-primary-muted)]/50"
+                >
                   <td
                     className="sticky-col py-3.5 pr-4 font-semibold text-[var(--color-foreground)]"
                     style={{ width: RANK_COLUMN_WIDTH, minWidth: RANK_COLUMN_WIDTH }}
@@ -245,37 +291,68 @@ function PerformanceIndexTable({
                   </td>
                   <td
                     className="sticky-col-2 py-3.5 pr-4"
-                    style={{ left: RANK_COLUMN_WIDTH, width: EMPLOYEE_COLUMN_WIDTH, minWidth: EMPLOYEE_COLUMN_WIDTH }}
+                    style={{
+                      left: RANK_COLUMN_WIDTH,
+                      width: EMPLOYEE_COLUMN_WIDTH,
+                      minWidth: EMPLOYEE_COLUMN_WIDTH,
+                    }}
                   >
                     <div className="space-y-0.5">
                       <p className="font-semibold text-[var(--color-foreground)]">{row.name}</p>
-                      <p className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted-foreground)]">{row.employeeId}</p>
+                      <p className="text-xs font-medium uppercase tracking-wider text-[var(--color-muted-foreground)]">
+                        {row.employeeId}
+                      </p>
                     </div>
                   </td>
                   <td className="py-3.5 pr-4">{row.designation ?? "Not assigned"}</td>
                   <td className="py-3.5 pr-4">{row.department ?? "Unassigned"}</td>
                   <td className="py-3.5 pr-4">{formatDateLabel(row.joiningDate)}</td>
                   <td className="py-3.5 pr-4">{formatDateLabel(row.effectiveStart)}</td>
-                  <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.expectedWorkingDays}</td>
-                  <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.presentCount}</td>
-                  <td className="py-3.5 pr-4 font-medium text-[var(--color-caution-text)]">{row.lateCount}</td>
-                  <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{row.halfDayCount}</td>
+                  <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">
+                    {row.expectedWorkingDays}
+                  </td>
+                  <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">
+                    {row.presentCount}
+                  </td>
+                  <td className="py-3.5 pr-4 font-medium text-[var(--color-caution-text)]">
+                    {row.lateCount}
+                  </td>
+                  <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">
+                    {row.halfDayCount}
+                  </td>
                   <td className="py-3.5 pr-4">
                     <div className="space-y-0.5">
-                      <p className="font-medium text-[var(--color-danger-text)]">{row.absentCount}</p>
-                      <p className="text-xs text-[var(--color-muted-foreground)]">No-show: {row.noShowCount}</p>
+                      <p className="font-medium text-[var(--color-danger-text)]">
+                        {row.absentCount}
+                      </p>
+                      <p className="text-xs text-[var(--color-muted-foreground)]">
+                        No-show: {row.noShowCount}
+                      </p>
                     </div>
                   </td>
                   <td className="py-3.5 pr-4">{row.paidLeaveCount}</td>
                   <td className="py-3.5 pr-4">{row.sickLeaveCount}</td>
                   <td className="py-3.5 pr-4">{row.casualLeaveCount}</td>
                   <td className="py-3.5 pr-4">{row.unpaidLeaveCount}</td>
-                  <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">{formatMetric(row.totalWorkingHours)}</td>
-                  <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">{formatMetric(row.attendancePercentage, "%")}</td>
-                  <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">{formatMetric(row.productivityIndex, "%")}</td>
-                  <td className="py-3.5 pr-4 font-semibold text-[var(--color-success-text)]">{formatMetric(row.performanceIndex, "%")}</td>
+                  <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">
+                    {formatMetric(row.totalWorkingHours)}
+                  </td>
+                  <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">
+                    {formatMetric(row.attendancePercentage, "%")}
+                  </td>
+                  <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">
+                    {formatMetric(row.productivityIndex, "%")}
+                  </td>
+                  <td className="py-3.5 pr-4 font-semibold text-[var(--color-success-text)]">
+                    {formatMetric(row.performanceIndex, "%")}
+                  </td>
                   <td className="py-3.5">
-                    <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => onOpenDaily(row)}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1.5 px-2.5 text-xs"
+                      onClick={() => onOpenDaily(row)}
+                    >
                       <Eye className="h-3.5 w-3.5" />
                       Days
                     </Button>
@@ -295,20 +372,35 @@ function PerformanceIndexTable({
                 <p className="font-semibold text-[var(--color-foreground)]">{row.name}</p>
                 <p className="text-xs text-[var(--color-muted-foreground)]">{row.employeeId}</p>
               </div>
-              <span className="text-sm font-semibold text-[var(--color-primary-text)]">#{(page - 1) * pageSize + index + 1}</span>
+              <span className="text-sm font-semibold text-[var(--color-primary-text)]">
+                #{(page - 1) * pageSize + index + 1}
+              </span>
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
               <p>
-                <span className="block text-xs text-[var(--color-muted-foreground)]">Attendance</span>
-                <span className="font-semibold text-[var(--color-foreground)]">{formatMetric(row.attendancePercentage, "%")}</span>
+                <span className="block text-xs text-[var(--color-muted-foreground)]">
+                  Attendance
+                </span>
+                <span className="font-semibold text-[var(--color-foreground)]">
+                  {formatMetric(row.attendancePercentage, "%")}
+                </span>
               </p>
               <p>
-                <span className="block text-xs text-[var(--color-muted-foreground)]">Performance</span>
-                <span className="font-semibold text-[var(--color-foreground)]">{formatMetric(row.performanceIndex, "%")}</span>
+                <span className="block text-xs text-[var(--color-muted-foreground)]">
+                  Performance
+                </span>
+                <span className="font-semibold text-[var(--color-foreground)]">
+                  {formatMetric(row.performanceIndex, "%")}
+                </span>
               </p>
             </div>
             <div className="mt-3">
-              <Button variant="outline" size="sm" className="w-full gap-1.5 text-xs" onClick={() => onOpenDaily(row)}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full gap-1.5 text-xs"
+                onClick={() => onOpenDaily(row)}
+              >
                 <Eye className="h-3.5 w-3.5" />
                 View daily breakdown
               </Button>
@@ -353,7 +445,10 @@ export default function PerformanceIndexClient() {
   const [correctionForm, setCorrectionForm] = useState<CorrectionForm | null>(null);
   const [correctionSaving, setCorrectionSaving] = useState(false);
 
-  const canCorrectRecords = useMemo(() => response.permissions?.canCorrectRecords ?? false, [response.permissions]);
+  const canCorrectRecords = useMemo(
+    () => response.permissions?.canCorrectRecords ?? false,
+    [response.permissions],
+  );
 
   /* Reset page on filter change */
   useEffect(() => {
@@ -362,7 +457,10 @@ export default function PerformanceIndexClient() {
 
   /* Load performance index */
   useEffect(() => {
-    if (!appliedTimeline) { setLoading(false); return; }
+    if (!appliedTimeline) {
+      setLoading(false);
+      return;
+    }
 
     const controller = new AbortController();
 
@@ -391,7 +489,9 @@ export default function PerformanceIndexClient() {
         setResponse(data);
       } catch (error: unknown) {
         if (controller.signal.aborted) return;
-        setErrorText(error instanceof Error ? error.message : "Failed to load the performance index.");
+        setErrorText(
+          error instanceof Error ? error.message : "Failed to load the performance index.",
+        );
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -399,7 +499,16 @@ export default function PerformanceIndexClient() {
 
     void loadPerformanceIndex();
     return () => controller.abort();
-  }, [appliedTimeline, deferredSearch, department, designation, rankingMetric, page, pageSize, refreshKey]);
+  }, [
+    appliedTimeline,
+    deferredSearch,
+    department,
+    designation,
+    rankingMetric,
+    page,
+    pageSize,
+    refreshKey,
+  ]);
 
   /* Load daily breakdown */
   const loadDailyRows = async (row: PerformanceIndexRow) => {
@@ -414,7 +523,9 @@ export default function PerformanceIndexClient() {
         startDate: appliedTimeline.startDate,
         endDate: appliedTimeline.endDate,
       });
-      const result = await fetch(`/api/manager/performance-index/daily?${query.toString()}`, { cache: "no-store" });
+      const result = await fetch(`/api/manager/performance-index/daily?${query.toString()}`, {
+        cache: "no-store",
+      });
       const data = await result.json();
       if (!result.ok) throw new Error(data.error || "Failed to load daily rows.");
       setDailyRows((data.data ?? data.rows ?? []) as PerformanceDayRow[]);
@@ -440,8 +551,14 @@ export default function PerformanceIndexClient() {
   /* Submit correction */
   const submitCorrection = async () => {
     if (!correctionTarget || !correctionForm) return;
-    if (!correctionForm.reason.trim()) { setDailyError("A correction reason is required."); return; }
-    if (!correctionForm.confirmed) { setDailyError("Please confirm you understand this correction can only be made once."); return; }
+    if (!correctionForm.reason.trim()) {
+      setDailyError("A correction reason is required.");
+      return;
+    }
+    if (!correctionForm.confirmed) {
+      setDailyError("Please confirm you understand this correction can only be made once.");
+      return;
+    }
     setCorrectionSaving(true);
     setDailyError("");
     try {
@@ -475,25 +592,46 @@ export default function PerformanceIndexClient() {
   };
 
   const resetFilters = () => {
-    setSearch(""); setDepartment("all"); setDesignation("all");
-    setRankingMetric("performanceIndex"); setPage(1); setPageSize(20);
+    setSearch("");
+    setDepartment("all");
+    setDesignation("all");
+    setRankingMetric("performanceIndex");
+    setPage(1);
+    setPageSize(20);
   };
 
   const applyTimeline = () => {
-    if (!draftStartDate || !draftEndDate) { setErrorText("Start date and end date are required."); return; }
-    if (draftStartDate > draftEndDate) { setErrorText("Start date cannot be later than end date."); return; }
-    setErrorText(""); setSearch(""); setDepartment("all"); setDesignation("all");
-    setRankingMetric("performanceIndex"); setPage(1);
+    if (!draftStartDate || !draftEndDate) {
+      setErrorText("Start date and end date are required.");
+      return;
+    }
+    if (draftStartDate > draftEndDate) {
+      setErrorText("Start date cannot be later than end date.");
+      return;
+    }
+    setErrorText("");
+    setSearch("");
+    setDepartment("all");
+    setDesignation("all");
+    setRankingMetric("performanceIndex");
+    setPage(1);
     setAppliedTimeline({ startDate: draftStartDate, endDate: draftEndDate });
-    setSelectedRow(null); setDailyRows([]);
+    setSelectedRow(null);
+    setDailyRows([]);
   };
 
   const clearTimeline = () => {
-    setAppliedTimeline(null); setResponse(EMPTY_RESPONSE);
-    setLoading(false); setErrorText("");
-    setSearch(""); setDepartment("all"); setDesignation("all");
-    setRankingMetric("performanceIndex"); setPage(1);
-    setSelectedRow(null); setDailyRows([]);
+    setAppliedTimeline(null);
+    setResponse(EMPTY_RESPONSE);
+    setLoading(false);
+    setErrorText("");
+    setSearch("");
+    setDepartment("all");
+    setDesignation("all");
+    setRankingMetric("performanceIndex");
+    setPage(1);
+    setSelectedRow(null);
+    setDailyRows([]);
   };
 
   const timelineLabel = appliedTimeline
@@ -507,7 +645,12 @@ export default function PerformanceIndexClient() {
         title="Performance index ranking"
         description="Select a reporting timeline first, then inspect the ranking and apply compact filters on that result set. Office hours and expected working days are calculated automatically."
         actions={
-          <Button variant="outline" size="sm" onClick={() => setRefreshKey((c) => c + 1)} disabled={!appliedTimeline}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setRefreshKey((c) => c + 1)}
+            disabled={!appliedTimeline}
+          >
             <RefreshCw className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
             Refresh
           </Button>
@@ -520,7 +663,11 @@ export default function PerformanceIndexClient() {
         description="Choose the reporting period. The system automatically calculates office hours and expected working days from workspace settings."
         action={
           <div className="flex flex-wrap items-center gap-2">
-            {appliedTimeline && <Button type="button" variant="ghost" size="sm" onClick={clearTimeline}>Reset timeline</Button>}
+            {appliedTimeline && (
+              <Button type="button" variant="ghost" size="sm" onClick={clearTimeline}>
+                Reset timeline
+              </Button>
+            )}
             <Button type="button" size="sm" onClick={applyTimeline}>
               <CalendarRange className="h-3.5 w-3.5" />
               View ranking
@@ -531,11 +678,21 @@ export default function PerformanceIndexClient() {
         <div className="grid gap-3 lg:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="perf-start">Start date</Label>
-            <Input id="perf-start" type="date" value={draftStartDate} onChange={(e) => setDraftStartDate(e.target.value)} />
+            <Input
+              id="perf-start"
+              type="date"
+              value={draftStartDate}
+              onChange={(e) => setDraftStartDate(e.target.value)}
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="perf-end">End date</Label>
-            <Input id="perf-end" type="date" value={draftEndDate} onChange={(e) => setDraftEndDate(e.target.value)} />
+            <Input
+              id="perf-end"
+              type="date"
+              value={draftEndDate}
+              onChange={(e) => setDraftEndDate(e.target.value)}
+            />
           </div>
         </div>
         <div className="mt-4 rounded-lg border border-[var(--color-info-border)] bg-[var(--color-info-surface)] px-4 py-3 text-sm text-[var(--color-info-text)]">
@@ -564,40 +721,81 @@ export default function PerformanceIndexClient() {
               icon={Trophy}
               tone="amber"
             />
-            <StatCard label="Avg performance index" value={formatMetric(response.summary.averagePerformanceIndex, "%")} icon={Gauge} tone="brand" featured />
-            <StatCard label="Avg productivity index" value={formatMetric(response.summary.averageProductivityIndex, "%")} icon={Activity} tone="sky" featured />
+            <StatCard
+              label="Avg performance index"
+              value={formatMetric(response.summary.averagePerformanceIndex, "%")}
+              icon={Gauge}
+              tone="brand"
+              featured
+            />
+            <StatCard
+              label="Avg productivity index"
+              value={formatMetric(response.summary.averageProductivityIndex, "%")}
+              icon={Activity}
+              tone="sky"
+              featured
+            />
           </div>
 
           {/* Compact filters */}
           <SectionCard
             title="Compact filters"
             description="Search and slice the ranking on the selected timeline."
-            action={<Button type="button" variant="ghost" size="sm" onClick={resetFilters}>Clear filters</Button>}
+            action={
+              <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
+                Clear filters
+              </Button>
+            }
           >
             <FilterBar className="border-0 bg-transparent p-0">
               <FilterField label="Search" minWidth="12rem">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--color-muted-foreground)]" />
-                  <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search employees" className="pl-9" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search employees"
+                    className="pl-9"
+                  />
                 </div>
               </FilterField>
 
               <FilterField label="Department" shrink minWidth="10rem">
-                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm" value={department} onChange={(e) => setDepartment(e.target.value)}>
+                <select
+                  className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm"
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                >
                   <option value="all">All departments</option>
-                  {response.filters.departments.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                  {response.filters.departments.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
                 </select>
               </FilterField>
 
               <FilterField label="Designation" shrink minWidth="10rem">
-                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm" value={designation} onChange={(e) => setDesignation(e.target.value)}>
+                <select
+                  className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm"
+                  value={designation}
+                  onChange={(e) => setDesignation(e.target.value)}
+                >
                   <option value="all">All designations</option>
-                  {response.filters.designations.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                  {response.filters.designations.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
                 </select>
               </FilterField>
 
               <FilterField label="Rank by" shrink minWidth="10rem">
-                <select className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm" value={rankingMetric} onChange={(e) => setRankingMetric(e.target.value as PerformanceRankingMetric)}>
+                <select
+                  className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm"
+                  value={rankingMetric}
+                  onChange={(e) => setRankingMetric(e.target.value as PerformanceRankingMetric)}
+                >
                   <option value="performanceIndex">Performance index</option>
                   <option value="attendancePercentage">Attendance percentage</option>
                   <option value="productivityIndex">Productivity index</option>
@@ -606,7 +804,12 @@ export default function PerformanceIndexClient() {
             </FilterBar>
 
             <p className="mt-3 text-xs text-[var(--color-muted-foreground)]">
-              Ranking is sorted by <span className="font-semibold text-[var(--color-foreground)]">{getRankingMetricLabel(response.filters.rankingMetric)}</span>. Attendance uses the point-based penalty system; productivity uses tracked hours against effective expected hours.
+              Ranking is sorted by{" "}
+              <span className="font-semibold text-[var(--color-foreground)]">
+                {getRankingMetricLabel(response.filters.rankingMetric)}
+              </span>
+              . Attendance uses the point-based penalty system; productivity uses tracked hours
+              against effective expected hours.
             </p>
           </SectionCard>
 
@@ -643,7 +846,14 @@ export default function PerformanceIndexClient() {
                 title={`Daily breakdown: ${selectedRow.name}`}
                 description="Each resolved working day for the selected period. Organization owners can create one official correction per past day."
                 action={
-                  <Button variant="outline" size="sm" onClick={() => { setSelectedRow(null); setDailyRows([]); }}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedRow(null);
+                      setDailyRows([]);
+                    }}
+                  >
                     <X className="h-3.5 w-3.5" />
                     Close
                   </Button>
@@ -654,9 +864,15 @@ export default function PerformanceIndexClient() {
                 {dailyLoading ? (
                   <TableSkeleton rows={6} />
                 ) : dailyRows.length === 0 ? (
-                  <EmptyState title="No daily rows found" description="No resolved days were found for this employee in the selected period." />
+                  <EmptyState
+                    title="No daily rows found"
+                    description="No resolved days were found for this employee in the selected period."
+                  />
                 ) : (
-                  <DataTable hint="Scroll horizontally to see all day detail columns." stickyHeader={false}>
+                  <DataTable
+                    hint="Scroll horizontally to see all day detail columns."
+                    stickyHeader={false}
+                  >
                     <table className="text-left text-sm text-[var(--color-muted-foreground)]">
                       <thead className="border-b border-[var(--color-border)] text-[11px] uppercase tracking-[0.22em] text-[var(--color-muted-foreground)]">
                         <tr>
@@ -668,23 +884,35 @@ export default function PerformanceIndexClient() {
                           <th className="py-3 pr-4 align-middle font-semibold">Check-in</th>
                           <th className="py-3 pr-4 align-middle font-semibold">Check-out</th>
                           <th className="py-3 pr-4 align-middle font-semibold">Flags</th>
-                          {canCorrectRecords && <th className="py-3 align-middle font-semibold">Action</th>}
+                          {canCorrectRecords && (
+                            <th className="py-3 align-middle font-semibold">Action</th>
+                          )}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--color-border)]">
                         {dailyRows.map((day) => (
-                          <tr key={day.workDate} className="transition-colors hover:bg-[var(--color-primary-muted)]/40">
+                          <tr
+                            key={day.workDate}
+                            className="transition-colors hover:bg-[var(--color-primary-muted)]/40"
+                          >
                             <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">
                               {formatDateLabel(`${day.workDate}T00:00:00.000Z`)}
                             </td>
                             <td className="py-3.5 pr-4">
                               <div className="space-y-1">
-                                <StatusBadge label={prettyStatus(day.dayStatus)} tone={dayStatusTone(day.dayStatus)} />
+                                <StatusBadge
+                                  label={prettyStatus(day.dayStatus)}
+                                  tone={dayStatusTone(day.dayStatus)}
+                                />
                                 {day.isCorrected && (
-                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-primary-text)]">Corrected</p>
+                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-primary-text)]">
+                                    Corrected
+                                  </p>
                                 )}
                                 {day.firstDayGrace && (
-                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-success-text)]">First-day grace</p>
+                                  <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--color-success-text)]">
+                                    First-day grace
+                                  </p>
                                 )}
                               </div>
                             </td>
@@ -694,19 +922,28 @@ export default function PerformanceIndexClient() {
                             <td className="py-3.5 pr-4">{formatDateTimeLabel(day.checkInAt)}</td>
                             <td className="py-3.5 pr-4">{formatDateTimeLabel(day.checkOutAt)}</td>
                             <td className="py-3.5 pr-4 text-xs leading-5">
-                              <p>Late: {day.lateByMinutes}m, {prettyStatus(day.lateReviewStatus)}</p>
+                              <p>
+                                Late: {day.lateByMinutes}m, {prettyStatus(day.lateReviewStatus)}
+                              </p>
                               <p>Remote: {prettyStatus(day.remoteApprovalStatus)}</p>
                               <p>Missing checkout: {prettyStatus(day.missingCheckoutStatus)}</p>
                             </td>
                             {canCorrectRecords && (
                               <td className="py-3.5">
                                 {!day.isCorrected ? (
-                                  <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => openCorrection(day)}>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 gap-1.5 px-2.5 text-xs"
+                                    onClick={() => openCorrection(day)}
+                                  >
                                     <ShieldCheck className="h-3.5 w-3.5" />
                                     Correct
                                   </Button>
                                 ) : (
-                                  <span className="text-xs text-[var(--color-muted-foreground)]">—</span>
+                                  <span className="text-xs text-[var(--color-muted-foreground)]">
+                                    —
+                                  </span>
                                 )}
                               </td>
                             )}
@@ -723,7 +960,16 @@ export default function PerformanceIndexClient() {
       )}
 
       {/* Correction dialog */}
-      <Dialog open={Boolean(correctionTarget && correctionForm)} onOpenChange={(open) => { if (!open) { setCorrectionTarget(null); setCorrectionForm(null); setDailyError(""); } }}>
+      <Dialog
+        open={Boolean(correctionTarget && correctionForm)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCorrectionTarget(null);
+            setCorrectionForm(null);
+            setDailyError("");
+          }
+        }}
+      >
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Official correction</DialogTitle>
@@ -739,20 +985,31 @@ export default function PerformanceIndexClient() {
               {/* Before / after preview */}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)] p-4">
-                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-muted-foreground)]">Original</p>
-                  <p className="mt-2 font-semibold text-[var(--color-foreground)]">{prettyStatus(correctionTarget.dayStatus)}</p>
-                  <p className="text-sm text-[var(--color-muted-foreground)]">
-                    Expected {correctionTarget.expectedWorkFraction}, worked {correctionTarget.workedFraction}, absent {correctionTarget.absenceFraction}
+                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-muted-foreground)]">
+                    Original
+                  </p>
+                  <p className="mt-2 font-semibold text-[var(--color-foreground)]">
+                    {prettyStatus(correctionTarget.dayStatus)}
                   </p>
                   <p className="text-sm text-[var(--color-muted-foreground)]">
-                    Tracked {correctionTarget.trackedMinutes} of {correctionTarget.expectedMinutes} min
+                    Expected {correctionTarget.expectedWorkFraction}, worked{" "}
+                    {correctionTarget.workedFraction}, absent {correctionTarget.absenceFraction}
+                  </p>
+                  <p className="text-sm text-[var(--color-muted-foreground)]">
+                    Tracked {correctionTarget.trackedMinutes} of {correctionTarget.expectedMinutes}{" "}
+                    min
                   </p>
                 </div>
                 <div className="rounded-lg border border-[var(--color-primary-border)] bg-[var(--color-primary-muted)] p-4">
-                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-primary-text)]">Corrected preview</p>
-                  <p className="mt-2 font-semibold text-[var(--color-foreground)]">{prettyStatus(correctionForm.dayStatus)}</p>
+                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-primary-text)]">
+                    Corrected preview
+                  </p>
+                  <p className="mt-2 font-semibold text-[var(--color-foreground)]">
+                    {prettyStatus(correctionForm.dayStatus)}
+                  </p>
                   <p className="text-sm text-[var(--color-muted-foreground)]">
-                    Expected {correctionForm.expectedWorkFraction}, worked {correctionForm.workedFraction}, absent {correctionForm.absenceFraction}
+                    Expected {correctionForm.expectedWorkFraction}, worked{" "}
+                    {correctionForm.workedFraction}, absent {correctionForm.absenceFraction}
                   </p>
                   <p className="text-sm text-[var(--color-muted-foreground)]">
                     Tracked {correctionForm.trackedMinutes} of {correctionForm.expectedMinutes} min
@@ -764,59 +1021,168 @@ export default function PerformanceIndexClient() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-status">Corrected status</Label>
-                  <select id="corr-status" className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm" value={correctionForm.dayStatus} onChange={(e) => setCorrectionForm({ ...correctionForm, dayStatus: e.target.value })}>
-                    {CORRECTABLE_STATUSES.map((s) => <option key={s} value={s}>{prettyStatus(s)}</option>)}
+                  <select
+                    id="corr-status"
+                    className="h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm"
+                    value={correctionForm.dayStatus}
+                    onChange={(e) =>
+                      setCorrectionForm({ ...correctionForm, dayStatus: e.target.value })
+                    }
+                  >
+                    {CORRECTABLE_STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {prettyStatus(s)}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-exp">Expected fraction</Label>
-                  <Input id="corr-exp" type="number" min="0" max="1" step="0.25" value={correctionForm.expectedWorkFraction} onChange={(e) => setCorrectionForm({ ...correctionForm, expectedWorkFraction: e.target.value })} />
+                  <Input
+                    id="corr-exp"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.25"
+                    value={correctionForm.expectedWorkFraction}
+                    onChange={(e) =>
+                      setCorrectionForm({ ...correctionForm, expectedWorkFraction: e.target.value })
+                    }
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-wkd">Worked fraction</Label>
-                  <Input id="corr-wkd" type="number" min="0" max="1" step="0.25" value={correctionForm.workedFraction} onChange={(e) => setCorrectionForm({ ...correctionForm, workedFraction: e.target.value })} />
+                  <Input
+                    id="corr-wkd"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.25"
+                    value={correctionForm.workedFraction}
+                    onChange={(e) =>
+                      setCorrectionForm({ ...correctionForm, workedFraction: e.target.value })
+                    }
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-abs">Absence fraction</Label>
-                  <Input id="corr-abs" type="number" min="0" max="1" step="0.25" value={correctionForm.absenceFraction} onChange={(e) => setCorrectionForm({ ...correctionForm, absenceFraction: e.target.value })} />
+                  <Input
+                    id="corr-abs"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.25"
+                    value={correctionForm.absenceFraction}
+                    onChange={(e) =>
+                      setCorrectionForm({ ...correctionForm, absenceFraction: e.target.value })
+                    }
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-lv">Approved leave fraction</Label>
-                  <Input id="corr-lv" type="number" min="0" max="1" step="0.25" value={correctionForm.approvedLeaveFraction} onChange={(e) => setCorrectionForm({ ...correctionForm, approvedLeaveFraction: e.target.value })} />
+                  <Input
+                    id="corr-lv"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.25"
+                    value={correctionForm.approvedLeaveFraction}
+                    onChange={(e) =>
+                      setCorrectionForm({
+                        ...correctionForm,
+                        approvedLeaveFraction: e.target.value,
+                      })
+                    }
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-hd">Half-day fraction</Label>
-                  <Input id="corr-hd" type="number" min="0" max="1" step="0.25" value={correctionForm.halfDayFraction} onChange={(e) => setCorrectionForm({ ...correctionForm, halfDayFraction: e.target.value })} />
+                  <Input
+                    id="corr-hd"
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.25"
+                    value={correctionForm.halfDayFraction}
+                    onChange={(e) =>
+                      setCorrectionForm({ ...correctionForm, halfDayFraction: e.target.value })
+                    }
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-em">Expected minutes</Label>
-                  <Input id="corr-em" type="number" min="0" value={correctionForm.expectedMinutes} onChange={(e) => setCorrectionForm({ ...correctionForm, expectedMinutes: e.target.value })} />
+                  <Input
+                    id="corr-em"
+                    type="number"
+                    min="0"
+                    value={correctionForm.expectedMinutes}
+                    onChange={(e) =>
+                      setCorrectionForm({ ...correctionForm, expectedMinutes: e.target.value })
+                    }
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="corr-tm">Tracked minutes</Label>
-                  <Input id="corr-tm" type="number" min="0" value={correctionForm.trackedMinutes} onChange={(e) => setCorrectionForm({ ...correctionForm, trackedMinutes: e.target.value })} />
+                  <Input
+                    id="corr-tm"
+                    type="number"
+                    min="0"
+                    value={correctionForm.trackedMinutes}
+                    onChange={(e) =>
+                      setCorrectionForm({ ...correctionForm, trackedMinutes: e.target.value })
+                    }
+                  />
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <Label htmlFor="corr-reason">Correction reason</Label>
-                <Textarea id="corr-reason" className="min-h-[5rem]" value={correctionForm.reason} onChange={(e) => setCorrectionForm({ ...correctionForm, reason: e.target.value })} placeholder="Explain why this official correction is necessary." />
+                <Textarea
+                  id="corr-reason"
+                  className="min-h-[5rem]"
+                  value={correctionForm.reason}
+                  onChange={(e) => setCorrectionForm({ ...correctionForm, reason: e.target.value })}
+                  placeholder="Explain why this official correction is necessary."
+                />
               </div>
 
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-surface)] p-4 text-sm text-[var(--color-warning-text)]">
-                <input type="checkbox" className="mt-0.5 shrink-0 accent-[var(--color-primary)]" checked={correctionForm.confirmed} onChange={(e) => setCorrectionForm({ ...correctionForm, confirmed: e.target.checked })} />
+                <input
+                  type="checkbox"
+                  className="mt-0.5 shrink-0 accent-[var(--color-primary)]"
+                  checked={correctionForm.confirmed}
+                  onChange={(e) =>
+                    setCorrectionForm({ ...correctionForm, confirmed: e.target.checked })
+                  }
+                />
                 <span>
-                  <span className="font-semibold">I understand this correction can only be made once for this member and date.</span>
-                  {" "}It affects official reports while preserving raw records.
+                  <span className="font-semibold">
+                    I understand this correction can only be made once for this member and date.
+                  </span>{" "}
+                  It affects official reports while preserving raw records.
                 </span>
               </label>
 
-              {dailyError && <InlineAlert tone="danger"><AlertTriangle className="mr-2 inline h-4 w-4" />{dailyError}</InlineAlert>}
+              {dailyError && (
+                <InlineAlert tone="danger">
+                  <AlertTriangle className="mr-2 inline h-4 w-4" />
+                  {dailyError}
+                </InlineAlert>
+              )}
             </div>
           )}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setCorrectionTarget(null); setCorrectionForm(null); setDailyError(""); }}>Cancel</Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setCorrectionTarget(null);
+                setCorrectionForm(null);
+                setDailyError("");
+              }}
+            >
+              Cancel
+            </Button>
             <Button disabled={correctionSaving} onClick={() => void submitCorrection()}>
               <Save className="h-3.5 w-3.5" />
               {correctionSaving ? "Saving..." : "Create official correction"}

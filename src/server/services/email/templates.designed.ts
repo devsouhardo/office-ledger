@@ -25,21 +25,21 @@
 
 export type EmailTemplate = {
   /** May contain {{placeholders}}. */
-  subject: string
+  subject: string;
   /** Inbox preview text. May contain {{placeholders}}. */
-  preheader: string
+  preheader: string;
   /** Full HTML document. Contains {{placeholders}}. */
-  html: string
+  html: string;
   /** Plain-text fallback. Contains {{placeholders}}. */
-  text: string
-}
+  text: string;
+};
 
 export type RenderedEmail = {
-  subject: string
-  preheader: string
-  html: string
-  text: string
-}
+  subject: string;
+  preheader: string;
+  html: string;
+  text: string;
+};
 
 /* ------------------------------------------------------------------ */
 /* Brand tokens                                                        */
@@ -69,7 +69,7 @@ export const BRAND = {
     dangerBg: "#fdecec",
     dangerBorder: "#dc2626",
   },
-} as const
+} as const;
 
 /* ------------------------------------------------------------------ */
 /* Rendering helpers                                                   */
@@ -81,7 +81,7 @@ function escapeHtml(value: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;")
+    .replaceAll("'", "&#039;");
 }
 
 /**
@@ -95,12 +95,12 @@ function interpolate(
   mode: "html" | "text",
 ): string {
   return source.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key: string) => {
-    if (!(key in vars)) return match
-    const raw = vars[key]
-    if (raw === null || raw === undefined) return ""
-    const str = String(raw)
-    return mode === "html" ? escapeHtml(str) : str
-  })
+    if (!(key in vars)) return match;
+    const raw = vars[key];
+    if (raw === null || raw === undefined) return "";
+    const str = String(raw);
+    return mode === "html" ? escapeHtml(str) : str;
+  });
 }
 
 /** Interpolate a template's subject/preheader/html/text with the given vars. */
@@ -113,14 +113,14 @@ export function renderEmail(
     preheader: interpolate(template.preheader, vars, "text"),
     html: interpolate(template.html, vars, "html"),
     text: interpolate(template.text, vars, "text"),
-  }
+  };
 }
 
 /* ------------------------------------------------------------------ */
 /* Reusable base layout                                               */
 /* ------------------------------------------------------------------ */
 
-const C = BRAND.color
+const C = BRAND.color;
 
 /** Bulletproof, table-based CTA button. `href` may be a {{placeholder}}. */
 function button(label: string, href: string): string {
@@ -131,7 +131,7 @@ function button(label: string, href: string): string {
                     <a href="${href}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:700;line-height:1;color:#ffffff;text-decoration:none;border-radius:8px;background:${C.brand};">${label}</a>
                   </td>
                 </tr>
-              </table>`
+              </table>`;
 }
 
 /**
@@ -139,7 +139,7 @@ function button(label: string, href: string): string {
  * and footer. `contentHtml` may contain {{placeholders}} and CTA buttons.
  */
 function baseLayout(opts: { title: string; preheader: string; contentHtml: string }): string {
-  const { title, preheader, contentHtml } = opts
+  const { title, preheader, contentHtml } = opts;
   return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -203,16 +203,16 @@ ${contentHtml}
     </tr>
   </table>
 </body>
-</html>`
+</html>`;
 }
 
 /* Small content building blocks (keep copy + spacing consistent) ----- */
 
 const h1 = (text: string) =>
-  `                    <h1 style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:1.3;font-weight:700;color:${C.heading};">${text}</h1>`
+  `                    <h1 style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:1.3;font-weight:700;color:${C.heading};">${text}</h1>`;
 
 const p = (text: string, extra = "") =>
-  `                    <p style="margin:0 0 16px;${extra}">${text}</p>`
+  `                    <p style="margin:0 0 16px;${extra}">${text}</p>`;
 
 /** Tinted callout box. variant: info | warn | danger */
 function callout(variant: "info" | "warn" | "danger", html: string): string {
@@ -220,12 +220,12 @@ function callout(variant: "info" | "warn" | "danger", html: string): string {
     info: { bg: C.infoBg, border: C.brand },
     warn: { bg: C.warnBg, border: C.warnBorder },
     danger: { bg: C.dangerBg, border: C.dangerBorder },
-  }[variant]
+  }[variant];
   return `                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:4px 0 20px;">
                       <tr>
                         <td style="background:${map.bg};border-left:4px solid ${map.border};border-radius:8px;padding:14px 16px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:${C.text};">${html}</td>
                       </tr>
-                    </table>`
+                    </table>`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -266,7 +266,7 @@ If you did not request this, you can ignore this email.
 —
 ${BRAND.footerNotice}
 Need help? Contact {{supportEmail}}.`,
-}
+};
 
 /* ------------------------------------------------------------------ */
 /* 2. Welcome / Onboarding                                             */
@@ -304,18 +304,18 @@ We're glad to have you on board.
 —
 ${BRAND.footerNotice}
 Need help? Contact {{supportEmail}}.`,
-}
+};
 
 /* ------------------------------------------------------------------ */
 /* 3. Payment Receipt                                                  */
 /* ------------------------------------------------------------------ */
 
 function receiptRow(label: string, value: string, last = false): string {
-  const border = last ? "" : `border-bottom:1px solid ${C.rowBorder};`
+  const border = last ? "" : `border-bottom:1px solid ${C.rowBorder};`;
   return `                        <tr>
                           <td style="padding:11px 0;${border}font-family:Arial,Helvetica,sans-serif;font-size:14px;color:${C.muted};">${label}</td>
                           <td align="right" style="padding:11px 0;${border}font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:700;color:${C.heading};">${value}</td>
-                        </tr>`
+                        </tr>`;
 }
 
 export const PAYMENT_RECEIPT: EmailTemplate = {
@@ -364,7 +364,7 @@ No action is needed — this email confirms your payment.
 —
 ${BRAND.footerNotice}
 Need help? Contact {{supportEmail}}.`,
-}
+};
 
 /* ------------------------------------------------------------------ */
 /* 4. Subscription ends in 3 days                                     */
@@ -402,7 +402,7 @@ If you've already renewed, you can safely ignore this email.
 —
 ${BRAND.footerNotice}
 Need help? Contact {{supportEmail}}.`,
-}
+};
 
 /* ------------------------------------------------------------------ */
 /* 5. Subscription ends today                                          */
@@ -440,7 +440,7 @@ If you've already renewed, no further action is needed.
 —
 ${BRAND.footerNotice}
 Need help? Contact {{supportEmail}}.`,
-}
+};
 
 /* ------------------------------------------------------------------ */
 /* 6. Grace period ended / service shut down                          */
@@ -478,7 +478,7 @@ If you believe this is a mistake, please contact our team at {{supportEmail}} an
 —
 ${BRAND.footerNotice}
 Need help? Contact {{supportEmail}}.`,
-}
+};
 
 /* ------------------------------------------------------------------ */
 /* Registry                                                            */
@@ -491,6 +491,6 @@ export const EMAIL_TEMPLATES = {
   subscription_ends_in_3_days: SUBSCRIPTION_ENDS_IN_3_DAYS,
   subscription_ends_today: SUBSCRIPTION_ENDS_TODAY,
   service_shutdown: SERVICE_SHUTDOWN,
-} as const
+} as const;
 
-export type EmailTemplateKey = keyof typeof EMAIL_TEMPLATES
+export type EmailTemplateKey = keyof typeof EMAIL_TEMPLATES;

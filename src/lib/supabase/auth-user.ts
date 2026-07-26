@@ -1,8 +1,8 @@
 export type VerifiedAuthUser = {
-  id: string
-  email: string | null
-  user_metadata: Record<string, any>
-}
+  id: string;
+  email: string | null;
+  user_metadata: Record<string, any>;
+};
 
 /**
  * Resolves the signed-in user from the request cookies.
@@ -27,14 +27,14 @@ export type VerifiedAuthUser = {
  * route — call auth.getUser() directly if a future flow needs instant revocation.
  */
 export async function getVerifiedAuthUser(supabase: any): Promise<VerifiedAuthUser | null> {
-  const { data, error } = await supabase.auth.getClaims()
-  const claims = data?.claims
+  const { data, error } = await supabase.auth.getClaims();
+  const claims = data?.claims;
 
-  if (error || !claims?.sub) return null
+  if (error || !claims?.sub) return null;
 
   return {
     id: claims.sub,
     email: claims.email ?? null,
     user_metadata: claims.user_metadata ?? {},
-  }
+  };
 }

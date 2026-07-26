@@ -1,9 +1,22 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import { clearUserRecordsCache, loadUserRecords } from "../src/server/services/user-records.ts";
 
-const APP_USER = { id: "u1", auth_user_id: "auth-1", active_membership_id: "m1", full_name: "Owner", phone: "1" };
-const MEMBERSHIP = { id: "m1", user_id: "u1", organization_id: "o1", location_id: "l1", role: "manager", status: "active" };
+const APP_USER = {
+  id: "u1",
+  auth_user_id: "auth-1",
+  active_membership_id: "m1",
+  full_name: "Owner",
+  phone: "1",
+};
+const MEMBERSHIP = {
+  id: "m1",
+  user_id: "u1",
+  organization_id: "o1",
+  location_id: "l1",
+  role: "manager",
+  status: "active",
+};
 
 // Minimal stand-in for the PostgREST builder: every filter returns `this`, and the
 // terminal maybeSingle() resolves with whatever the table was seeded with.
@@ -31,7 +44,12 @@ function fakeAdmin(rows: Record<string, any>) {
 
 test("loadUserRecords assembles the context from app_users, memberships, organizations, locations", async () => {
   clearUserRecordsCache();
-  const admin = fakeAdmin({ app_users: APP_USER, memberships: MEMBERSHIP, organizations: { id: "o1" }, locations: { id: "l1" } });
+  const admin = fakeAdmin({
+    app_users: APP_USER,
+    memberships: MEMBERSHIP,
+    organizations: { id: "o1" },
+    locations: { id: "l1" },
+  });
   const result = await loadUserRecords("auth-1", true, admin);
 
   assert.equal(result.ok, true);
@@ -44,7 +62,12 @@ test("loadUserRecords assembles the context from app_users, memberships, organiz
 
 test("a second call is served from cache — no further queries", async () => {
   clearUserRecordsCache();
-  const admin = fakeAdmin({ app_users: APP_USER, memberships: MEMBERSHIP, organizations: { id: "o1" }, locations: { id: "l1" } });
+  const admin = fakeAdmin({
+    app_users: APP_USER,
+    memberships: MEMBERSHIP,
+    organizations: { id: "o1" },
+    locations: { id: "l1" },
+  });
 
   await loadUserRecords("auth-1", true, admin);
   const queries = admin.calls.length;
@@ -57,7 +80,12 @@ test("a second call is served from cache — no further queries", async () => {
 
 test("clearUserRecordsCache forces the next call to re-read (role changes must not go stale)", async () => {
   clearUserRecordsCache();
-  const admin = fakeAdmin({ app_users: APP_USER, memberships: MEMBERSHIP, organizations: { id: "o1" }, locations: { id: "l1" } });
+  const admin = fakeAdmin({
+    app_users: APP_USER,
+    memberships: MEMBERSHIP,
+    organizations: { id: "o1" },
+    locations: { id: "l1" },
+  });
 
   await loadUserRecords("auth-1", true, admin);
   const queries = admin.calls.length;
@@ -69,12 +97,20 @@ test("clearUserRecordsCache forces the next call to re-read (role changes must n
 
 test("includePending is part of the cache key", async () => {
   clearUserRecordsCache();
-  const admin = fakeAdmin({ app_users: APP_USER, memberships: MEMBERSHIP, organizations: { id: "o1" }, locations: { id: "l1" } });
+  const admin = fakeAdmin({
+    app_users: APP_USER,
+    memberships: MEMBERSHIP,
+    organizations: { id: "o1" },
+    locations: { id: "l1" },
+  });
 
   await loadUserRecords("auth-1", true, admin);
   const queries = admin.calls.length;
   await loadUserRecords("auth-1", false, admin);
-  assert.ok(admin.calls.length > queries, "the active-only variant must not reuse the pending entry");
+  assert.ok(
+    admin.calls.length > queries,
+    "the active-only variant must not reuse the pending entry",
+  );
 });
 
 test("a query error is reported instead of being cached", async () => {

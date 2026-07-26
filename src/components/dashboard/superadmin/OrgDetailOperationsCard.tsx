@@ -1,12 +1,12 @@
 // src/components/dashboard/superadmin/OrgDetailOperationsCard.tsx
 "use client";
 
-import { useState } from "react";
 import { Users } from "lucide-react";
+import { useState } from "react";
 import { EmptyState, SectionCard } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { type AuditLogRow, type OrgRow, type SupportNoteRow } from "./org-types";
+import type { AuditLogRow, OrgRow, SupportNoteRow } from "./org-types";
 
 export default function OrgDetailOperationsCard({
   org,
@@ -35,17 +35,27 @@ export default function OrgDetailOperationsCard({
       <div className="space-y-4 text-sm">
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-3 py-2">
-            <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">Members</p>
-            <p className="text-lg font-semibold text-[var(--color-foreground)]">{org.memberCount}</p>
+            <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">
+              Members
+            </p>
+            <p className="text-lg font-semibold text-[var(--color-foreground)]">
+              {org.memberCount}
+            </p>
           </div>
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-3 py-2">
-            <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">Offices</p>
-            <p className="text-lg font-semibold text-[var(--color-foreground)]">{org.locationCount}</p>
+            <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">
+              Offices
+            </p>
+            <p className="text-lg font-semibold text-[var(--color-foreground)]">
+              {org.locationCount}
+            </p>
           </div>
         </div>
 
         <div className="space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">Support notes</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">
+            Support notes
+          </p>
           <Textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -73,11 +83,17 @@ export default function OrgDetailOperationsCard({
             </Button>
           </div>
           {notes.length === 0 ? (
-            <EmptyState title="No support notes" description="Notes added here stay internal to platform operators." />
+            <EmptyState
+              title="No support notes"
+              description="Notes added here stay internal to platform operators."
+            />
           ) : (
             <div className="max-h-40 space-y-2 overflow-y-auto">
               {notes.map((note) => (
-                <div key={note.id} className="rounded-lg border border-[var(--color-border)] px-3 py-2">
+                <div
+                  key={note.id}
+                  className="rounded-lg border border-[var(--color-border)] px-3 py-2"
+                >
                   <p className="text-[var(--color-foreground)]">{note.note}</p>
                   <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
                     {new Date(note.created_at).toLocaleString()}
@@ -89,16 +105,24 @@ export default function OrgDetailOperationsCard({
         </div>
 
         <div className="space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">Recent audit</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">
+            Recent audit
+          </p>
           {audit.length === 0 ? (
-            <p className="text-[var(--color-muted-foreground)]">No audit rows for this organization.</p>
+            <p className="text-[var(--color-muted-foreground)]">
+              No audit rows for this organization.
+            </p>
           ) : (
             <div className="max-h-40 space-y-2 overflow-y-auto">
               {audit.slice(0, 12).map((row) => (
-                <div key={row.id} className="rounded-lg border border-[var(--color-border)] px-3 py-2">
+                <div
+                  key={row.id}
+                  className="rounded-lg border border-[var(--color-border)] px-3 py-2"
+                >
                   <p className="font-medium text-[var(--color-foreground)]">{row.action}</p>
                   <p className="text-xs text-[var(--color-muted-foreground)]">
-                    {row.target_type ?? "target"} · {row.reason || "No reason"} · {new Date(row.created_at).toLocaleString()}
+                    {row.target_type ?? "target"} · {row.reason || "No reason"} ·{" "}
+                    {new Date(row.created_at).toLocaleString()}
                   </p>
                 </div>
               ))}

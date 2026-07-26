@@ -8,8 +8,8 @@
  * fallback, so nothing ever ships blank).
  */
 
-import { useEffect, useRef } from "react";
 import { useReducedMotion } from "framer-motion";
+import { useEffect, useRef } from "react";
 import { scrollProgress, scrollVelocity } from "./scroll-engine";
 
 const VERT = `
@@ -98,7 +98,11 @@ export function ShaderBg({ className }: { className?: string }) {
       try {
         // Aurora is soft and blurred, so it tolerates a low DPR; capping at
         // 1.3 roughly halves fragment count vs 1.75 with no visible loss.
-        renderer = new Renderer({ alpha: false, antialias: false, dpr: Math.min(1.3, window.devicePixelRatio || 1) });
+        renderer = new Renderer({
+          alpha: false,
+          antialias: false,
+          dpr: Math.min(1.3, window.devicePixelRatio || 1),
+        });
       } catch {
         return;
       }
@@ -139,7 +143,12 @@ export function ShaderBg({ className }: { className?: string }) {
       window.addEventListener("pointermove", onPointer, { passive: true });
       cleanups.push(() => window.removeEventListener("pointermove", onPointer));
 
-      const io = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }, { threshold: 0 });
+      const io = new IntersectionObserver(
+        ([entry]) => {
+          visible = entry.isIntersecting;
+        },
+        { threshold: 0 },
+      );
       io.observe(host);
       cleanups.push(() => io.disconnect());
 

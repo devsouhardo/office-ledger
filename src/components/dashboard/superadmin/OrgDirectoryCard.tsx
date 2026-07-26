@@ -1,8 +1,8 @@
 // src/components/dashboard/superadmin/OrgDirectoryCard.tsx
 "use client";
 
-import Link from "next/link";
 import { Building2, MapPin, Users } from "lucide-react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { type OrgRow, statusVariant } from "./org-types";
@@ -22,7 +22,9 @@ export default function OrgDirectoryCard({ org }: { org: OrgRow }) {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="truncate text-base font-semibold text-[var(--color-foreground)]">{org.name}</h2>
+            <h2 className="truncate text-base font-semibold text-[var(--color-foreground)]">
+              {org.name}
+            </h2>
             <Badge variant={statusVariant(org.platformStatus)}>{org.platformStatus}</Badge>
           </div>
           <p className="mt-1 truncate text-sm text-[var(--color-muted-foreground)]">
@@ -34,18 +36,30 @@ export default function OrgDirectoryCard({ org }: { org: OrgRow }) {
       <div className="mt-4 grid grid-cols-3 gap-2 text-center">
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-2 py-2">
           <Users className="mx-auto h-3.5 w-3.5 text-[var(--color-muted-foreground)]" />
-          <p className="mt-1 text-sm font-semibold text-[var(--color-foreground)]">{org.memberCount}</p>
-          <p className="text-[10px] uppercase tracking-wide text-[var(--color-muted-foreground)]">Members</p>
+          <p className="mt-1 text-sm font-semibold text-[var(--color-foreground)]">
+            {org.memberCount}
+          </p>
+          <p className="text-[10px] uppercase tracking-wide text-[var(--color-muted-foreground)]">
+            Members
+          </p>
         </div>
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-2 py-2">
           <MapPin className="mx-auto h-3.5 w-3.5 text-[var(--color-muted-foreground)]" />
-          <p className="mt-1 text-sm font-semibold text-[var(--color-foreground)]">{org.locationCount}</p>
-          <p className="text-[10px] uppercase tracking-wide text-[var(--color-muted-foreground)]">Offices</p>
+          <p className="mt-1 text-sm font-semibold text-[var(--color-foreground)]">
+            {org.locationCount}
+          </p>
+          <p className="text-[10px] uppercase tracking-wide text-[var(--color-muted-foreground)]">
+            Offices
+          </p>
         </div>
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-2 py-2">
           <Building2 className="mx-auto h-3.5 w-3.5 text-[var(--color-muted-foreground)]" />
-          <p className="mt-1 truncate text-sm font-semibold text-[var(--color-foreground)]">{planName}</p>
-          <p className="text-[10px] uppercase tracking-wide text-[var(--color-muted-foreground)]">Plan</p>
+          <p className="mt-1 truncate text-sm font-semibold text-[var(--color-foreground)]">
+            {planName}
+          </p>
+          <p className="text-[10px] uppercase tracking-wide text-[var(--color-muted-foreground)]">
+            Plan
+          </p>
         </div>
       </div>
 

@@ -1,48 +1,48 @@
 export type EmailTemplate = {
-  subject: string
-  html: string
-  text: string
-}
+  subject: string;
+  html: string;
+  text: string;
+};
 
 type ReceiptInput = {
-  customerName: string
-  organizationName: string
-  planName: string
-  amount: number
-  currency: string
-  transactionId: string
-  paidAt?: string | null
-  currentPeriodEnd?: string | null
-  billingUrl: string
-}
+  customerName: string;
+  organizationName: string;
+  planName: string;
+  amount: number;
+  currency: string;
+  transactionId: string;
+  paidAt?: string | null;
+  currentPeriodEnd?: string | null;
+  billingUrl: string;
+};
 
 type SubscriptionInput = {
-  customerName: string
-  organizationName: string
-  currentPeriodEnd: string
-  graceEndsAt?: string | null
-  billingUrl: string
-}
+  customerName: string;
+  organizationName: string;
+  currentPeriodEnd: string;
+  graceEndsAt?: string | null;
+  billingUrl: string;
+};
 
 type SubscriptionStatusInput = {
-  customerName: string
-  organizationName: string
-  currentPeriodEnd?: string | null
-  billingUrl: string
-}
+  customerName: string;
+  organizationName: string;
+  currentPeriodEnd?: string | null;
+  billingUrl: string;
+};
 
 type LayoutOptions = {
-  title: string
-  body: string
-  preheader: string
+  title: string;
+  body: string;
+  preheader: string;
   /** Extra space before footer (verification template uses doubled gap). */
-  footerGap?: number
-}
+  footerGap?: number;
+};
 
-const FONT = "Arial,Helvetica,sans-serif"
-const MONO = "ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace"
-const SUPPORT_EMAIL = "support@ledgercross.com"
-const EMAIL_TIMEZONE = "Asia/Dhaka"
+const FONT = "Arial,Helvetica,sans-serif";
+const MONO = "ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace";
+const SUPPORT_EMAIL = "support@ledgercross.com";
+const EMAIL_TIMEZONE = "Asia/Dhaka";
 
 const C = {
   pageBg: "#EEEFF6",
@@ -71,7 +71,7 @@ const C = {
     afterButton: 28,
     footer: 40,
   },
-} as const
+} as const;
 
 function escapeHtml(value: string) {
   return value
@@ -79,53 +79,53 @@ function escapeHtml(value: string) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;")
+    .replaceAll("'", "&#039;");
 }
 
 function escapeAttr(value: string) {
-  return escapeHtml(value).replaceAll("`", "&#096;")
+  return escapeHtml(value).replaceAll("`", "&#096;");
 }
 
 function formatDate(value?: string | null) {
-  if (!value) return "not available"
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return "not available"
+  if (!value) return "not available";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "not available";
   return new Intl.DateTimeFormat("en", {
     dateStyle: "medium",
     timeZone: EMAIL_TIMEZONE,
-  }).format(date)
+  }).format(date);
 }
 
 function formatMoney(amount: number, currency: string) {
-  const safeAmount = Number.isFinite(amount) ? amount : 0
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
   try {
     return new Intl.NumberFormat("en", {
       style: "currency",
       currency: currency.toUpperCase(),
       maximumFractionDigits: 2,
-    }).format(safeAmount)
+    }).format(safeAmount);
   } catch {
-    return `${currency.toUpperCase()} ${safeAmount.toLocaleString("en", { maximumFractionDigits: 2 })}`
+    return `${currency.toUpperCase()} ${safeAmount.toLocaleString("en", { maximumFractionDigits: 2 })}`;
   }
 }
 
 function siteUrl() {
-  return (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "")
+  return (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "");
 }
 
 function loginUrl() {
-  return `${siteUrl()}/login`
+  return `${siteUrl()}/login`;
 }
 
 function spacer(height: number) {
-  return `<tr><td style="height:${height}px;font-size:0;line-height:0;mso-line-height-rule:exactly;">&nbsp;</td></tr>`
+  return `<tr><td style="height:${height}px;font-size:0;line-height:0;mso-line-height-rule:exactly;">&nbsp;</td></tr>`;
 }
 
 /* ---- Reusable email UI components -------------------------------- */
 
 /** Office Ledger mark: cyan circle clock + wordmark placed directly on white (no plate). */
 function officeLedgerLogo() {
-  const iconUrl = escapeAttr(`${siteUrl()}/office-ledger-icon-v2.png`)
+  const iconUrl = escapeAttr(`${siteUrl()}/office-ledger-icon-v2.png`);
   return `
     <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
       <tr>
@@ -143,7 +143,7 @@ function officeLedgerLogo() {
           CLARITY CODIFIED
         </td>
       </tr>
-    </table>`
+    </table>`;
 }
 
 /**
@@ -151,8 +151,8 @@ function officeLedgerLogo() {
  * transactional content. Natural whitespace separates the header — no divider.
  */
 function mainCard(appUrl: string, title: string, body: string) {
-  const safeTitle = escapeHtml(title)
-  const { cardPadX, cardPadBottom, logoPadY, logoToTitle, titleBottom } = C.space
+  const safeTitle = escapeHtml(title);
+  const { cardPadX, cardPadBottom, logoPadY, logoToTitle, titleBottom } = C.space;
   return `
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:${C.cardBg};border:1px solid ${C.cardBorder};border-radius:16px;box-shadow:${C.cardShadow};">
       <tr>
@@ -168,7 +168,7 @@ function mainCard(appUrl: string, title: string, body: string) {
           ${body}
         </td>
       </tr>
-    </table>`
+    </table>`;
 }
 
 function emailFooter() {
@@ -187,12 +187,12 @@ function emailFooter() {
           </p>
         </td>
       </tr>
-    </table>`
+    </table>`;
 }
 
 function layout({ title, body, preheader, footerGap = C.space.footer }: LayoutOptions) {
-  const appUrl = escapeAttr(siteUrl())
-  const safePreheader = escapeHtml(preheader)
+  const appUrl = escapeAttr(siteUrl());
+  const safePreheader = escapeHtml(preheader);
   return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -223,12 +223,12 @@ function layout({ title, body, preheader, footerGap = C.space.footer }: LayoutOp
     </tr>
   </table>
 </body>
-</html>`
+</html>`;
 }
 
 function button(label: string, href: string) {
-  const safeHref = escapeAttr(href)
-  const safeLabel = escapeHtml(label)
+  const safeHref = escapeAttr(href);
+  const safeLabel = escapeHtml(label);
   return `
     <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:${C.space.buttonTop}px auto ${C.space.afterButton}px;">
       <tr>
@@ -236,7 +236,7 @@ function button(label: string, href: string) {
           <a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 30px;font-family:${FONT};font-size:15px;font-weight:700;line-height:1;color:#ffffff;text-decoration:none;border-radius:8px;background:${C.accentDeep};">${safeLabel}</a>
         </td>
       </tr>
-    </table>`
+    </table>`;
 }
 
 function callout(variant: "info" | "warn" | "danger", html: string) {
@@ -244,13 +244,13 @@ function callout(variant: "info" | "warn" | "danger", html: string) {
     info: { bg: "#e9fbfc", border: C.accentDeep },
     warn: { bg: "#fff8ec", border: "#f59e0b" },
     danger: { bg: "#fdecec", border: "#dc2626" },
-  }[variant]
+  }[variant];
   return `
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:12px 0 ${C.space.block}px;">
       <tr>
         <td style="background:${map.bg};border-left:4px solid ${map.border};border-radius:10px;padding:18px 22px;font-family:${FONT};font-size:15px;line-height:1.75;color:${C.text};">${html}</td>
       </tr>
-    </table>`
+    </table>`;
 }
 
 function otpCodeBox(code: string) {
@@ -261,23 +261,27 @@ function otpCodeBox(code: string) {
           <div style="text-align:center;font-family:${MONO};font-size:36px;letter-spacing:12px;font-weight:700;line-height:1.3;color:${C.heading};">${escapeHtml(code)}</div>
         </td>
       </tr>
-    </table>`
+    </table>`;
 }
 
 function bodyParagraph(text: string, marginBottom: number = C.space.paragraph) {
-  return `<p style="margin:0 0 ${marginBottom}px;font-family:${FONT};font-size:16px;line-height:1.75;color:${C.text};">${text}</p>`
+  return `<p style="margin:0 0 ${marginBottom}px;font-family:${FONT};font-size:16px;line-height:1.75;color:${C.text};">${text}</p>`;
 }
 
 function bodyMuted(text: string, marginBottom: number = C.space.paragraph) {
-  return `<p style="margin:0 0 ${marginBottom}px;font-family:${FONT};font-size:14px;line-height:1.7;color:${C.muted};">${text}</p>`
+  return `<p style="margin:0 0 ${marginBottom}px;font-family:${FONT};font-size:14px;line-height:1.7;color:${C.muted};">${text}</p>`;
 }
 
 /* ---- Templates --------------------------------------------------- */
 
-export function signupOtpTemplate(input: { name: string; code: string; expiresInMinutes: number }): EmailTemplate {
-  const name = escapeHtml(input.name || "there")
-  const subject = "Verify your Office Ledger account"
-  const preheader = `Your verification code is ${input.code}. It expires in ${input.expiresInMinutes} minutes.`
+export function signupOtpTemplate(input: {
+  name: string;
+  code: string;
+  expiresInMinutes: number;
+}): EmailTemplate {
+  const name = escapeHtml(input.name || "there");
+  const subject = "Verify your Office Ledger account";
+  const preheader = `Your verification code is ${input.code}. It expires in ${input.expiresInMinutes} minutes.`;
   const html = layout({
     title: "Verify your email",
     preheader,
@@ -288,14 +292,14 @@ export function signupOtpTemplate(input: { name: string; code: string; expiresIn
       ${bodyMuted(`This code expires in ${input.expiresInMinutes} minutes. Do not share this code with anyone.`, 16)}
       ${bodyMuted("If you did not request this, you can ignore this email.", 0)}
     `,
-  })
-  const text = `Hi ${input.name || "there"},\n\nUse this one-time code to finish creating your Office Ledger account: ${input.code}\n\nThis code expires in ${input.expiresInMinutes} minutes. Do not share this code with anyone.\n\nIf you did not request this, you can ignore this email.`
-  return { subject, html, text }
+  });
+  const text = `Hi ${input.name || "there"},\n\nUse this one-time code to finish creating your Office Ledger account: ${input.code}\n\nThis code expires in ${input.expiresInMinutes} minutes. Do not share this code with anyone.\n\nIf you did not request this, you can ignore this email.`;
+  return { subject, html, text };
 }
 
 export function welcomeTemplate(input: { name: string }): EmailTemplate {
-  const subject = "Welcome to Office Ledger"
-  const preheader = "Your Office Ledger account is ready. Sign in to get started."
+  const subject = "Welcome to Office Ledger";
+  const preheader = "Your Office Ledger account is ready. Sign in to get started.";
   const html = layout({
     title: "Welcome to Office Ledger",
     preheader,
@@ -305,19 +309,19 @@ export function welcomeTemplate(input: { name: string }): EmailTemplate {
       ${bodyParagraph("Thanks for choosing Office Ledger.")}
       ${button("Open Office Ledger", loginUrl())}
     `,
-  })
-  const text = `Hi ${input.name || "there"},\n\nYour Office Ledger account is ready. You can now sign in, create or join a workspace, and start setting up your office operations.\n\nOpen Office Ledger: ${loginUrl()}`
-  return { subject, html, text }
+  });
+  const text = `Hi ${input.name || "there"},\n\nYour Office Ledger account is ready. You can now sign in, create or join a workspace, and start setting up your office operations.\n\nOpen Office Ledger: ${loginUrl()}`;
+  return { subject, html, text };
 }
 
 export function paymentReceiptTemplate(input: ReceiptInput): EmailTemplate {
-  const subject = `Office Ledger payment receipt ${input.transactionId}`
-  const amountLabel = formatMoney(input.amount, input.currency)
-  const preheader = `Payment received for ${input.organizationName}: ${amountLabel}.`
+  const subject = `Office Ledger payment receipt ${input.transactionId}`;
+  const amountLabel = formatMoney(input.amount, input.currency);
+  const preheader = `Payment received for ${input.organizationName}: ${amountLabel}.`;
   const rowStyle = (isLast: boolean) =>
-    `padding:12px 0;color:${C.rowLabel};font-weight:500;${isLast ? "" : "border-bottom:1px solid #e2e8f0;"}`
+    `padding:12px 0;color:${C.rowLabel};font-weight:500;${isLast ? "" : "border-bottom:1px solid #e2e8f0;"}`;
   const rowStyleRight = (isLast: boolean) =>
-    `padding:12px 0;font-weight:700;color:${C.heading};${isLast ? "" : "border-bottom:1px solid #e2e8f0;"}`
+    `padding:12px 0;font-weight:700;color:${C.heading};${isLast ? "" : "border-bottom:1px solid #e2e8f0;"}`;
   const html = layout({
     title: "Payment receipt",
     preheader,
@@ -340,7 +344,7 @@ export function paymentReceiptTemplate(input: ReceiptInput): EmailTemplate {
       ${button("View billing", input.billingUrl)}
       ${bodyMuted("No action is needed — this email confirms your payment.", 0)}
     `,
-  })
+  });
   const text = [
     `Hi ${input.customerName || "there"},`,
     "",
@@ -354,13 +358,13 @@ export function paymentReceiptTemplate(input: ReceiptInput): EmailTemplate {
     `View billing: ${input.billingUrl}`,
     "",
     "No action is needed — this email confirms your payment.",
-  ].join("\n")
-  return { subject, html, text }
+  ].join("\n");
+  return { subject, html, text };
 }
 
 export function subscriptionCancelledTemplate(input: SubscriptionStatusInput): EmailTemplate {
-  const subject = "Your Office Ledger subscription has been cancelled"
-  const preheader = `The subscription for ${input.organizationName} has been cancelled.`
+  const subject = "Your Office Ledger subscription has been cancelled";
+  const preheader = `The subscription for ${input.organizationName} has been cancelled.`;
   const html = layout({
     title: "Subscription cancelled",
     preheader,
@@ -371,15 +375,15 @@ export function subscriptionCancelledTemplate(input: SubscriptionStatusInput): E
       ${button("Purchase subscription", input.billingUrl)}
       ${bodyMuted(`If you believe this was a mistake, please contact our team at <a href="mailto:${SUPPORT_EMAIL}" style="color:${C.accentDeep};text-decoration:underline;">${SUPPORT_EMAIL}</a>.`, 0)}
     `,
-  })
-  const text = `Hi ${input.customerName || "there"},\n\nThe Office Ledger subscription for ${input.organizationName} has been cancelled by the platform administrator. Workspace access is paused, but your data remains safe. You can restore access by purchasing a new subscription.\n\nPurchase subscription: ${input.billingUrl}\n\nIf you believe this was a mistake, please contact our team at ${SUPPORT_EMAIL}.`
-  return { subject, html, text }
+  });
+  const text = `Hi ${input.customerName || "there"},\n\nThe Office Ledger subscription for ${input.organizationName} has been cancelled by the platform administrator. Workspace access is paused, but your data remains safe. You can restore access by purchasing a new subscription.\n\nPurchase subscription: ${input.billingUrl}\n\nIf you believe this was a mistake, please contact our team at ${SUPPORT_EMAIL}.`;
+  return { subject, html, text };
 }
 
 export function subscriptionReactivatedTemplate(input: SubscriptionStatusInput): EmailTemplate {
-  const endDate = formatDate(input.currentPeriodEnd)
-  const subject = "Your Office Ledger subscription is active again"
-  const preheader = `Subscription access has been restored for ${input.organizationName}.`
+  const endDate = formatDate(input.currentPeriodEnd);
+  const subject = "Your Office Ledger subscription is active again";
+  const preheader = `Subscription access has been restored for ${input.organizationName}.`;
   const html = layout({
     title: "Subscription reactivated",
     preheader,
@@ -390,15 +394,15 @@ export function subscriptionReactivatedTemplate(input: SubscriptionStatusInput):
       ${button("Open billing", input.billingUrl)}
       ${bodyMuted("No further action is needed.", 0)}
     `,
-  })
-  const text = `Hi ${input.customerName || "there"},\n\nThe Office Ledger subscription for ${input.organizationName} is active again. Workspace access has been restored, and your new subscription period is valid until ${endDate}.\n\nOpen billing: ${input.billingUrl}\n\nNo further action is needed.`
-  return { subject, html, text }
+  });
+  const text = `Hi ${input.customerName || "there"},\n\nThe Office Ledger subscription for ${input.organizationName} is active again. Workspace access has been restored, and your new subscription period is valid until ${endDate}.\n\nOpen billing: ${input.billingUrl}\n\nNo further action is needed.`;
+  return { subject, html, text };
 }
 
 export function subscriptionEndsInThreeDaysTemplate(input: SubscriptionInput): EmailTemplate {
-  const endDate = formatDate(input.currentPeriodEnd)
-  const subject = "Your Office Ledger subscription is ending soon"
-  const preheader = `The subscription for ${input.organizationName} ends on ${endDate}. Renew to avoid interruption.`
+  const endDate = formatDate(input.currentPeriodEnd);
+  const subject = "Your Office Ledger subscription is ending soon";
+  const preheader = `The subscription for ${input.organizationName} ends on ${endDate}. Renew to avoid interruption.`;
   const html = layout({
     title: "Subscription ending soon",
     preheader,
@@ -409,16 +413,16 @@ export function subscriptionEndsInThreeDaysTemplate(input: SubscriptionInput): E
       ${button("Renew subscription", input.billingUrl)}
       ${bodyMuted("If you've already renewed, you can safely ignore this email.", 0)}
     `,
-  })
-  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ends on ${endDate}. To keep things running smoothly, renew before the end date. If the subscription lapses, your company operations may be interrupted.\n\nRenew subscription: ${input.billingUrl}\n\nIf you've already renewed, you can safely ignore this email.`
-  return { subject, html, text }
+  });
+  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ends on ${endDate}. To keep things running smoothly, renew before the end date. If the subscription lapses, your company operations may be interrupted.\n\nRenew subscription: ${input.billingUrl}\n\nIf you've already renewed, you can safely ignore this email.`;
+  return { subject, html, text };
 }
 
 export function subscriptionEndsTodayTemplate(input: SubscriptionInput): EmailTemplate {
-  const endDate = formatDate(input.currentPeriodEnd)
-  const graceEndLabel = input.graceEndsAt ? formatDate(input.graceEndsAt) : "3 days from today"
-  const subject = "Your Office Ledger subscription ends today"
-  const preheader = `Your subscription ends today. A 3-day grace period runs until ${graceEndLabel}.`
+  const endDate = formatDate(input.currentPeriodEnd);
+  const graceEndLabel = input.graceEndsAt ? formatDate(input.graceEndsAt) : "3 days from today";
+  const subject = "Your Office Ledger subscription ends today";
+  const preheader = `Your subscription ends today. A 3-day grace period runs until ${graceEndLabel}.`;
   const html = layout({
     title: "Subscription ends today",
     preheader,
@@ -429,14 +433,14 @@ export function subscriptionEndsTodayTemplate(input: SubscriptionInput): EmailTe
       ${button("Renew now", input.billingUrl)}
       ${bodyMuted("If you've already renewed, no further action is needed.", 0)}
     `,
-  })
-  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ends today, ${endDate}. To prevent any interruption, a 3-day grace period applies and runs until ${graceEndLabel}. Please renew within this window to keep your company operations active.\n\nRenew now: ${input.billingUrl}\n\nIf you've already renewed, no further action is needed.`
-  return { subject, html, text }
+  });
+  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ends today, ${endDate}. To prevent any interruption, a 3-day grace period applies and runs until ${graceEndLabel}. Please renew within this window to keep your company operations active.\n\nRenew now: ${input.billingUrl}\n\nIf you've already renewed, no further action is needed.`;
+  return { subject, html, text };
 }
 
 export function subscriptionShutdownTemplate(input: SubscriptionInput): EmailTemplate {
-  const subject = "Office Ledger workspace services have been shut down"
-  const preheader = `Workspace services for ${input.organizationName} are paused. Renew billing to restore access.`
+  const subject = "Office Ledger workspace services have been shut down";
+  const preheader = `Workspace services for ${input.organizationName} are paused. Renew billing to restore access.`;
   const html = layout({
     title: "Workspace services shut down",
     preheader,
@@ -447,7 +451,7 @@ export function subscriptionShutdownTemplate(input: SubscriptionInput): EmailTem
       ${button("Restore access", input.billingUrl)}
       ${bodyMuted(`If you believe this is a mistake, please contact our team at <a href="mailto:${SUPPORT_EMAIL}" style="color:${C.accentDeep};text-decoration:underline;">${SUPPORT_EMAIL}</a> and we'll help right away.`, 0)}
     `,
-  })
-  const text = `Hi ${input.customerName || "there"},\n\nThe grace period for ${input.organizationName} has ended. Company operation services for this workspace have been shut down until the subscription is renewed. Your data is safe and will be restored as soon as billing is up to date.\n\nRestore access: ${input.billingUrl}\n\nIf you believe this is a mistake, please contact our team at ${SUPPORT_EMAIL} and we'll help right away.`
-  return { subject, html, text }
+  });
+  const text = `Hi ${input.customerName || "there"},\n\nThe grace period for ${input.organizationName} has ended. Company operation services for this workspace have been shut down until the subscription is renewed. Your data is safe and will be restored as soon as billing is up to date.\n\nRestore access: ${input.billingUrl}\n\nIf you believe this is a mistake, please contact our team at ${SUPPORT_EMAIL} and we'll help right away.`;
+  return { subject, html, text };
 }

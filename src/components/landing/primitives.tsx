@@ -10,8 +10,15 @@
  * visibility behind a transition.
  */
 
+import {
+  animate,
+  motion,
+  useInView,
+  useMotionValue,
+  useReducedMotion,
+  useSpring,
+} from "framer-motion";
 import { useEffect, useRef, useState } from "react";
-import { animate, motion, useInView, useMotionValue, useReducedMotion, useSpring } from "framer-motion";
 
 /* Confident exponential deceleration — mirrors --ease-out-expo in globals.css */
 export const EASE_EXPO = [0.16, 1, 0.3, 1] as const;
@@ -165,8 +172,17 @@ export function Gauge({
   const target = circ * (1 - pct);
 
   return (
-    <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden="true">
+    <div
+      className="relative inline-flex items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        className="-rotate-90"
+        aria-hidden="true"
+      >
         <defs>
           <linearGradient id={`gauge-grad-${size}`} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="var(--color-office-blue)" />
@@ -244,7 +260,9 @@ export function TrendChart({
     return { xPct, y };
   });
 
-  const line = points.map((p, i) => `${i === 0 ? "M" : "L"} ${((p.xPct / 100) * W).toFixed(2)} ${p.y.toFixed(1)}`).join(" ");
+  const line = points
+    .map((p, i) => `${i === 0 ? "M" : "L"} ${((p.xPct / 100) * W).toFixed(2)} ${p.y.toFixed(1)}`)
+    .join(" ");
   const area = `${line} L ${W} ${H - padY} L 0 ${H - padY} Z`;
 
   return (
@@ -404,12 +422,20 @@ export function TiltCard({
  * Small pill marking a region as an auto-playing preview, so controls that
  * look clickable (Approve, Invite, Create) read as intentional demos rather
  * than dead buttons. `tone` matches light vs navy surfaces. */
-export function DemoTag({ tone = "light", className = "" }: { tone?: "light" | "dark"; className?: string }) {
+export function DemoTag({
+  tone = "light",
+  className = "",
+}: {
+  tone?: "light" | "dark";
+  className?: string;
+}) {
   const dark = tone === "dark";
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${className} ${
-        dark ? "bg-white/10 text-white/70" : "bg-[var(--color-primary-muted)] text-[var(--color-primary-text)]"
+        dark
+          ? "bg-white/10 text-white/70"
+          : "bg-[var(--color-primary-muted)] text-[var(--color-primary-text)]"
       }`}
     >
       <span className="relative flex h-1.5 w-1.5">

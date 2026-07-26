@@ -6,11 +6,11 @@
  * on scroll-into-view; all have a sensible resting state for reduced motion.
  */
 
-import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useInView, useReducedMotion } from "framer-motion";
 import { Bell, CalendarDays, Check, FileText, ListChecks } from "lucide-react";
-import { DemoTag, EASE_EXPO, Reveal, useStartTrigger } from "./primitives";
+import { useEffect, useState } from "react";
 import { AutoCursor } from "./auto-cursor";
+import { DemoTag, EASE_EXPO, Reveal, useStartTrigger } from "./primitives";
 
 export function FeatureWall() {
   return (
@@ -22,22 +22,41 @@ export function FeatureWall() {
             Every part of the workday, already moving.
           </h2>
           <p className="mt-4 text-pretty text-lg text-[var(--color-muted-foreground)]">
-            Notices, approvals, end-of-day summaries, and the calendar all run in the same record. Here is each one, live.
+            Notices, approvals, end-of-day summaries, and the calendar all run in the same record.
+            Here is each one, live.
           </p>
         </Reveal>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <Reveal className="sm:col-span-1"><NotificationsDemo /></Reveal>
-          <Reveal delay={0.08} className="sm:col-span-2"><LeaveApprovalDemo /></Reveal>
-          <Reveal delay={0.08} className="sm:col-span-2"><EodTypingDemo /></Reveal>
-          <Reveal className="sm:col-span-1"><CalendarDemo /></Reveal>
+          <Reveal className="sm:col-span-1">
+            <NotificationsDemo />
+          </Reveal>
+          <Reveal delay={0.08} className="sm:col-span-2">
+            <LeaveApprovalDemo />
+          </Reveal>
+          <Reveal delay={0.08} className="sm:col-span-2">
+            <EodTypingDemo />
+          </Reveal>
+          <Reveal className="sm:col-span-1">
+            <CalendarDemo />
+          </Reveal>
         </div>
       </div>
     </section>
   );
 }
 
-function CardShell({ icon: Icon, label, children, className = "" }: { icon: typeof Bell; label: string; children: React.ReactNode; className?: string }) {
+function CardShell({
+  icon: Icon,
+  label,
+  children,
+  className = "",
+}: {
+  icon: typeof Bell;
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
     <div className={`glass-strong flex h-full flex-col rounded-2xl p-5 ${className}`}>
       <div className="mb-4 flex items-center gap-2">
@@ -53,7 +72,11 @@ function CardShell({ icon: Icon, label, children, className = "" }: { icon: type
 
 /* ── Notifications: a toast pops on a loop ───────────────────── */
 const TOASTS = [
-  { title: "Late arrival approved", meta: "Lena Ortiz · just now", tone: "var(--color-success-text)" },
+  {
+    title: "Late arrival approved",
+    meta: "Lena Ortiz · just now",
+    tone: "var(--color-success-text)",
+  },
   { title: "All-hands at 3:00 PM", meta: "Notice · published", tone: "var(--color-primary-text)" },
   { title: "Marcus checked in", meta: "Remote · 9:11 AM", tone: "var(--color-info-text)" },
 ];
@@ -86,8 +109,14 @@ function NotificationsDemo() {
             >
               <div className="flex items-start gap-2.5">
                 <span className="relative mt-0.5 flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full rounded-full opacity-60 motion-safe:animate-ping" style={{ backgroundColor: t.tone }} />
-                  <span className="relative inline-flex h-2 w-2 rounded-full" style={{ backgroundColor: t.tone }} />
+                  <span
+                    className="absolute inline-flex h-full w-full rounded-full opacity-60 motion-safe:animate-ping"
+                    style={{ backgroundColor: t.tone }}
+                  />
+                  <span
+                    className="relative inline-flex h-2 w-2 rounded-full"
+                    style={{ backgroundColor: t.tone }}
+                  />
                 </span>
                 <div>
                   <p className="text-sm font-semibold text-[var(--color-foreground)]">{t.title}</p>
@@ -120,10 +149,14 @@ function LeaveApprovalDemo() {
           <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-secondary)] text-xs font-bold text-[var(--color-office-navy)]">PN</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-secondary)] text-xs font-bold text-[var(--color-office-navy)]">
+                  PN
+                </span>
                 <div>
                   <p className="text-sm font-semibold text-[var(--color-foreground)]">Priya Nair</p>
-                  <p className="text-xs text-[var(--color-muted-foreground)]">Annual leave · June 12 to 13 · 2 days</p>
+                  <p className="text-xs text-[var(--color-muted-foreground)]">
+                    Annual leave · June 12 to 13 · 2 days
+                  </p>
                 </div>
               </div>
               <AnimatePresence mode="wait" initial={false}>
@@ -134,13 +167,33 @@ function LeaveApprovalDemo() {
                     animate={{ opacity: 1, scale: 1 }}
                     className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-success-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-success-text)]"
                   >
-                    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path className="animate-draw-check" d="M20 6 9 17l-5-5" /></svg>
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-3.5 w-3.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="3.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path className="animate-draw-check" d="M20 6 9 17l-5-5" />
+                    </svg>
                     Approved
                   </motion.span>
                 ) : (
-                  <motion.div key="actions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2">
-                    <span className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-semibold text-[var(--color-muted-foreground)]">Decline</span>
-                    <span className="rounded-lg bg-[var(--color-primary-solid)] px-3 py-1.5 text-xs font-semibold text-white">Approve</span>
+                  <motion.div
+                    key="actions"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex items-center gap-2"
+                  >
+                    <span className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-semibold text-[var(--color-muted-foreground)]">
+                      Decline
+                    </span>
+                    <span className="rounded-lg bg-[var(--color-primary-solid)] px-3 py-1.5 text-xs font-semibold text-white">
+                      Approve
+                    </span>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -154,7 +207,8 @@ function LeaveApprovalDemo() {
 }
 
 /* ── EOD summary: text types itself ──────────────────────────── */
-const EOD_TEXT = "Shipped the payroll export, cleared the approvals queue, and prepped tomorrow's standup.";
+const EOD_TEXT =
+  "Shipped the payroll export, cleared the approvals queue, and prepped tomorrow's standup.";
 
 function EodTypingDemo() {
   const [ref, started] = useStartTrigger();
@@ -187,14 +241,20 @@ function EodTypingDemo() {
           <div className="flex-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
             <p className="text-sm leading-relaxed text-[var(--color-foreground)]">
               {EOD_TEXT.slice(0, n)}
-              {!reduce && !done && <span className="animate-caret ml-0.5 inline-block h-4 w-0.5 -translate-y-0.5 bg-[var(--color-office-blue)] align-middle" />}
+              {!reduce && !done && (
+                <span className="animate-caret ml-0.5 inline-block h-4 w-0.5 -translate-y-0.5 bg-[var(--color-office-blue)] align-middle" />
+              )}
             </p>
           </div>
           <div className="mt-3 flex items-center justify-between">
-            <span className="text-xs text-[var(--color-muted-foreground)]">{done ? "Saved to your record" : "Typing…"}</span>
+            <span className="text-xs text-[var(--color-muted-foreground)]">
+              {done ? "Saved to your record" : "Typing…"}
+            </span>
             <span
               className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-300"
-              style={{ backgroundColor: done ? "var(--color-success)" : "var(--color-primary-solid)" }}
+              style={{
+                backgroundColor: done ? "var(--color-success)" : "var(--color-primary-solid)",
+              }}
             >
               {done && <Check className="h-3.5 w-3.5" />}
               {done ? "Submitted" : "Submit"}
@@ -235,18 +295,33 @@ function CalendarDemo() {
                   key={day}
                   className="relative flex aspect-square items-center justify-center rounded-md text-[10px] font-medium transition-colors duration-300"
                   style={{
-                    backgroundColor: isHoliday ? "var(--color-warning-surface)" : isToday ? "var(--color-primary-muted)" : "var(--color-secondary)",
-                    color: isHoliday ? "var(--color-warning-text)" : isToday ? "var(--color-primary-text)" : "var(--color-muted-foreground)",
+                    backgroundColor: isHoliday
+                      ? "var(--color-warning-surface)"
+                      : isToday
+                        ? "var(--color-primary-muted)"
+                        : "var(--color-secondary)",
+                    color: isHoliday
+                      ? "var(--color-warning-text)"
+                      : isToday
+                        ? "var(--color-primary-text)"
+                        : "var(--color-muted-foreground)",
                   }}
                 >
                   {day}
-                  {isHoliday && <motion.span layoutId="cal-marker" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--color-warning)]" />}
+                  {isHoliday && (
+                    <motion.span
+                      layoutId="cal-marker"
+                      className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--color-warning)]"
+                    />
+                  )}
                 </div>
               );
             })}
           </div>
           <p className="mt-3 text-xs text-[var(--color-muted-foreground)]">
-            {(marked || reduce) ? "June 18 marked as an office holiday" : "Tap any day to set a holiday"}
+            {marked || reduce
+              ? "June 18 marked as an office holiday"
+              : "Tap any day to set a holiday"}
           </p>
         </div>
       </CardShell>

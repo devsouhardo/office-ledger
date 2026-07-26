@@ -1,2 +1,2 @@
-import { handleLocations } from "@/server/services/supabase-domain"
-export const GET = handleLocations
+import { handleLocations } from "@/server/services/supabase-domain";
+export const GET = handleLocations;

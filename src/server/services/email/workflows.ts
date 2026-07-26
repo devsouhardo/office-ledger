@@ -1,4 +1,4 @@
-import { sendEmailEvent } from "@/server/services/email/delivery"
+import { sendEmailEvent } from "@/server/services/email/delivery";
 import {
   paymentReceiptTemplate,
   signupOtpTemplate,
@@ -8,31 +8,41 @@ import {
   subscriptionReactivatedTemplate,
   subscriptionShutdownTemplate,
   welcomeTemplate,
-} from "@/server/services/email/templates"
-import type { SubscriptionLifecycleEventType } from "@/server/services/subscription-lifecycle"
+} from "@/server/services/email/templates";
+import type { SubscriptionLifecycleEventType } from "@/server/services/subscription-lifecycle";
 
-type AnyRecord = Record<string, any>
+type AnyRecord = Record<string, any>;
 
 function siteUrl() {
-  return (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "")
+  return (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "");
 }
 
 function billingUrl() {
-  return `${siteUrl()}/billing`
+  return `${siteUrl()}/billing`;
 }
 
 function displayName(row?: AnyRecord | null, fallback?: string | null) {
-  return row?.full_name || row?.name || fallback || "there"
+  return row?.full_name || row?.name || fallback || "there";
 }
 
-export async function sendSignupOtpEmail(input: { email: string; name: string; code: string; otpId: string; expiresInMinutes: number }) {
+export async function sendSignupOtpEmail(input: {
+  email: string;
+  name: string;
+  code: string;
+  otpId: string;
+  expiresInMinutes: number;
+}) {
   return sendEmailEvent({
     eventType: "signup_otp",
     recipientEmail: input.email,
     recipientName: input.name,
-    template: signupOtpTemplate({ name: input.name, code: input.code, expiresInMinutes: input.expiresInMinutes }),
+    template: signupOtpTemplate({
+      name: input.name,
+      code: input.code,
+      expiresInMinutes: input.expiresInMinutes,
+    }),
     idempotencyKey: `signup_otp:${input.otpId}`,
-  })
+  });
 }
 
 export async function sendWelcomeEmail(input: { userId: string; email: string; name: string }) {
@@ -43,18 +53,18 @@ export async function sendWelcomeEmail(input: { userId: string; email: string; n
     template: welcomeTemplate({ name: input.name }),
     idempotencyKey: `welcome:${input.userId}`,
     userId: input.userId,
-  })
+  });
 }
 
 export async function sendPaymentReceiptEmail(input: {
-  organization: AnyRecord
-  plan: AnyRecord
-  transaction: AnyRecord
-  subscription?: AnyRecord | null
-  recipientUser?: AnyRecord | null
+  organization: AnyRecord;
+  plan: AnyRecord;
+  transaction: AnyRecord;
+  subscription?: AnyRecord | null;
+  recipientUser?: AnyRecord | null;
 }) {
-  const recipientEmail = input.organization.billing_email || input.recipientUser?.email
-  if (!recipientEmail) throw new Error("No billing email is available for the payment receipt.")
+  const recipientEmail = input.organization.billing_email || input.recipientUser?.email;
+  if (!recipientEmail) throw new Error("No billing email is available for the payment receipt.");
 
   return sendEmailEvent({
     eventType: "payment_receipt",
@@ -67,7 +77,10 @@ export async function sendPaymentReceiptEmail(input: {
       amount: Number(input.transaction.amount ?? input.plan.amount ?? 0),
       currency: input.transaction.currency || input.plan.currency || "BDT",
       transactionId: input.transaction.tran_id || input.transaction.id,
-      paidAt: input.transaction.validated_at || input.transaction.updated_at || input.transaction.created_at,
+      paidAt:
+        input.transaction.validated_at ||
+        input.transaction.updated_at ||
+        input.transaction.created_at,
       currentPeriodEnd: input.subscription?.current_period_end ?? null,
       billingUrl: billingUrl(),
     }),
@@ -76,18 +89,19 @@ export async function sendPaymentReceiptEmail(input: {
     userId: input.recipientUser?.id ?? null,
     transactionId: input.transaction.id,
     subscriptionId: input.subscription?.id ?? null,
-  })
+  });
 }
 
 export async function sendSubscriptionCancelledEmail(input: {
-  organization: AnyRecord
-  subscription: AnyRecord
-  recipientUser?: AnyRecord | null
+  organization: AnyRecord;
+  subscription: AnyRecord;
+  recipientUser?: AnyRecord | null;
 }) {
-  const recipientEmail = input.organization.billing_email || input.recipientUser?.email
-  if (!recipientEmail) throw new Error("No billing email is available for the subscription cancellation email.")
+  const recipientEmail = input.organization.billing_email || input.recipientUser?.email;
+  if (!recipientEmail)
+    throw new Error("No billing email is available for the subscription cancellation email.");
 
-  const customerName = displayName(input.recipientUser, input.organization.name)
+  const customerName = displayName(input.recipientUser, input.organization.name);
   return sendEmailEvent({
     eventType: "subscription_cancelled",
     recipientEmail,
@@ -102,19 +116,20 @@ export async function sendSubscriptionCancelledEmail(input: {
     organizationId: input.organization.id,
     userId: input.recipientUser?.id ?? null,
     subscriptionId: input.subscription.id,
-  })
+  });
 }
 
 export async function sendSubscriptionReactivatedEmail(input: {
-  organization: AnyRecord
-  subscription: AnyRecord
-  transaction: AnyRecord
-  recipientUser?: AnyRecord | null
+  organization: AnyRecord;
+  subscription: AnyRecord;
+  transaction: AnyRecord;
+  recipientUser?: AnyRecord | null;
 }) {
-  const recipientEmail = input.organization.billing_email || input.recipientUser?.email
-  if (!recipientEmail) throw new Error("No billing email is available for the subscription reactivation email.")
+  const recipientEmail = input.organization.billing_email || input.recipientUser?.email;
+  if (!recipientEmail)
+    throw new Error("No billing email is available for the subscription reactivation email.");
 
-  const customerName = displayName(input.recipientUser, input.organization.name)
+  const customerName = displayName(input.recipientUser, input.organization.name);
   return sendEmailEvent({
     eventType: "subscription_reactivated",
     recipientEmail,
@@ -130,19 +145,19 @@ export async function sendSubscriptionReactivatedEmail(input: {
     userId: input.recipientUser?.id ?? null,
     transactionId: input.transaction.id,
     subscriptionId: input.subscription.id,
-  })
+  });
 }
 
 export async function sendSubscriptionLifecycleEmail(input: {
-  eventType: SubscriptionLifecycleEventType
-  idempotencyKey: string
-  organization: AnyRecord
-  subscription: AnyRecord
-  recipientUser?: AnyRecord | null
-  graceEndsAt?: string | null
+  eventType: SubscriptionLifecycleEventType;
+  idempotencyKey: string;
+  organization: AnyRecord;
+  subscription: AnyRecord;
+  recipientUser?: AnyRecord | null;
+  graceEndsAt?: string | null;
 }) {
-  const recipientEmail = input.organization.billing_email || input.recipientUser?.email
-  if (!recipientEmail) throw new Error("No billing email is available for the subscription email.")
+  const recipientEmail = input.organization.billing_email || input.recipientUser?.email;
+  if (!recipientEmail) throw new Error("No billing email is available for the subscription email.");
 
   const templateInput = {
     customerName: displayName(input.recipientUser, input.organization.name),
@@ -150,13 +165,14 @@ export async function sendSubscriptionLifecycleEmail(input: {
     currentPeriodEnd: input.subscription.current_period_end,
     graceEndsAt: input.graceEndsAt ?? null,
     billingUrl: billingUrl(),
-  }
+  };
 
-  const template = input.eventType === "subscription_ends_in_3_days"
-    ? subscriptionEndsInThreeDaysTemplate(templateInput)
-    : input.eventType === "subscription_ends_today"
-      ? subscriptionEndsTodayTemplate(templateInput)
-      : subscriptionShutdownTemplate(templateInput)
+  const template =
+    input.eventType === "subscription_ends_in_3_days"
+      ? subscriptionEndsInThreeDaysTemplate(templateInput)
+      : input.eventType === "subscription_ends_today"
+        ? subscriptionEndsTodayTemplate(templateInput)
+        : subscriptionShutdownTemplate(templateInput);
 
   return sendEmailEvent({
     eventType: input.eventType,
@@ -167,5 +183,5 @@ export async function sendSubscriptionLifecycleEmail(input: {
     organizationId: input.organization.id,
     userId: input.recipientUser?.id ?? null,
     subscriptionId: input.subscription.id,
-  })
+  });
 }

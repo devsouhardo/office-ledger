@@ -1,12 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Clock, RefreshCw, ShieldAlert } from "lucide-react";
-import { EmptyState, InlineAlert, ListSkeleton, PageHeader, StatusBadge, PageContainer } from "@/components/app/ui";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import {
+  EmptyState,
+  InlineAlert,
+  ListSkeleton,
+  PageContainer,
+  PageHeader,
+  StatusBadge,
+} from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
 type InboxItem = {
@@ -17,10 +24,25 @@ type InboxItem = {
   sourceHref: string;
   meta?: string;
   actions: string[];
-  member?: { name?: string; employeeId?: string; department?: string; designation?: string; email?: string };
+  member?: {
+    name?: string;
+    employeeId?: string;
+    department?: string;
+    designation?: string;
+    email?: string;
+  };
 };
-type InboxData = { needsDecision: InboxItem[]; needsReview: InboxItem[]; dailyExceptions: InboxItem[] };
-type RawInboxItem = Partial<InboxItem> & { description?: string; status?: string; createdAt?: string; actions?: string[] };
+type InboxData = {
+  needsDecision: InboxItem[];
+  needsReview: InboxItem[];
+  dailyExceptions: InboxItem[];
+};
+type RawInboxItem = Partial<InboxItem> & {
+  description?: string;
+  status?: string;
+  createdAt?: string;
+  actions?: string[];
+};
 type RawInboxPayload = Partial<InboxData> & { items?: RawInboxItem[] };
 type InboxSectionKey = keyof InboxData;
 
@@ -43,22 +65,34 @@ function priorityTone(priority: InboxItem["priority"]) {
 function sourceHref(item: RawInboxItem) {
   if (item.sourceHref) return item.sourceHref;
   if (item.sourceType === "membership") return "/employees";
-  if (item.sourceType === "leave_request" || item.sourceType === "half_day_request") return "/leave-requests";
+  if (item.sourceType === "leave_request" || item.sourceType === "half_day_request")
+    return "/leave-requests";
   if (item.sourceType?.startsWith("attendance_")) return "/attendance-tracker";
-  if (item.sourceType === "holiday_change_request" || item.sourceType === "holiday_request") return "/calendar";
+  if (item.sourceType === "holiday_change_request" || item.sourceType === "holiday_request")
+    return "/calendar";
   if (item.sourceType === "complaint") return "/complaints";
   return "/inbox";
 }
 
 function priorityFor(item: RawInboxItem): InboxItem["priority"] {
   if (item.priority) return item.priority;
-  if (item.sourceType === "membership" || item.sourceType === "holiday_change_request") return "High";
+  if (item.sourceType === "membership" || item.sourceType === "holiday_change_request")
+    return "High";
   if (item.sourceType?.startsWith("attendance_")) return "Medium";
   return "Low";
 }
 
 function fallbackActions(sourceType?: string) {
-  if (["membership", "leave_request", "half_day_request", "holiday_request", "holiday_change_request"].includes(sourceType ?? "")) return ["approve", "reject"];
+  if (
+    [
+      "membership",
+      "leave_request",
+      "half_day_request",
+      "holiday_request",
+      "holiday_change_request",
+    ].includes(sourceType ?? "")
+  )
+    return ["approve", "reject"];
   if (sourceType === "attendance_remote") return ["approve_remote", "reject_remote"];
   if (sourceType === "attendance_late") return ["excuse_late", "keep_late"];
   if (sourceType === "attendance_missing_checkout") return ["review_missing_checkout"];
@@ -80,7 +114,11 @@ function normalizeItem(item: RawInboxItem): InboxItem {
 }
 
 function normalizeInboxData(payload: RawInboxPayload): InboxData {
-  if (Array.isArray(payload.needsDecision) || Array.isArray(payload.needsReview) || Array.isArray(payload.dailyExceptions)) {
+  if (
+    Array.isArray(payload.needsDecision) ||
+    Array.isArray(payload.needsReview) ||
+    Array.isArray(payload.dailyExceptions)
+  ) {
     return {
       needsDecision: (payload.needsDecision ?? []).map(normalizeItem),
       needsReview: (payload.needsReview ?? []).map(normalizeItem),
@@ -89,16 +127,42 @@ function normalizeInboxData(payload: RawInboxPayload): InboxData {
   }
   const items = (payload.items ?? []).map(normalizeItem);
   return {
-    needsDecision: items.filter((item) => ["membership", "leave_request", "half_day_request", "holiday_change_request", "holiday_request"].includes(item.sourceType ?? "")),
+    needsDecision: items.filter((item) =>
+      [
+        "membership",
+        "leave_request",
+        "half_day_request",
+        "holiday_change_request",
+        "holiday_request",
+      ].includes(item.sourceType ?? ""),
+    ),
     needsReview: items.filter((item) => item.sourceType === "complaint"),
     dailyExceptions: items.filter((item) => item.sourceType?.startsWith("attendance_")),
   };
 }
 
 const SECTION_CONFIG = [
-  { key: "needsDecision", label: "Decisions", title: "Needs Decision", icon: AlertTriangle, cardTone: "warning" as const },
-  { key: "needsReview", label: "Reviews", title: "Needs Review", icon: ShieldAlert, cardTone: "info" as const },
-  { key: "dailyExceptions", label: "Exceptions", title: "Daily Exceptions", icon: Clock, cardTone: "danger" as const },
+  {
+    key: "needsDecision",
+    label: "Decisions",
+    title: "Needs Decision",
+    icon: AlertTriangle,
+    cardTone: "warning" as const,
+  },
+  {
+    key: "needsReview",
+    label: "Reviews",
+    title: "Needs Review",
+    icon: ShieldAlert,
+    cardTone: "info" as const,
+  },
+  {
+    key: "dailyExceptions",
+    label: "Exceptions",
+    title: "Daily Exceptions",
+    icon: Clock,
+    cardTone: "danger" as const,
+  },
 ] as const;
 
 function allowedBulkActions(section: InboxSectionKey, selectedItems: InboxItem[]) {
@@ -134,7 +198,13 @@ function ItemCard({
     danger: "border-[var(--color-danger-border)] bg-[var(--color-danger-surface)]",
   };
   return (
-    <Card className={cn("card-interactive", cardTone ? toneClass[cardTone] : "", selected && "ring-2 ring-[var(--color-primary)]/30")}>
+    <Card
+      className={cn(
+        "card-interactive",
+        cardTone ? toneClass[cardTone] : "",
+        selected && "ring-2 ring-[var(--color-primary)]/30",
+      )}
+    >
       <CardContent className="p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -149,10 +219,13 @@ function ItemCard({
               <p className="text-sm font-semibold text-[var(--color-foreground)]">{item.title}</p>
               {item.member ? (
                 <p className="text-xs text-[var(--color-muted-foreground)]">
-                  {item.member.name} · {item.member.employeeId || "No ID"} · {item.member.department || "No department"}
+                  {item.member.name} · {item.member.employeeId || "No ID"} ·{" "}
+                  {item.member.department || "No department"}
                 </p>
               ) : null}
-              {item.meta ? <p className="text-xs text-[var(--color-muted-foreground)]">{item.meta}</p> : null}
+              {item.meta ? (
+                <p className="text-xs text-[var(--color-muted-foreground)]">{item.meta}</p>
+              ) : null}
             </div>
           </div>
           <StatusBadge label={item.priority} tone={priorityTone(item.priority)} />
@@ -163,7 +236,11 @@ function ItemCard({
             <Button
               key={action}
               size="sm"
-              variant={action.includes("reject") || action === "keep_late" || action === "review" ? "outline" : "default"}
+              variant={
+                action.includes("reject") || action === "keep_late" || action === "review"
+                  ? "outline"
+                  : "default"
+              }
               disabled={busyId === item.id || busyId === "bulk"}
               onClick={() => onAction(item, action)}
             >
@@ -197,38 +274,66 @@ function BulkToolbar({
   busy: boolean;
 }) {
   const actions = allowedBulkActions(section, selectedItems);
-  const hasMixedExceptions = section === "dailyExceptions" && selectedItems.length > 0 && new Set(selectedItems.map((item) => item.sourceType)).size > 1;
+  const hasMixedExceptions =
+    section === "dailyExceptions" &&
+    selectedItems.length > 0 &&
+    new Set(selectedItems.map((item) => item.sourceType)).size > 1;
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3">
       <span className="text-xs font-semibold text-[var(--color-muted-foreground)]">
         {selectedItems.length} selected
       </span>
-      <Button variant="outline" size="sm" disabled={busy || items.length === 0 || selectedItems.length === items.length} onClick={onSelectAll}>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy || items.length === 0 || selectedItems.length === items.length}
+        onClick={onSelectAll}
+      >
         Select all
       </Button>
-      <Button variant="ghost" size="sm" disabled={busy || selectedItems.length === 0} onClick={onClear}>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={busy || selectedItems.length === 0}
+        onClick={onClear}
+      >
         Clear
       </Button>
       <div className="h-5 w-px bg-[var(--color-border)]" />
       {actions.map((action) => (
-        <Button key={action} size="sm" variant={action.includes("reject") || action === "keep_late" || action === "review" ? "outline" : "default"} disabled={busy} onClick={() => onBulkAction(action)}>
+        <Button
+          key={action}
+          size="sm"
+          variant={
+            action.includes("reject") || action === "keep_late" || action === "review"
+              ? "outline"
+              : "default"
+          }
+          disabled={busy}
+          onClick={() => onBulkAction(action)}
+        >
           {ACTION_LABELS[action] ?? action} selected
         </Button>
       ))}
       {hasMixedExceptions ? (
-        <span className="text-xs text-[var(--color-danger-text)]">Select one exception type at a time for bulk actions.</span>
+        <span className="text-xs text-[var(--color-danger-text)]">
+          Select one exception type at a time for bulk actions.
+        </span>
       ) : null}
     </div>
   );
 }
 
 export default function ManagerInboxPage() {
-  const [data, setData] = useState<InboxData>({ needsDecision: [], needsReview: [], dailyExceptions: [] });
+  const [data, setData] = useState<InboxData>({
+    needsDecision: [],
+    needsReview: [],
+    dailyExceptions: [],
+  });
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-
 
   const load = async () => {
     setLoading(true);
@@ -239,7 +344,13 @@ export default function ManagerInboxPage() {
       const normalized = normalizeInboxData(payload ?? {});
       setData(normalized);
       setSelectedIds((current) => {
-        const valid = new Set([...normalized.needsDecision, ...normalized.needsReview, ...normalized.dailyExceptions].map((item) => item.id));
+        const valid = new Set(
+          [
+            ...normalized.needsDecision,
+            ...normalized.needsReview,
+            ...normalized.dailyExceptions,
+          ].map((item) => item.id),
+        );
         return new Set([...current].filter((id) => valid.has(id)));
       });
     } else {
@@ -247,7 +358,9 @@ export default function ManagerInboxPage() {
     }
     setLoading(false);
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+  }, []);
 
   const act = async (item: InboxItem, action: string, reload = true) => {
     setBusyId(item.id);
@@ -256,14 +369,51 @@ export default function ManagerInboxPage() {
       let url = item.sourceHref;
       let body: Record<string, unknown> = { action };
       if (item.sourceType === "membership") url = `/api/memberships/${item.id}`;
-      if (item.sourceType === "leave_request") { url = `/api/leave-requests/${item.id}`; body = { action, reviewNote: action === "reject" ? "Rejected from Inbox." : undefined, rejectionNote: action === "reject" ? "Rejected from Inbox." : undefined }; }
-      if (item.sourceType === "half_day_request") { url = `/api/leave-requests/${item.id}`; body = { action, requestKind: "half_day_request", reviewNote: action === "reject" ? "Rejected from Inbox." : undefined }; }
-      if (item.sourceType?.startsWith("attendance_")) { url = "/api/attendance"; body = { attendanceId: item.id, action, note: action === "reject_remote" ? "Rejected from Inbox." : undefined }; }
-      if (item.sourceType === "holiday_request" || item.sourceType === "holiday_change_request") { url = `/api/office-holidays/requests/${item.id}`; body = { action: action === "reject" ? "reject" : "approve" }; }
-      if (item.sourceType === "complaint") { url = "/api/complaints"; body = { complaintId: item.id, status: action === "resolve" ? "resolved" : "reviewing", resolutionNote: action === "resolve" ? "Resolved from Inbox." : undefined }; }
-      const response = await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (item.sourceType === "leave_request") {
+        url = `/api/leave-requests/${item.id}`;
+        body = {
+          action,
+          reviewNote: action === "reject" ? "Rejected from Inbox." : undefined,
+          rejectionNote: action === "reject" ? "Rejected from Inbox." : undefined,
+        };
+      }
+      if (item.sourceType === "half_day_request") {
+        url = `/api/leave-requests/${item.id}`;
+        body = {
+          action,
+          requestKind: "half_day_request",
+          reviewNote: action === "reject" ? "Rejected from Inbox." : undefined,
+        };
+      }
+      if (item.sourceType?.startsWith("attendance_")) {
+        url = "/api/attendance";
+        body = {
+          attendanceId: item.id,
+          action,
+          note: action === "reject_remote" ? "Rejected from Inbox." : undefined,
+        };
+      }
+      if (item.sourceType === "holiday_request" || item.sourceType === "holiday_change_request") {
+        url = `/api/office-holidays/requests/${item.id}`;
+        body = { action: action === "reject" ? "reject" : "approve" };
+      }
+      if (item.sourceType === "complaint") {
+        url = "/api/complaints";
+        body = {
+          complaintId: item.id,
+          status: action === "resolve" ? "resolved" : "reviewing",
+          resolutionNote: action === "resolve" ? "Resolved from Inbox." : undefined,
+        };
+      }
+      const response = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
       const result = await response.json();
-      if (!response.ok) { throw new Error(result.error || "Failed to update item."); }
+      if (!response.ok) {
+        throw new Error(result.error || "Failed to update item.");
+      }
       setSelectedIds((current) => {
         const next = new Set(current);
         next.delete(item.id);
@@ -330,7 +480,10 @@ export default function ManagerInboxPage() {
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
       {!loading && total === 0 ? (
         <InlineAlert tone="success">
-          <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4" />Inbox clear. No items need attention right now.</span>
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4" />
+            Inbox clear. No items need attention right now.
+          </span>
         </InlineAlert>
       ) : null}
 
@@ -343,12 +496,17 @@ export default function ManagerInboxPage() {
               <TabsTrigger key={key} value={key} className="gap-1.5">
                 {label}
                 {data[key].length > 0 && (
-                  <span className={cn(
-                    "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold",
-                    key === "needsDecision" && "bg-[var(--color-warning)] text-[var(--color-warning-foreground)]",
-                    key === "needsReview" && "bg-[var(--color-info)] text-[var(--color-info-foreground)]",
-                    key === "dailyExceptions" && "bg-[var(--color-danger)] text-[var(--color-danger-foreground)]",
-                  )}>
+                  <span
+                    className={cn(
+                      "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold",
+                      key === "needsDecision" &&
+                        "bg-[var(--color-warning)] text-[var(--color-warning-foreground)]",
+                      key === "needsReview" &&
+                        "bg-[var(--color-info)] text-[var(--color-info-foreground)]",
+                      key === "dailyExceptions" &&
+                        "bg-[var(--color-danger)] text-[var(--color-danger-foreground)]",
+                    )}
+                  >
                     {data[key].length}
                   </span>
                 )}
@@ -368,8 +526,19 @@ export default function ManagerInboxPage() {
                       items={items}
                       selectedItems={selectedItems}
                       busy={busyId !== null}
-                      onSelectAll={() => setSelectedIds((current) => new Set([...current, ...items.map((item) => item.id)]))}
-                      onClear={() => setSelectedIds((current) => new Set([...current].filter((id) => !items.some((item) => item.id === id))))}
+                      onSelectAll={() =>
+                        setSelectedIds(
+                          (current) => new Set([...current, ...items.map((item) => item.id)]),
+                        )
+                      }
+                      onClear={() =>
+                        setSelectedIds(
+                          (current) =>
+                            new Set(
+                              [...current].filter((id) => !items.some((item) => item.id === id)),
+                            ),
+                        )
+                      }
                       onBulkAction={(action) => void bulkAct(selectedItems, action)}
                     />
                     <div className="grid gap-3 md:grid-cols-2">
@@ -387,7 +556,10 @@ export default function ManagerInboxPage() {
                     </div>
                   </>
                 ) : (
-                  <EmptyState title="Nothing here" description="There are no open items in this section." />
+                  <EmptyState
+                    title="Nothing here"
+                    description="There are no open items in this section."
+                  />
                 )}
               </TabsContent>
             );

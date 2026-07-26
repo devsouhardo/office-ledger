@@ -1,5 +1,5 @@
-import AppShell, { type BillingAccessState } from "@/components/AppShell";
 import { Toaster } from "sonner";
+import AppShell, { type BillingAccessState } from "@/components/AppShell";
 import { ServerSessionProvider } from "@/lib/use-app-session";
 import { handleBillingAccess } from "@/server/services/billing";
 import { getSessionPayload } from "@/server/services/supabase-domain";

@@ -1,5 +1,5 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import { calculatePerformanceIndexMetrics } from "../src/lib/performance-index.ts";
 
 test("performance index uses point-based penalty system", () => {

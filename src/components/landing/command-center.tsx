@@ -16,11 +16,19 @@
  * prefers-reduced-motion.
  */
 
-import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useInView, useReducedMotion } from "framer-motion";
-import { CalendarOff, CheckCircle2, Clock3, ListChecks, Laptop, Timer, UserCheck } from "lucide-react";
-import { CountUp, EASE_EXPO, Gauge, type LedgerStatus, LiveDot, StatusBadge } from "./primitives";
+import {
+  CalendarOff,
+  CheckCircle2,
+  Clock3,
+  Laptop,
+  ListChecks,
+  Timer,
+  UserCheck,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { CountUp, EASE_EXPO, Gauge, type LedgerStatus, LiveDot, StatusBadge } from "./primitives";
 
 type Role = "manager" | "employee";
 
@@ -45,7 +53,11 @@ export function CommandCenter({ booted }: { booted: boolean }) {
         <span className="hidden text-xs font-semibold text-white/90 sm:inline">Office Ledger</span>
 
         <div className="ml-auto flex items-center gap-2.5">
-          <div role="tablist" aria-label="Dashboard view" className="flex rounded-full bg-white/10 p-0.5 text-[11px] font-semibold">
+          <div
+            role="tablist"
+            aria-label="Dashboard view"
+            className="flex rounded-full bg-white/10 p-0.5 text-[11px] font-semibold"
+          >
             {(["manager", "employee"] as const).map((r) => (
               <button
                 key={r}
@@ -82,7 +94,11 @@ export function CommandCenter({ booted }: { booted: boolean }) {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.22, ease: EASE_EXPO }}
           >
-            {role === "manager" ? <ManagerView booted={booted} /> : <EmployeeView booted={booted} />}
+            {role === "manager" ? (
+              <ManagerView booted={booted} />
+            ) : (
+              <EmployeeView booted={booted} />
+            )}
           </motion.div>
         </AnimatePresence>
       </div>
@@ -122,8 +138,17 @@ function MetricTile({
       className="relative rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-2.5 transition-shadow duration-200 hover:shadow-[0_8px_20px_rgb(10_31_61_/_0.08)]"
     >
       {/* Live ring: re-mounts on each value change to replay the flash */}
-      {live && <span key={value} aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-lg animate-tick-flash" />}
-      <span className="inline-flex h-6 w-6 items-center justify-center rounded-md" style={{ backgroundColor: surface, color: tint }}>
+      {live && (
+        <span
+          key={value}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-lg animate-tick-flash"
+        />
+      )}
+      <span
+        className="inline-flex h-6 w-6 items-center justify-center rounded-md"
+        style={{ backgroundColor: surface, color: tint }}
+      >
         <Icon className="h-3.5 w-3.5" />
       </span>
       <p className="mt-2 text-xl font-bold leading-none text-[var(--color-foreground)]">
@@ -135,7 +160,13 @@ function MetricTile({
 }
 
 /* ── Manager view ────────────────────────────────────────────── */
-const LEDGER: { initials: string; name: string; team: string; time: string; status: LedgerStatus }[] = [
+const LEDGER: {
+  initials: string;
+  name: string;
+  team: string;
+  time: string;
+  status: LedgerStatus;
+}[] = [
   { initials: "AT", name: "Ava Thompson", team: "Design", time: "9:02", status: "present" },
   { initials: "MR", name: "Marcus Reed", team: "Sales", time: "9:11", status: "remote" },
   { initials: "LO", name: "Lena Ortiz", team: "Support", time: "9:34", status: "late" },
@@ -174,17 +205,52 @@ function ManagerView({ booted }: { booted: boolean }) {
   return (
     <div ref={rootRef} className="space-y-3">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <MetricTile icon={UserCheck} label="Present" value={present} tint="var(--color-success-text)" surface="var(--color-success-surface)" index={0} booted={booted} live />
-        <MetricTile icon={Laptop} label="Remote" value={12} tint="var(--color-info-text)" surface="var(--color-info-surface)" index={1} booted={booted} />
-        <MetricTile icon={Clock3} label="Late" value={3} tint="var(--color-caution-text)" surface="var(--color-caution-surface)" index={2} booted={booted} />
-        <MetricTile icon={CalendarOff} label="On leave" value={5} tint="var(--color-warning-text)" surface="var(--color-warning-surface)" index={3} booted={booted} />
+        <MetricTile
+          icon={UserCheck}
+          label="Present"
+          value={present}
+          tint="var(--color-success-text)"
+          surface="var(--color-success-surface)"
+          index={0}
+          booted={booted}
+          live
+        />
+        <MetricTile
+          icon={Laptop}
+          label="Remote"
+          value={12}
+          tint="var(--color-info-text)"
+          surface="var(--color-info-surface)"
+          index={1}
+          booted={booted}
+        />
+        <MetricTile
+          icon={Clock3}
+          label="Late"
+          value={3}
+          tint="var(--color-caution-text)"
+          surface="var(--color-caution-surface)"
+          index={2}
+          booted={booted}
+        />
+        <MetricTile
+          icon={CalendarOff}
+          label="On leave"
+          value={5}
+          tint="var(--color-warning-text)"
+          surface="var(--color-warning-surface)"
+          index={3}
+          booted={booted}
+        />
       </div>
 
       <div className="grid gap-3 lg:grid-cols-[1.5fr_1fr]">
         {/* Attendance ledger */}
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs font-semibold text-[var(--color-foreground)]">Today&apos;s attendance</p>
+            <p className="text-xs font-semibold text-[var(--color-foreground)]">
+              Today&apos;s attendance
+            </p>
             <p className="text-[11px] text-[var(--color-muted-foreground)]">58 in workspace</p>
           </div>
           <ul className="space-y-0.5">
@@ -200,10 +266,16 @@ function ManagerView({ booted }: { booted: boolean }) {
                   {row.initials}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-medium text-[var(--color-foreground)]">{row.name}</span>
-                  <span className="block truncate text-[10px] text-[var(--color-muted-foreground)]">{row.team}</span>
+                  <span className="block truncate text-xs font-medium text-[var(--color-foreground)]">
+                    {row.name}
+                  </span>
+                  <span className="block truncate text-[10px] text-[var(--color-muted-foreground)]">
+                    {row.team}
+                  </span>
                 </span>
-                <span className="hidden text-[11px] tabular-nums text-[var(--color-muted-foreground)] sm:inline">{row.time}</span>
+                <span className="hidden text-[11px] tabular-nums text-[var(--color-muted-foreground)] sm:inline">
+                  {row.time}
+                </span>
                 <StatusBadge status={row.status} pulse={row.status === "late"} />
               </motion.li>
             ))}
@@ -213,8 +285,17 @@ function ManagerView({ booted }: { booted: boolean }) {
         {/* Index + action queue */}
         <div className="space-y-3">
           <div className="flex flex-col items-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3">
-            <p className="mb-1 self-start text-xs font-semibold text-[var(--color-foreground)]">Performance Index</p>
-            <Gauge value={87} start={booted} size={112} stroke={9} label="Index" caption="Team performance index of 87 out of 100" />
+            <p className="mb-1 self-start text-xs font-semibold text-[var(--color-foreground)]">
+              Performance Index
+            </p>
+            <Gauge
+              value={87}
+              start={booted}
+              size={112}
+              stroke={9}
+              label="Index"
+              caption="Team performance index of 87 out of 100"
+            />
           </div>
           <ActionQueue booted={booted} />
         </div>
@@ -253,13 +334,24 @@ function ActionQueue({ booted }: { booted: boolean }) {
           className="flex items-center justify-between gap-2 rounded-md border px-2 py-1.5 transition-colors duration-500"
           style={{
             borderColor: resolved ? "var(--color-success-border)" : "var(--color-caution-border)",
-            backgroundColor: resolved ? "var(--color-success-surface)" : "var(--color-caution-surface)",
+            backgroundColor: resolved
+              ? "var(--color-success-surface)"
+              : "var(--color-caution-surface)",
           }}
         >
           <span className="font-medium text-[var(--color-foreground)]">Late arrival · Lena</span>
           {resolved ? (
             <span className="inline-flex items-center gap-1 font-semibold text-[var(--color-success-text)]">
-              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                className="h-3.5 w-3.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <path className="animate-draw-check" d="M20 6 9 17l-5-5" />
               </svg>
               Approved
@@ -269,7 +361,9 @@ function ActionQueue({ booted }: { booted: boolean }) {
           )}
         </li>
         <li className="flex items-center justify-between gap-2 rounded-md border border-[var(--color-warning-border)] bg-[var(--color-warning-surface)] px-2 py-1.5">
-          <span className="font-medium text-[var(--color-foreground)]">Remote request · Marcus</span>
+          <span className="font-medium text-[var(--color-foreground)]">
+            Remote request · Marcus
+          </span>
           <span className="font-semibold text-[var(--color-warning-text)]">Pending</span>
         </li>
         <li className="flex items-center justify-between gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-2 py-1.5">
@@ -301,15 +395,49 @@ function EmployeeView({ booted }: { booted: boolean }) {
             <p className="text-[11px] text-[var(--color-muted-foreground)]">Office · 9:08 AM</p>
           </div>
         </div>
-        <span className="rounded-full bg-[var(--color-card)] px-2.5 py-1 text-xs font-semibold text-[var(--color-success-text)]">Present</span>
+        <span className="rounded-full bg-[var(--color-card)] px-2.5 py-1 text-xs font-semibold text-[var(--color-success-text)]">
+          Present
+        </span>
       </div>
 
       {/* This month */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <MetricTile icon={UserCheck} label="Present days" value={18} tint="var(--color-success-text)" surface="var(--color-success-surface)" index={0} booted={booted} />
-        <MetricTile icon={Clock3} label="Late" value={1} tint="var(--color-caution-text)" surface="var(--color-caution-surface)" index={1} booted={booted} />
-        <MetricTile icon={CalendarOff} label="Leave" value={2} tint="var(--color-warning-text)" surface="var(--color-warning-surface)" index={2} booted={booted} />
-        <MetricTile icon={Timer} label="Hours" value={142} tint="var(--color-info-text)" surface="var(--color-info-surface)" index={3} booted={booted} />
+        <MetricTile
+          icon={UserCheck}
+          label="Present days"
+          value={18}
+          tint="var(--color-success-text)"
+          surface="var(--color-success-surface)"
+          index={0}
+          booted={booted}
+        />
+        <MetricTile
+          icon={Clock3}
+          label="Late"
+          value={1}
+          tint="var(--color-caution-text)"
+          surface="var(--color-caution-surface)"
+          index={1}
+          booted={booted}
+        />
+        <MetricTile
+          icon={CalendarOff}
+          label="Leave"
+          value={2}
+          tint="var(--color-warning-text)"
+          surface="var(--color-warning-surface)"
+          index={2}
+          booted={booted}
+        />
+        <MetricTile
+          icon={Timer}
+          label="Hours"
+          value={142}
+          tint="var(--color-info-text)"
+          surface="var(--color-info-surface)"
+          index={3}
+          booted={booted}
+        />
       </div>
 
       <div className="grid gap-3 lg:grid-cols-[1.5fr_1fr]">
@@ -341,12 +469,29 @@ function EmployeeView({ booted }: { booted: boolean }) {
                   }}
                 >
                   {task.done && (
-                    <svg viewBox="0 0 24 24" className="h-3 w-3 text-white" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-3 w-3 text-white"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
                       <path d="M20 6 9 17l-5-5" />
                     </svg>
                   )}
                 </span>
-                <span className={task.done ? "text-[var(--color-muted-foreground)] line-through" : "text-[var(--color-foreground)]"}>{task.label}</span>
+                <span
+                  className={
+                    task.done
+                      ? "text-[var(--color-muted-foreground)] line-through"
+                      : "text-[var(--color-foreground)]"
+                  }
+                >
+                  {task.label}
+                </span>
               </motion.li>
             ))}
           </ul>
@@ -355,8 +500,17 @@ function EmployeeView({ booted }: { booted: boolean }) {
         {/* Personal index + leave */}
         <div className="space-y-3">
           <div className="flex flex-col items-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-3">
-            <p className="mb-1 self-start text-xs font-semibold text-[var(--color-foreground)]">My index</p>
-            <Gauge value={91} start={booted} size={112} stroke={9} label="Index" caption="Your performance index of 91 out of 100" />
+            <p className="mb-1 self-start text-xs font-semibold text-[var(--color-foreground)]">
+              My index
+            </p>
+            <Gauge
+              value={91}
+              start={booted}
+              size={112}
+              stroke={9}
+              label="Index"
+              caption="Your performance index of 91 out of 100"
+            />
           </div>
           <div className="flex items-center justify-between rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-surface)] px-3 py-2.5 text-[11px]">
             <span className="font-medium text-[var(--color-foreground)]">Leave · June 12</span>

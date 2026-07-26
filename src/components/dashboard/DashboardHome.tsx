@@ -1,10 +1,5 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import dynamic from "next/dynamic";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useAppSession as useSession } from "@/lib/use-app-session";
 import {
   AlertTriangle,
   ArrowRight,
@@ -22,16 +17,28 @@ import {
   ShieldAlert,
   Zap,
 } from "lucide-react";
-import { MetricStrip, PageContainer, PageHeader, PageLoadingSkeleton, SectionCard, StatCard } from "@/components/app/ui";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  MetricStrip,
+  PageContainer,
+  PageHeader,
+  PageLoadingSkeleton,
+  SectionCard,
+  StatCard,
+} from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
-import { shouldRequireAttendanceReason } from "@/lib/workspace-policy";
-import { isWorkspaceInUse } from "@/lib/workspace-onboarding";
-import { useWorkspaceStore, type AttendanceStatus } from "@/lib/workspace-store";
 import { DASHBOARD_SPLASH_PENDING_KEY } from "@/lib/session-lifecycle";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
+import { isWorkspaceInUse } from "@/lib/workspace-onboarding";
+import { shouldRequireAttendanceReason } from "@/lib/workspace-policy";
+import { type AttendanceStatus, useWorkspaceStore } from "@/lib/workspace-store";
 
 /* ── Lazy analytics ──────────────────────────────────────── */
 const CommandCenterAnalytics = dynamic(
@@ -65,7 +72,12 @@ const STATUS_LABEL: Record<string, string> = {
   absent: "Absent",
 };
 
-const CHECKIN_OPTIONS: { status: AttendanceStatus; label: string; icon: typeof MapPin; description: string }[] = [
+const CHECKIN_OPTIONS: {
+  status: AttendanceStatus;
+  label: string;
+  icon: typeof MapPin;
+  description: string;
+}[] = [
   { status: "present", label: "Office", icon: MapPin, description: "Working from the office" },
   { status: "remote", label: "Remote", icon: CalendarClock, description: "Working from home" },
 ];
@@ -96,7 +108,10 @@ function numeric(value: unknown) {
 }
 
 function metricsFromEodPayload(payload: unknown): DashboardDayMetrics | null {
-  const data = payload as { summary?: any; eod?: { current_snapshot?: any; snapshot?: any } } | null;
+  const data = payload as {
+    summary?: any;
+    eod?: { current_snapshot?: any; snapshot?: any };
+  } | null;
   const snap = data?.eod?.current_snapshot ?? data?.summary ?? data?.eod?.snapshot;
   const attendance = snap?.attendance;
   if (!attendance) return null;
@@ -130,7 +145,7 @@ function buildPersonalAttendanceTrend(
       day: date.toLocaleDateString("en-US", { weekday: "short" }),
       logged,
       score: logged,
-      status: record ? STATUS_LABEL[record.status] ?? record.status : "No record",
+      status: record ? (STATUS_LABEL[record.status] ?? record.status) : "No record",
     };
   });
 }
@@ -145,16 +160,23 @@ function useCountUp(target: number, durationMs = 700) {
   const fromRef = useRef(0);
 
   useEffect(() => {
-    if (typeof window === "undefined") { setDisplay(target); return; }
+    if (typeof window === "undefined") {
+      setDisplay(target);
+      return;
+    }
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     const from = fromRef.current;
-    if (reduce || from === target) { fromRef.current = target; setDisplay(target); return; }
+    if (reduce || from === target) {
+      fromRef.current = target;
+      setDisplay(target);
+      return;
+    }
 
     let raf = 0;
     const start = performance.now();
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / durationMs);
-      const eased = 1 - Math.pow(1 - t, 4);
+      const eased = 1 - (1 - t) ** 4;
       const value = Math.round(from + (target - from) * eased);
       setDisplay(value);
       if (t < 1) {
@@ -189,13 +211,19 @@ function useInviteCode(
       await navigator.clipboard.writeText(code);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, [code, hasCode]);
 
   const refreshCode = useCallback(async () => {
     if (!canRefresh || refreshing) return;
     setRefreshing(true);
-    try { await onRefresh(); } finally { setRefreshing(false); }
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
   }, [canRefresh, refreshing, onRefresh]);
 
   return { code, hasCode, copied, copyCode, refreshing, refreshCode };
@@ -240,11 +268,18 @@ function AttendancePulse({
 
   const checkedIn = Boolean(myAttendanceToday);
   const needsReason =
-    selectedStatus !== null && shouldRequireAttendanceReason(role, selectedStatus, requireManagerApproval);
+    selectedStatus !== null &&
+    shouldRequireAttendanceReason(role, selectedStatus, requireManagerApproval);
 
   const handleSubmit = async () => {
-    if (!selectedStatus) { setError("Choose a status first."); return; }
-    if (needsReason && !reason.trim()) { setError("Please add a brief reason."); return; }
+    if (!selectedStatus) {
+      setError("Choose a status first.");
+      return;
+    }
+    if (needsReason && !reason.trim()) {
+      setError("Please add a brief reason.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -271,10 +306,14 @@ function AttendancePulse({
               {checkedIn ? "You're checked in" : "Check in for today"}
             </p>
           </div>
-          <span className={cn(
-            "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
-            checkedIn ? "bg-[var(--color-success-muted)] text-[var(--color-success-text)]" : "bg-[var(--color-warning-muted)] text-[var(--color-warning-text)]",
-          )}>
+          <span
+            className={cn(
+              "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+              checkedIn
+                ? "bg-[var(--color-success-muted)] text-[var(--color-success-text)]"
+                : "bg-[var(--color-warning-muted)] text-[var(--color-warning-text)]",
+            )}
+          >
             <ClipboardCheck className="h-4 w-4" />
           </span>
         </div>
@@ -305,7 +344,10 @@ function AttendancePulse({
                       <button
                         key={opt.status}
                         type="button"
-                        onClick={() => { setSelectedStatus(opt.status); setError(""); }}
+                        onClick={() => {
+                          setSelectedStatus(opt.status);
+                          setError("");
+                        }}
                         className={cn(
                           "flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left text-xs transition-all",
                           selectedStatus === opt.status
@@ -315,7 +357,9 @@ function AttendancePulse({
                       >
                         <Icon className="h-4 w-4" />
                         <span className="font-semibold">{opt.label}</span>
-                        <span className="text-[var(--color-muted-foreground)]">{opt.description}</span>
+                        <span className="text-[var(--color-muted-foreground)]">
+                          {opt.description}
+                        </span>
                       </button>
                     );
                   })}
@@ -324,12 +368,18 @@ function AttendancePulse({
                 {needsReason && (
                   <div className="space-y-1.5">
                     <p className="text-xs font-medium text-[var(--color-muted-foreground)]">
-                      {selectedStatus === "late" ? "Reason for being late" : "Reason for remote work"}
+                      {selectedStatus === "late"
+                        ? "Reason for being late"
+                        : "Reason for remote work"}
                     </p>
                     <Textarea
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
-                      placeholder={selectedStatus === "late" ? "Why are you late today?" : "Why are you working remotely?"}
+                      placeholder={
+                        selectedStatus === "late"
+                          ? "Why are you late today?"
+                          : "Why are you working remotely?"
+                      }
                       className="min-h-[3.5rem]"
                     />
                   </div>
@@ -345,7 +395,11 @@ function AttendancePulse({
                   <Button
                     variant="outline"
                     className="flex-1"
-                    onClick={() => { setExpanded(false); setSelectedStatus(null); setError(""); }}
+                    onClick={() => {
+                      setExpanded(false);
+                      setSelectedStatus(null);
+                      setError("");
+                    }}
                   >
                     Cancel
                   </Button>
@@ -418,13 +472,12 @@ Issues: ${openIssues} open`;
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-3">
           <CardTitle className="text-sm font-semibold">Daily briefing</CardTitle>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCopy}
-            className="h-7 px-2.5 text-xs"
-          >
-            {copied ? <CheckCircle2 className="mr-1.5 h-3 w-3" /> : <Copy className="mr-1.5 h-3 w-3" />}
+          <Button variant="outline" size="sm" onClick={handleCopy} className="h-7 px-2.5 text-xs">
+            {copied ? (
+              <CheckCircle2 className="mr-1.5 h-3 w-3" />
+            ) : (
+              <Copy className="mr-1.5 h-3 w-3" />
+            )}
             {copied ? "Copied" : "Copy"}
           </Button>
         </div>
@@ -434,12 +487,17 @@ Issues: ${openIssues} open`;
         <MetricStrip
           metrics={[
             { label: "Meetings", value: meetingsToday, tone: meetingsToday > 0 ? "info" : "muted" },
-            { label: "Urgent tasks", value: urgentTasks, tone: urgentTasks > 0 ? "danger" : "muted" },
+            {
+              label: "Urgent tasks",
+              value: urgentTasks,
+              tone: urgentTasks > 0 ? "danger" : "muted",
+            },
             { label: "Blocked", value: blockedTasks, tone: blockedTasks > 0 ? "warning" : "muted" },
           ]}
         />
         <p className="text-xs leading-relaxed text-[var(--color-muted-foreground)]">
-          Copy a plain-text summary of today (attendance, tasks, meetings, issues) to paste into chat or email.
+          Copy a plain-text summary of today (attendance, tasks, meetings, issues) to paste into
+          chat or email.
         </p>
       </CardContent>
     </Card>
@@ -467,7 +525,8 @@ function ManagerOperationsPulse({
   pendingTasks: number;
   openIssues: number;
 }) {
-  const coverageTone = checkInCoverage >= 75 ? "success" : checkInCoverage >= 50 ? "warning" : "danger";
+  const coverageTone =
+    checkInCoverage >= 75 ? "success" : checkInCoverage >= 50 ? "warning" : "danger";
   const animatedCoverage = useCountUp(Math.round(checkInCoverage));
   const animatedWorked = useCountUp(Math.round(workedRate));
   return (
@@ -476,23 +535,23 @@ function ManagerOperationsPulse({
         {/* Primary — the two numbers a manager checks first */}
         <div className="flex items-end justify-between gap-6">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[var(--color-muted-foreground)]">Check-in coverage</p>
+            <p className="text-xs font-medium text-[var(--color-muted-foreground)]">
+              Check-in coverage
+            </p>
             <p className="mt-1 text-4xl font-bold leading-none tracking-tight tabular-nums text-[var(--color-foreground)]">
-              {animatedCoverage}<span className="text-2xl font-semibold text-[var(--color-muted-foreground)]">%</span>
+              {animatedCoverage}
+              <span className="text-2xl font-semibold text-[var(--color-muted-foreground)]">%</span>
             </p>
           </div>
           <div className="text-right">
             <p className="text-xs font-medium text-[var(--color-muted-foreground)]">Worked rate</p>
             <p className="mt-1 text-4xl font-bold leading-none tracking-tight tabular-nums text-[var(--color-primary-text)]">
-              {animatedWorked}<span className="text-2xl font-semibold text-[var(--color-primary-text)]">%</span>
+              {animatedWorked}
+              <span className="text-2xl font-semibold text-[var(--color-primary-text)]">%</span>
             </p>
           </div>
         </div>
-        <Progress
-          value={checkInCoverage}
-          className="mt-4 h-2"
-          tone={coverageTone}
-        />
+        <Progress value={checkInCoverage} className="mt-4 h-2" tone={coverageTone} />
 
         {/* Secondary — today's attendance breakdown */}
         <MetricStrip
@@ -507,8 +566,20 @@ function ManagerOperationsPulse({
 
         {/* Tertiary — open workload, set apart from the attendance read */}
         <div className="mt-5 grid gap-3 border-t border-[var(--color-border)] pt-5 sm:grid-cols-2">
-          <StatCard label="Pending tasks" value={String(pendingTasks)} icon={ClipboardCheck} tone="amber" featured={pendingTasks > 0} />
-          <StatCard label="Open issues" value={String(openIssues)} icon={ShieldAlert} tone="rose" featured={openIssues > 0} />
+          <StatCard
+            label="Pending tasks"
+            value={String(pendingTasks)}
+            icon={ClipboardCheck}
+            tone="amber"
+            featured={pendingTasks > 0}
+          />
+          <StatCard
+            label="Open issues"
+            value={String(openIssues)}
+            icon={ShieldAlert}
+            tone="rose"
+            featured={openIssues > 0}
+          />
         </div>
       </CardContent>
     </Card>
@@ -536,35 +607,46 @@ function ManagerInboxCard() {
     }
     void loadInbox();
     const interval = window.setInterval(() => void loadInbox(), 30000);
-    return () => { cancelled = true; window.clearInterval(interval); };
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
   }, []);
 
   const hasItems = !loading && count > 0;
   const isClear = !loading && count === 0;
   return (
     <Link href="/inbox">
-      <Card className={cn(
-        "card-interactive",
-        hasItems && "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]",
-      )}>
+      <Card
+        className={cn(
+          "card-interactive",
+          hasItems && "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]",
+        )}
+      >
         <CardContent className="flex items-center justify-between gap-4 p-4">
           <div className="flex min-w-0 items-center gap-3">
-            <span className={cn(
-              "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
-              hasItems
-                ? "bg-[var(--color-warning)] text-[var(--color-warning-foreground)]"
-                : isClear
-                ? "bg-[var(--color-success-muted)] text-[var(--color-success-text)]"
-                : "bg-[var(--color-muted)] text-[var(--color-muted-foreground)]",
-            )}>
+            <span
+              className={cn(
+                "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
+                hasItems
+                  ? "bg-[var(--color-warning)] text-[var(--color-warning-foreground)]"
+                  : isClear
+                    ? "bg-[var(--color-success-muted)] text-[var(--color-success-text)]"
+                    : "bg-[var(--color-muted)] text-[var(--color-muted-foreground)]",
+              )}
+            >
               {isClear ? <DrawnCheck className="h-5 w-5" /> : <Inbox className="h-4 w-4" />}
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <p className={cn(
-                  "text-xs font-semibold uppercase tracking-wider",
-                  hasItems ? "text-[var(--color-warning-text)]" : "text-[var(--color-muted-foreground)]",
-                )}>
+                <p
+                  className={cn(
+                    "text-xs font-semibold uppercase tracking-wider",
+                    hasItems
+                      ? "text-[var(--color-warning-text)]"
+                      : "text-[var(--color-muted-foreground)]",
+                  )}
+                >
                   Manager inbox
                 </p>
                 {hasItems && (
@@ -574,15 +656,17 @@ function ManagerInboxCard() {
                   </span>
                 )}
               </div>
-              <p className={cn(
-                "truncate text-base font-semibold",
-                hasItems ? "text-[var(--color-warning-text)]" : "text-[var(--color-foreground)]",
-              )}>
+              <p
+                className={cn(
+                  "truncate text-base font-semibold",
+                  hasItems ? "text-[var(--color-warning-text)]" : "text-[var(--color-foreground)]",
+                )}
+              >
                 {loading
                   ? "Checking inbox..."
                   : count === 0
-                  ? "All caught up"
-                  : `${count} update${count === 1 ? "" : "s"} need attention`}
+                    ? "All caught up"
+                    : `${count} update${count === 1 ? "" : "s"} need attention`}
               </p>
               <p className="text-sm text-[var(--color-muted-foreground)]">
                 Review joins, leave, attendance, and complaints.
@@ -606,8 +690,12 @@ function OwnerAttendanceNotice() {
     <Card>
       <CardContent className="p-5 space-y-3">
         <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-success-text)]">Attendance</p>
-          <p className="font-semibold text-[var(--color-foreground)]">You are exempt from check-in</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-success-text)]">
+            Attendance
+          </p>
+          <p className="font-semibold text-[var(--color-foreground)]">
+            You are exempt from check-in
+          </p>
           <p className="text-sm text-[var(--color-muted-foreground)]">
             Use Attendance Tracker to monitor employee and manager attendance.
           </p>
@@ -634,14 +722,20 @@ function ManagerInviteCodeCard({
   canRefresh: boolean;
   onRefresh: () => Promise<string | null>;
 }) {
-  const { code, hasCode, copied, copyCode, refreshing, refreshCode } = useInviteCode(inviteCode, canRefresh, onRefresh);
+  const { code, hasCode, copied, copyCode, refreshing, refreshCode } = useInviteCode(
+    inviteCode,
+    canRefresh,
+    onRefresh,
+  );
 
   return (
     <Card className="border-[var(--color-primary-border)]">
       <CardContent className="p-5 space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-primary-text)]">Invite code</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-primary-text)]">
+              Invite code
+            </p>
             <p className="font-semibold text-[var(--color-foreground)]">Invite employees</p>
             <p className="text-xs text-[var(--color-muted-foreground)]">
               Share this code with employees to request access.
@@ -653,21 +747,28 @@ function ManagerInviteCodeCard({
         </div>
 
         <div className="rounded-lg border border-dashed border-[var(--color-primary)]/40 bg-white/60 py-3 text-center shadow-inner">
-          <p className="font-mono text-xl font-bold tracking-[0.25em] text-[var(--color-primary-text)]">{code}</p>
+          <p className="font-mono text-xl font-bold tracking-[0.25em] text-[var(--color-primary-text)]">
+            {code}
+          </p>
         </div>
 
         <div className="flex gap-2">
-          <Button
-            size="sm"
-            className="flex-1"
-            disabled={!hasCode}
-            onClick={copyCode}
-          >
-            {copied ? <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> : <Copy className="mr-1.5 h-3.5 w-3.5" />}
+          <Button size="sm" className="flex-1" disabled={!hasCode} onClick={copyCode}>
+            {copied ? (
+              <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
+            ) : (
+              <Copy className="mr-1.5 h-3.5 w-3.5" />
+            )}
             {copied ? "Copied" : "Copy code"}
           </Button>
           {canRefresh && (
-            <Button variant="outline" size="sm" className="w-9 border-[var(--color-primary-border)] bg-white/75 px-0 hover:bg-white" disabled={refreshing} onClick={refreshCode}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-9 border-[var(--color-primary-border)] bg-white/75 px-0 hover:bg-white"
+              disabled={refreshing}
+              onClick={refreshCode}
+            >
               <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
             </Button>
           )}
@@ -729,10 +830,14 @@ function FirstRunTimeline() {
                   {index + 1}
                 </span>
                 <div className="min-w-0 pt-0.5">
-                  <p className={cn(
-                    "text-sm font-medium",
-                    isActive ? "text-[var(--color-foreground)]" : "text-[var(--color-muted-foreground)]",
-                  )}>
+                  <p
+                    className={cn(
+                      "text-sm font-medium",
+                      isActive
+                        ? "text-[var(--color-foreground)]"
+                        : "text-[var(--color-muted-foreground)]",
+                    )}
+                  >
                     {step.title}
                   </p>
                   <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-muted-foreground)]">
@@ -759,12 +864,31 @@ function ManagerFirstRun({
   canRefresh: boolean;
   onRefresh: () => Promise<string | null>;
 }) {
-  const { code, hasCode, copied, copyCode, refreshing, refreshCode } = useInviteCode(inviteCode, canRefresh, onRefresh);
+  const { code, hasCode, copied, copyCode, refreshing, refreshCode } = useInviteCode(
+    inviteCode,
+    canRefresh,
+    onRefresh,
+  );
 
   const nextSteps = [
-    { href: "/settings", icon: Clock, title: "Set your office hours", detail: "Start time, late threshold, and weekend days." },
-    { href: "/announcements", icon: Megaphone, title: "Post an announcement", detail: "Welcome the team or share a first notice." },
-    { href: "/taskboard", icon: ClipboardCheck, title: "Create a task", detail: "Assign work and track it through to done." },
+    {
+      href: "/settings",
+      icon: Clock,
+      title: "Set your office hours",
+      detail: "Start time, late threshold, and weekend days.",
+    },
+    {
+      href: "/announcements",
+      icon: Megaphone,
+      title: "Post an announcement",
+      detail: "Welcome the team or share a first notice.",
+    },
+    {
+      href: "/taskboard",
+      icon: ClipboardCheck,
+      title: "Create a task",
+      detail: "Assign work and track it through to done.",
+    },
   ];
 
   return (
@@ -777,10 +901,13 @@ function ManagerFirstRun({
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-office-purple)] text-white shadow-sm">
                 <KeyRound className="h-4 w-4" aria-hidden />
               </span>
-              <h2 className="text-lg font-semibold text-[var(--color-foreground)]">Invite your team</h2>
+              <h2 className="text-lg font-semibold text-[var(--color-foreground)]">
+                Invite your team
+              </h2>
             </div>
             <p className="mt-3 text-sm leading-relaxed text-[var(--color-muted-foreground)]">
-              Employees enter this code when they register to join {officeName}. You approve each request from your inbox.
+              Employees enter this code when they register to join {officeName}. You approve each
+              request from your inbox.
             </p>
 
             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-stretch">
@@ -835,9 +962,14 @@ function ManagerFirstRun({
                 </span>
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-[var(--color-foreground)]">{step.title}</p>
-                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-muted-foreground)]">{step.detail}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-muted-foreground)]">
+                    {step.detail}
+                  </p>
                 </div>
-                <ArrowRight className="ml-auto mt-1 h-4 w-4 shrink-0 text-[var(--color-muted-foreground)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--color-primary-text)]" aria-hidden />
+                <ArrowRight
+                  className="ml-auto mt-1 h-4 w-4 shrink-0 text-[var(--color-muted-foreground)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--color-primary-text)]"
+                  aria-hidden
+                />
               </Link>
             );
           })}
@@ -878,7 +1010,10 @@ export default function DashboardHome() {
   const officeTz = snapshot.office.timezone || "Asia/Dhaka";
   const today = formatDateKeyInTimeZone(new Date(), officeTz);
   const todayLabel = new Date().toLocaleDateString("en-GB", {
-    weekday: "long", day: "numeric", month: "long", year: "numeric",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
   });
   const attendanceToday = snapshot.attendance.filter((e) => e.date === today);
   const meetingsToday = snapshot.meetings.filter((e) => e.date === today);
@@ -916,7 +1051,8 @@ export default function DashboardHome() {
   const myAttendanceToday = myAttendance.find((e) => e.date === today);
   const myAttendanceRows = myAttendance.map((r) => ({ date: r.date, status: r.status }));
   const greetingHour = new Date().getHours();
-  const greeting = greetingHour < 12 ? "Good morning" : greetingHour < 17 ? "Good afternoon" : "Good evening";
+  const greeting =
+    greetingHour < 12 ? "Good morning" : greetingHour < 17 ? "Good afternoon" : "Good evening";
 
   const attendanceTrend = Array.from({ length: 7 }, (_, i) => {
     const date = new Date();
@@ -946,7 +1082,10 @@ export default function DashboardHome() {
     async function loadOfficialDayMetrics() {
       try {
         const response = await fetch(`/api/eod-summary?date=${today}`, { cache: "no-store" });
-        if (!response.ok) { if (!cancelled) setOfficialDayMetrics(null); return; }
+        if (!response.ok) {
+          if (!cancelled) setOfficialDayMetrics(null);
+          return;
+        }
         const data = await response.json();
         const metrics = metricsFromEodPayload(data);
         if (!cancelled) setOfficialDayMetrics(metrics);
@@ -955,11 +1094,17 @@ export default function DashboardHome() {
       }
     }
     void loadOfficialDayMetrics();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [isEmployee, role, today]);
 
   useEffect(() => {
-    if (snapshot.office.onboardingComplete || snapshot.office.name || snapshot.office.inviteCode !== "______") {
+    if (
+      snapshot.office.onboardingComplete ||
+      snapshot.office.name ||
+      snapshot.office.inviteCode !== "______"
+    ) {
       setWorkspaceHydrationTimedOut(false);
       return;
     }
@@ -986,28 +1131,37 @@ export default function DashboardHome() {
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [pathname, router, searchParams]);
 
-  const handleInlineCheckIn = useCallback(async (status: AttendanceStatus, note?: string) => {
-    const existing = snapshot.attendance.find((r) => r.date === today && r.userId === currentUserId);
-    if (existing) throw new Error("Already checked in today.");
-    const response = await fetch("/api/attendance", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ checkInType: status === "remote" ? "remote" : "office", note, lateReason: note }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? "Failed to check in.");
-    setSnapshot((current) => ({
-      ...current,
-      attendance: [
-        data.attendance,
-        ...current.attendance.filter(
-          (record) =>
-            record.id !== data.attendance.id &&
-            !(record.userId === data.attendance.userId && record.date === data.attendance.date),
-        ),
-      ],
-    }));
-  }, [currentUserId, snapshot.attendance, today, setSnapshot]);
+  const handleInlineCheckIn = useCallback(
+    async (status: AttendanceStatus, note?: string) => {
+      const existing = snapshot.attendance.find(
+        (r) => r.date === today && r.userId === currentUserId,
+      );
+      if (existing) throw new Error("Already checked in today.");
+      const response = await fetch("/api/attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          checkInType: status === "remote" ? "remote" : "office",
+          note,
+          lateReason: note,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? "Failed to check in.");
+      setSnapshot((current) => ({
+        ...current,
+        attendance: [
+          data.attendance,
+          ...current.attendance.filter(
+            (record) =>
+              record.id !== data.attendance.id &&
+              !(record.userId === data.attendance.userId && record.date === data.attendance.date),
+          ),
+        ],
+      }));
+    },
+    [currentUserId, snapshot.attendance, today, setSnapshot],
+  );
 
   const handleRefreshInviteCode = useCallback(async () => {
     const response = await fetch("/api/workspaces/current/refresh-invite-code", { method: "POST" });
@@ -1061,8 +1215,8 @@ export default function DashboardHome() {
                     : ""
                 }.`
               : isNewEmployee
-              ? `Welcome to ${snapshot.office.name || "the team"}. Check in to log your first day.`
-              : `Today is ${todayLabel}. Check in to start your workday.`
+                ? `Welcome to ${snapshot.office.name || "the team"}. Check in to log your first day.`
+                : `Today is ${todayLabel}. Check in to start your workday.`
           }
           actions={
             <span
@@ -1073,15 +1227,27 @@ export default function DashboardHome() {
                   : "border-[var(--color-warning-border)] bg-[var(--color-warning-muted)] text-[var(--color-warning-text)]",
               )}
             >
-              <span className={cn("h-2 w-2 rounded-full", checkedIn ? "bg-[var(--color-success)]" : "bg-[var(--color-warning)]")} />
-              {checkedIn ? STATUS_LABEL[myAttendanceToday!.status] ?? "Checked in" : "Not checked in"}
+              <span
+                className={cn(
+                  "h-2 w-2 rounded-full",
+                  checkedIn ? "bg-[var(--color-success)]" : "bg-[var(--color-warning)]",
+                )}
+              />
+              {checkedIn
+                ? (STATUS_LABEL[myAttendanceToday!.status] ?? "Checked in")
+                : "Not checked in"}
             </span>
           }
         />
 
         <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
           {/* Check-in card */}
-          <Card className={cn(!checkedIn && "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]")}>
+          <Card
+            className={cn(
+              !checkedIn &&
+                "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]",
+            )}
+          >
             <CardContent className="p-5 sm:p-6 space-y-4">
               <div className="space-y-1.5">
                 <p className="text-sm font-semibold text-[var(--color-foreground)]">
@@ -1109,11 +1275,20 @@ export default function DashboardHome() {
                   </>
                 ) : (
                   <>
-                    <Button size="sm" disabled={empCheckInBusy} onClick={() => doCheckIn("present")}>
+                    <Button
+                      size="sm"
+                      disabled={empCheckInBusy}
+                      onClick={() => doCheckIn("present")}
+                    >
                       <Zap className="h-3.5 w-3.5" />
                       {empCheckInBusy ? "Checking in..." : "Check in"}
                     </Button>
-                    <Button variant="outline" size="sm" disabled={empCheckInBusy} onClick={() => doCheckIn("remote")}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={empCheckInBusy}
+                      onClick={() => doCheckIn("remote")}
+                    >
                       Remote work
                     </Button>
                   </>
@@ -1121,7 +1296,10 @@ export default function DashboardHome() {
               </div>
 
               {empCheckInError ? (
-                <p className="rounded-md border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-3 py-2 text-xs text-[var(--color-danger-text)]" role="alert">
+                <p
+                  className="rounded-md border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-3 py-2 text-xs text-[var(--color-danger-text)]"
+                  role="alert"
+                >
                   {empCheckInError}
                 </p>
               ) : null}
@@ -1130,9 +1308,27 @@ export default function DashboardHome() {
 
           {/* Quick stats */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-1">
-            <StatCard label="Present days" value={`${presentDays}/${myAttendanceRows.length}`} icon={ClipboardCheck} tone="brand" featured />
-            <StatCard label="Late arrivals" value={String(lateDays).padStart(2, "0")} icon={AlertTriangle} tone="amber" featured={lateDays > 0} />
-            <StatCard label="Open tasks" value={String(myPendingTasks)} icon={MessageSquareShare} tone="sky" featured={myPendingTasks > 0} />
+            <StatCard
+              label="Present days"
+              value={`${presentDays}/${myAttendanceRows.length}`}
+              icon={ClipboardCheck}
+              tone="brand"
+              featured
+            />
+            <StatCard
+              label="Late arrivals"
+              value={String(lateDays).padStart(2, "0")}
+              icon={AlertTriangle}
+              tone="amber"
+              featured={lateDays > 0}
+            />
+            <StatCard
+              label="Open tasks"
+              value={String(myPendingTasks)}
+              icon={MessageSquareShare}
+              tone="sky"
+              featured={myPendingTasks > 0}
+            />
           </div>
         </div>
 
@@ -1149,7 +1345,9 @@ export default function DashboardHome() {
         >
           {meetingsToday.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/20 py-10 text-center">
-              <p className="text-sm text-[var(--color-muted-foreground)]">No meetings scheduled for today.</p>
+              <p className="text-sm text-[var(--color-muted-foreground)]">
+                No meetings scheduled for today.
+              </p>
             </div>
           ) : (
             <ul className="space-y-2.5">
@@ -1159,8 +1357,12 @@ export default function DashboardHome() {
                   className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 transition-colors hover:bg-[var(--color-info-surface)] hover:border-[var(--color-info-border)] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <p className="text-sm font-medium text-[var(--color-foreground)]">{meeting.title}</p>
-                    <p className="text-xs text-[var(--color-muted-foreground)]">by {meeting.organizerName}</p>
+                    <p className="text-sm font-medium text-[var(--color-foreground)]">
+                      {meeting.title}
+                    </p>
+                    <p className="text-xs text-[var(--color-muted-foreground)]">
+                      by {meeting.organizerName}
+                    </p>
                   </div>
                   <div className="flex items-center gap-2 text-xs text-[var(--color-muted-foreground)]">
                     <CalendarClock className="h-3.5 w-3.5" />

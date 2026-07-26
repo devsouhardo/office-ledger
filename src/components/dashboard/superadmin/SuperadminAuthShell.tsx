@@ -1,8 +1,8 @@
 // src/components/dashboard/superadmin/SuperadminAuthShell.tsx
 "use client";
 
-import { type ReactNode, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { type ReactNode, useEffect, useState } from "react";
 import { RoleLoadingState } from "@/components/app/ui";
 
 export default function SuperadminAuthShell({ children }: { children: ReactNode }) {
@@ -37,7 +37,12 @@ export default function SuperadminAuthShell({ children }: { children: ReactNode 
   }, [pathname, router]);
 
   if (checking) {
-    return <RoleLoadingState title="Checking superadmin access" description="Verifying platform operations access." />;
+    return (
+      <RoleLoadingState
+        title="Checking superadmin access"
+        description="Verifying platform operations access."
+      />
+    );
   }
 
   if (!authenticated) return null;

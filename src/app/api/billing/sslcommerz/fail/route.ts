@@ -1,10 +1,10 @@
-import { type NextRequest } from "next/server"
-import { handleBillingFailure } from "@/server/services/billing"
+import type { NextRequest } from "next/server";
+import { handleBillingFailure } from "@/server/services/billing";
 
 export async function GET(req: NextRequest) {
-  return handleBillingFailure(req, "failed")
+  return handleBillingFailure(req, "failed");
 }
 
 export async function POST(req: NextRequest) {
-  return handleBillingFailure(req, "failed")
+  return handleBillingFailure(req, "failed");
 }

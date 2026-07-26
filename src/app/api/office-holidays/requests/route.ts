@@ -1,2 +1,2 @@
-import { handleHolidayRequests } from "@/server/services/supabase-domain"
-export const GET = handleHolidayRequests
+import { handleHolidayRequests } from "@/server/services/supabase-domain";
+export const GET = handleHolidayRequests;

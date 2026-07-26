@@ -1,214 +1,253 @@
-import { createHmac, randomInt, timingSafeEqual } from "node:crypto"
-import { NextResponse, type NextRequest } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase/admin"
-import { createSupabaseServerClient } from "@/lib/supabase/server"
-import { getVerifiedAuthUser } from "@/lib/supabase/auth-user"
-import { clearUserRecordsCache, loadUserRecords } from "@/server/services/user-records"
-import type { AppSession } from "@/lib/use-app-session"
-import { sendSignupOtpEmail, sendWelcomeEmail } from "@/server/services/email/workflows"
-import { ensureOfficeNetworkForCheckIn, getOfficeNetworkStatus, logCheckInAttempt } from "@/server/services/office-network"
-import { isOrganizationBillingActive } from "@/server/services/billing"
-import { resolveRequestIp, maskIp } from "@/server/services/request-ip"
+import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
+import { type NextRequest, NextResponse } from "next/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { getVerifiedAuthUser } from "@/lib/supabase/auth-user";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import type { AppSession } from "@/lib/use-app-session";
+import { isOrganizationBillingActive } from "@/server/services/billing";
+import { sendSignupOtpEmail, sendWelcomeEmail } from "@/server/services/email/workflows";
+import {
+  ensureOfficeNetworkForCheckIn,
+  type getOfficeNetworkStatus,
+  logCheckInAttempt,
+} from "@/server/services/office-network";
+import { maskIp, resolveRequestIp } from "@/server/services/request-ip";
+import { clearUserRecordsCache, loadUserRecords } from "@/server/services/user-records";
 
-export type AnyRecord = Record<string, any>
+export type AnyRecord = Record<string, any>;
 
 type DomainContext = {
-  authUser: { id: string; email?: string | null; user_metadata?: AnyRecord | null }
-  appUser: AnyRecord | null
-  membership: AnyRecord | null
-  organization: AnyRecord | null
-  location: AnyRecord | null
-  isManager: boolean
-  isOwner: boolean
-  isSuperadmin: boolean
-  role: "employee" | "manager" | "superadmin" | "onboarding"
-}
+  authUser: { id: string; email?: string | null; user_metadata?: AnyRecord | null };
+  appUser: AnyRecord | null;
+  membership: AnyRecord | null;
+  organization: AnyRecord | null;
+  location: AnyRecord | null;
+  isManager: boolean;
+  isOwner: boolean;
+  isSuperadmin: boolean;
+  role: "employee" | "manager" | "superadmin" | "onboarding";
+};
 
-const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
-const SIGNUP_OTP_EXPIRES_MINUTES = 3
-const SIGNUP_OTP_RESEND_SECONDS = 60
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+const SIGNUP_OTP_EXPIRES_MINUTES = 3;
+const SIGNUP_OTP_RESEND_SECONDS = 60;
 
-type RequestLike = Request | NextRequest
+type RequestLike = Request | NextRequest;
 
 export function db() {
-  return createSupabaseAdminClient() as any
+  return createSupabaseAdminClient() as any;
 }
 
 export function safeMessage(error: unknown, fallback = "Something went wrong.") {
-  return error instanceof Error ? error.message : fallback
+  return error instanceof Error ? error.message : fallback;
 }
 
 export function jsonError(message: string, status = 400) {
-  return NextResponse.json({ error: message }, { status })
+  return NextResponse.json({ error: message }, { status });
 }
 
 // Log the real error server-side but return a generic message, so raw DB/Supabase
 // internals never leak to clients (especially on unauthenticated endpoints).
 export function serverError(error: unknown, fallback: string) {
-  console.error(`[server] ${fallback}`, error)
-  return jsonError(fallback, 500)
+  console.error(`[server] ${fallback}`, error);
+  return jsonError(fallback, 500);
 }
 
 export function normalizedText(value: unknown) {
-  return typeof value === "string" ? value.trim() : ""
+  return typeof value === "string" ? value.trim() : "";
 }
 
 export function normalizeEmail(value: unknown) {
-  return normalizedText(value).toLowerCase()
+  return normalizedText(value).toLowerCase();
 }
 
 // Pragmatic address check: a single @, non-empty local part, and a dotted domain.
 export function isValidEmail(value: unknown) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(value))
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(value));
 }
 
 // "a", "a and b", "a, b, and c"
 export function formatList(items: string[]) {
-  if (items.length <= 1) return items.join("")
-  if (items.length === 2) return `${items[0]} and ${items[1]}`
-  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`
+  if (items.length <= 1) return items.join("");
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 }
 
 function normalizeBloodGroup(value: unknown) {
-  const group = normalizedText(value).toUpperCase()
-  if (!group) return ""
-  return BLOOD_GROUPS.includes(group) ? group : null
+  const group = normalizedText(value).toUpperCase();
+  if (!group) return "";
+  return BLOOD_GROUPS.includes(group) ? group : null;
 }
 
 export function isUuid(value: unknown): value is string {
-  return typeof value === "string" && uuidRe.test(value)
+  return typeof value === "string" && uuidRe.test(value);
 }
 
 export function todayKey(date = new Date()) {
-  return date.toISOString().slice(0, 10)
+  return date.toISOString().slice(0, 10);
 }
 
 function dateKeyInTimeZone(date: Date, timeZone?: string | null) {
-  if (!timeZone) return todayKey(date)
+  if (!timeZone) return todayKey(date);
   try {
     const parts = new Intl.DateTimeFormat("en", {
       timeZone,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-    }).formatToParts(date)
-    const get = (type: string) => parts.find((part) => part.type === type)?.value
-    const year = get("year")
-    const month = get("month")
-    const day = get("day")
-    return year && month && day ? `${year}-${month}-${day}` : todayKey(date)
+    }).formatToParts(date);
+    const get = (type: string) => parts.find((part) => part.type === type)?.value;
+    const year = get("year");
+    const month = get("month");
+    const day = get("day");
+    return year && month && day ? `${year}-${month}-${day}` : todayKey(date);
   } catch {
-    return todayKey(date)
+    return todayKey(date);
   }
 }
 
 function timePartsInTimeZone(date: Date, timeZone?: string | null) {
-  if (!timeZone) return { hour: date.getHours(), minute: date.getMinutes() }
+  if (!timeZone) return { hour: date.getHours(), minute: date.getMinutes() };
   try {
     const parts = new Intl.DateTimeFormat("en", {
       timeZone,
       hour: "2-digit",
       minute: "2-digit",
       hourCycle: "h23",
-    }).formatToParts(date)
-    const get = (type: string) => Number(parts.find((part) => part.type === type)?.value)
-    const hour = get("hour")
-    const minute = get("minute")
+    }).formatToParts(date);
+    const get = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+    const hour = get("hour");
+    const minute = get("minute");
     return {
       hour: Number.isFinite(hour) ? hour : date.getHours(),
       minute: Number.isFinite(minute) ? minute : date.getMinutes(),
-    }
+    };
   } catch {
-    return { hour: date.getHours(), minute: date.getMinutes() }
+    return { hour: date.getHours(), minute: date.getMinutes() };
   }
 }
 
 function isUniqueConstraintError(error: unknown, constraint?: string) {
-  const record = error as AnyRecord | null
-  const message = typeof record?.message === "string" ? record.message : ""
-  const details = typeof record?.details === "string" ? record.details : ""
+  const record = error as AnyRecord | null;
+  const message = typeof record?.message === "string" ? record.message : "";
+  const details = typeof record?.details === "string" ? record.details : "";
   return (
     record?.code === "23505" ||
     message.includes("duplicate key value violates unique constraint") ||
     (constraint ? message.includes(constraint) || details.includes(constraint) : false)
-  )
+  );
 }
 
 export function generateInviteCode() {
-  return Array.from({ length: 6 }, () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)]).join("")
+  return Array.from(
+    { length: 6 },
+    () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)],
+  ).join("");
 }
 
 function numberValue(value: unknown, fallback = 0) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
 }
 
 function positivePage(value: string | null, fallback: number) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
 function dateDiffDays(startDate: string, endDate: string) {
-  const start = new Date(`${startDate}T00:00:00Z`).getTime()
-  const end = new Date(`${endDate}T00:00:00Z`).getTime()
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 1
-  return Math.floor((end - start) / 86400000) + 1
+  const start = new Date(`${startDate}T00:00:00Z`).getTime();
+  const end = new Date(`${endDate}T00:00:00Z`).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 1;
+  return Math.floor((end - start) / 86400000) + 1;
 }
 
 function arrayUnique(values: Array<string | null | undefined>) {
-  return Array.from(new Set(values.map((value) => normalizedText(value)).filter(Boolean))).sort((a, b) => a.localeCompare(b))
+  return Array.from(new Set(values.map((value) => normalizedText(value)).filter(Boolean))).sort(
+    (a, b) => a.localeCompare(b),
+  );
 }
 
 function getUrl(req: RequestLike) {
-  return new URL(req.url)
+  return new URL(req.url);
 }
 
 function isOwner(context: DomainContext) {
-  return Boolean(context.isOwner || context.isSuperadmin)
+  return Boolean(context.isOwner || context.isSuperadmin);
 }
 
 function canManageTarget(context: DomainContext, target: AnyRecord) {
-  if (context.isSuperadmin) return true
-  if (!context.membership) return false
-  if (target.organization_id !== context.membership.organization_id) return false
-  if (context.isOwner) return true
-  return context.isManager && target.location_id === context.membership.location_id && target.role === "employee" && !target.is_owner
+  if (context.isSuperadmin) return true;
+  if (!context.membership) return false;
+  if (target.organization_id !== context.membership.organization_id) return false;
+  if (context.isOwner) return true;
+  return (
+    context.isManager &&
+    target.location_id === context.membership.location_id &&
+    target.role === "employee" &&
+    !target.is_owner
+  );
 }
 
 export async function requireContext(options: { allowPending?: boolean } = {}): Promise<any> {
   try {
-    const supabase = await createSupabaseServerClient()
-    const user = await getVerifiedAuthUser(supabase)
+    const supabase = await createSupabaseServerClient();
+    const user = await getVerifiedAuthUser(supabase);
 
-    if (!user) return { ok: false, response: jsonError("Please sign in to continue.", 401) }
+    if (!user) return { ok: false, response: jsonError("Please sign in to continue.", 401) };
 
-    const loaded = await loadUserRecords(user.id, Boolean(options.allowPending))
-    if (!loaded.ok) return { ok: false, response: jsonError(loaded.error, 500) }
+    const loaded = await loadUserRecords(user.id, Boolean(options.allowPending));
+    if (!loaded.ok) return { ok: false, response: jsonError(loaded.error, 500) };
 
-    const { appUser, membership, organization, location } = loaded.records
+    const { appUser, membership, organization, location } = loaded.records;
 
-    const isSuperadmin = appUser?.system_role === "superadmin"
-    const owner = Boolean(membership?.is_owner)
-    const manager = isSuperadmin || membership?.role === "manager"
-    const role: DomainContext["role"] = isSuperadmin ? "superadmin" : membership?.status === "active" ? membership.role : "onboarding"
+    const isSuperadmin = appUser?.system_role === "superadmin";
+    const owner = Boolean(membership?.is_owner);
+    const manager = isSuperadmin || membership?.role === "manager";
+    const role: DomainContext["role"] = isSuperadmin
+      ? "superadmin"
+      : membership?.status === "active"
+        ? membership.role
+        : "onboarding";
 
     return {
       ok: true,
-      context: { authUser: user, appUser, membership, organization, location, isManager: manager, isOwner: owner, isSuperadmin, role },
-    }
+      context: {
+        authUser: user,
+        appUser,
+        membership,
+        organization,
+        location,
+        isManager: manager,
+        isOwner: owner,
+        isSuperadmin,
+        role,
+      },
+    };
   } catch (error) {
-    return { ok: false, response: jsonError(safeMessage(error, "Authentication failed."), 500) }
+    return { ok: false, response: jsonError(safeMessage(error, "Authentication failed."), 500) };
   }
 }
 
 export async function requireActiveContext() {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth
-  if (!auth.context.appUser?.full_name || !auth.context.appUser?.phone) return { ok: false as const, response: jsonError("Complete your profile before continuing.", 403) }
-  if (auth.context.isSuperadmin) return auth
-  if (!auth.context.membership || auth.context.membership.status !== "active") return { ok: false as const, response: jsonError("You need an active organization membership to access this feature.", 403) }
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return auth;
+  if (!auth.context.appUser?.full_name || !auth.context.appUser?.phone)
+    return {
+      ok: false as const,
+      response: jsonError("Complete your profile before continuing.", 403),
+    };
+  if (auth.context.isSuperadmin) return auth;
+  if (!auth.context.membership || auth.context.membership.status !== "active")
+    return {
+      ok: false as const,
+      response: jsonError(
+        "You need an active organization membership to access this feature.",
+        403,
+      ),
+    };
   // Server-side paywall. The client also redirects unpaid owners to /billing, but that gate is
   // browser-only — feature-data routes must not be reachable by direct API calls when the org
   // has no active/grace subscription. Billing, profile, onboarding, and auth routes use other
@@ -216,38 +255,54 @@ export async function requireActiveContext() {
   // billing glitch never locks out a paying customer.
   // ponytail: one subscription lookup per feature request; make requireContext fetch it in its
   // existing parallel org/location batch if this ever shows up in latency.
-  const organizationId = auth.context.membership.organization_id
+  const organizationId = auth.context.membership.organization_id;
   if (organizationId) {
     try {
-      const active = await isOrganizationBillingActive(organizationId, auth.context.organization)
-      if (!active) return { ok: false as const, response: jsonError("An active subscription is required to use this workspace.", 402) }
+      const active = await isOrganizationBillingActive(organizationId, auth.context.organization);
+      if (!active)
+        return {
+          ok: false as const,
+          response: jsonError("An active subscription is required to use this workspace.", 402),
+        };
     } catch (error) {
-      console.error("[billing-gate] subscription lookup failed; allowing access", error)
+      console.error("[billing-gate] subscription lookup failed; allowing access", error);
     }
   }
-  return auth
+  return auth;
 }
 
 export async function requireManagerContext() {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth
-  if (!auth.context.isManager) return { ok: false as const, response: jsonError("Only managers can perform this action.", 403) }
-  return auth
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth;
+  if (!auth.context.isManager)
+    return {
+      ok: false as const,
+      response: jsonError("Only managers can perform this action.", 403),
+    };
+  return auth;
 }
 
 export async function requireOwnerContext() {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth
-  if (!auth.context.isOwner && !auth.context.isSuperadmin) return { ok: false as const, response: jsonError("Only the organization owner can perform this action.", 403) }
-  return auth
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth;
+  if (!auth.context.isOwner && !auth.context.isSuperadmin)
+    return {
+      ok: false as const,
+      response: jsonError("Only the organization owner can perform this action.", 403),
+    };
+  return auth;
 }
 
 export async function getSessionPayload(): Promise<AppSession | null> {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return null
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return null;
 
-  const { authUser, appUser, membership, isOwner, role } = auth.context
-  const name = appUser?.full_name ?? authUser.user_metadata?.full_name ?? authUser.email?.split("@")[0] ?? "Workspace user"
+  const { authUser, appUser, membership, isOwner, role } = auth.context;
+  const name =
+    appUser?.full_name ??
+    authUser.user_metadata?.full_name ??
+    authUser.email?.split("@")[0] ??
+    "Workspace user";
 
   return {
     user: {
@@ -265,11 +320,11 @@ export async function getSessionPayload(): Promise<AppSession | null> {
       membershipStatus: membership?.status ?? null,
       isSupermanager: isOwner,
     },
-  }
+  };
 }
 
 export function serializeMembership(row: AnyRecord | null, user?: AnyRecord | null) {
-  if (!row) return null
+  if (!row) return null;
   return {
     id: row.id,
     _id: row.id,
@@ -297,37 +352,48 @@ export function serializeMembership(row: AnyRecord | null, user?: AnyRecord | nu
     approvedAt: row.approved_at,
     rejectedAt: row.rejected_at,
     deactivatedAt: row.deactivated_at,
-  }
+  };
 }
 
 // Keep client-sent weekend days inside what the locations check constraint allows
 // (subset of 0-6, deduped). Empty array = 7-day workweek, which is valid.
 export function sanitizeWeekendDays(value: unknown): number[] | null {
-  if (!Array.isArray(value)) return null
-  return [...new Set(value.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort() as number[]
+  if (!Array.isArray(value)) return null;
+  return [
+    ...new Set(value.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)),
+  ].sort() as number[];
 }
 
-const SCHEDULE_CATEGORIES = new Set(["prayer", "lunch", "focus", "other"])
-const scheduleTimeRe = /^([01]\d|2[0-3]):[0-5]\d$/
+const SCHEDULE_CATEGORIES = new Set(["prayer", "lunch", "focus", "other"]);
+const scheduleTimeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // Sanitize the settings editor's scheduled breaks / prayer times into a clean jsonb array.
 // Invalid entries are dropped (not rejected) so one bad row can't fail the whole save.
 export function sanitizeScheduledBreaks(value: unknown): AnyRecord[] {
-  if (!Array.isArray(value)) return []
+  if (!Array.isArray(value)) return [];
   return value
-    .filter((s: AnyRecord) => s && typeof s === "object" && scheduleTimeRe.test(normalizedText(s.start)) && scheduleTimeRe.test(normalizedText(s.end)) && SCHEDULE_CATEGORIES.has(normalizedText(s.category)))
+    .filter(
+      (s: AnyRecord) =>
+        s &&
+        typeof s === "object" &&
+        scheduleTimeRe.test(normalizedText(s.start)) &&
+        scheduleTimeRe.test(normalizedText(s.end)) &&
+        SCHEDULE_CATEGORIES.has(normalizedText(s.category)),
+    )
     .slice(0, 50)
     .map((s: AnyRecord) => ({
       id: normalizedText(s.id) || generateInviteCode(),
-      name: normalizedText(s.name).slice(0, 80) || (normalizedText(s.category) === "prayer" ? "Prayer time" : "Break"),
+      name:
+        normalizedText(s.name).slice(0, 80) ||
+        (normalizedText(s.category) === "prayer" ? "Prayer time" : "Break"),
       start: normalizedText(s.start),
       end: normalizedText(s.end),
       category: normalizedText(s.category),
-    }))
+    }));
 }
 
 export function serializeLocation(location: AnyRecord | null, organization?: AnyRecord | null) {
-  if (!location) return null
+  if (!location) return null;
   return {
     id: location.id,
     _id: location.id,
@@ -354,66 +420,98 @@ export function serializeLocation(location: AnyRecord | null, organization?: Any
     paidSickLeavesPerYear: location.paid_sick_leaves_per_year ?? 0,
     paidCasualLeavesPerYear: location.paid_casual_leaves_per_year ?? 0,
     scheduledBreaks: Array.isArray(location.scheduled_breaks) ? location.scheduled_breaks : [],
-  }
+  };
 }
 
 export async function getAppUsersById(ids: string[]): Promise<Map<string, AnyRecord>> {
-  const unique = Array.from(new Set(ids.filter(Boolean)))
-  if (unique.length === 0) return new Map<string, AnyRecord>()
+  const unique = Array.from(new Set(ids.filter(Boolean)));
+  if (unique.length === 0) return new Map<string, AnyRecord>();
 
-  const { data, error } = await db()
-    .from("app_users")
-    .select("*")
-    .in("id", unique)
+  const { data, error } = await db().from("app_users").select("*").in("id", unique);
 
-  if (error) throw new Error(error.message)
-  return new Map((data ?? []).map((user: AnyRecord) => [user.id, user]))
+  if (error) throw new Error(error.message);
+  return new Map((data ?? []).map((user: AnyRecord) => [user.id, user]));
 }
 
-export async function getMembershipsForLocation(locationId: string | null | undefined, statuses = ["active"]): Promise<AnyRecord[]> {
-  if (!locationId) return []
+export async function getMembershipsForLocation(
+  locationId: string | null | undefined,
+  statuses = ["active"],
+): Promise<AnyRecord[]> {
+  if (!locationId) return [];
 
   const { data, error } = await db()
     .from("memberships")
     .select("*")
     .eq("location_id", locationId)
     .in("status", statuses)
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: true });
 
-  if (error) throw new Error(error.message)
-  const users = await getAppUsersById((data ?? []).map((m: AnyRecord) => m.user_id))
-  return ((data ?? []) as AnyRecord[]).map((m: AnyRecord) => serializeMembership(m, users.get(m.user_id)) as AnyRecord)
+  if (error) throw new Error(error.message);
+  const users = await getAppUsersById((data ?? []).map((m: AnyRecord) => m.user_id));
+  return ((data ?? []) as AnyRecord[]).map(
+    (m: AnyRecord) => serializeMembership(m, users.get(m.user_id)) as AnyRecord,
+  );
 }
 
-async function getRawMembershipsForLocation(locationId: string | null | undefined, statuses = ["active"]) {
-  if (!locationId) return []
-  const { data, error } = await db().from("memberships").select("*").eq("location_id", locationId).in("status", statuses).order("created_at", { ascending: true })
-  if (error) throw new Error(error.message)
-  return data ?? []
+async function getRawMembershipsForLocation(
+  locationId: string | null | undefined,
+  statuses = ["active"],
+) {
+  if (!locationId) return [];
+  const { data, error } = await db()
+    .from("memberships")
+    .select("*")
+    .eq("location_id", locationId)
+    .in("status", statuses)
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(error.message);
+  return data ?? [];
 }
 
-export async function audit(context: DomainContext, input: { action: string; targetType: string; targetId?: string | null; note?: string | null; before?: any; after?: any }) {
-  const organizationId = context.membership?.organization_id ?? context.organization?.id ?? null
-  const locationId = context.membership?.location_id ?? context.location?.id ?? null
-  if (!organizationId && !context.appUser?.id) return
+export async function audit(
+  context: DomainContext,
+  input: {
+    action: string;
+    targetType: string;
+    targetId?: string | null;
+    note?: string | null;
+    before?: any;
+    after?: any;
+  },
+) {
+  const organizationId = context.membership?.organization_id ?? context.organization?.id ?? null;
+  const locationId = context.membership?.location_id ?? context.location?.id ?? null;
+  if (!organizationId && !context.appUser?.id) return;
 
-  await db().from("audit_logs").insert({
-    organization_id: organizationId,
-    location_id: locationId,
-    actor_membership_id: context.membership?.id ?? null,
-    actor_user_id: context.appUser?.id ?? null,
-    action: input.action,
-    target_type: input.targetType,
-    target_id: isUuid(input.targetId) ? input.targetId : null,
-    before_payload: input.before ?? null,
-    after_payload: input.after ?? null,
-    reason: normalizedText(input.note) || null,
-  })
+  await db()
+    .from("audit_logs")
+    .insert({
+      organization_id: organizationId,
+      location_id: locationId,
+      actor_membership_id: context.membership?.id ?? null,
+      actor_user_id: context.appUser?.id ?? null,
+      action: input.action,
+      target_type: input.targetType,
+      target_id: isUuid(input.targetId) ? input.targetId : null,
+      before_payload: input.before ?? null,
+      after_payload: input.after ?? null,
+      reason: normalizedText(input.note) || null,
+    });
 }
 
-export async function notifyMembers(context: DomainContext, membershipIds: string[], input: { title: string; message: string; sourceType: string; sourceId?: string | null; href?: string }) {
-  const unique = Array.from(new Set(membershipIds.filter(Boolean)))
-  if (unique.length === 0) return
+export async function notifyMembers(
+  context: DomainContext,
+  membershipIds: string[],
+  input: {
+    title: string;
+    message: string;
+    sourceType: string;
+    sourceId?: string | null;
+    href?: string;
+  },
+) {
+  const unique = Array.from(new Set(membershipIds.filter(Boolean)));
+  if (unique.length === 0) return;
 
   const rows = unique.map((recipient) => ({
     organization_id: context.membership?.organization_id ?? context.organization?.id,
@@ -424,39 +522,52 @@ export async function notifyMembers(context: DomainContext, membershipIds: strin
     title: input.title,
     message: input.message,
     href: input.href ?? null,
-  }))
+  }));
 
-  await db().from("notifications").insert(rows)
+  await db().from("notifications").insert(rows);
 }
 
-export async function managerMembershipIds(locationId: string | null | undefined, includeOwners = true) {
-  if (!locationId) return []
-  const { data, error } = await db().from("memberships").select("id,is_owner").eq("location_id", locationId).eq("status", "active").eq("role", "manager")
-  if (error) return []
-  return (data ?? []).filter((m: AnyRecord) => includeOwners || !m.is_owner).map((m: AnyRecord) => m.id)
+export async function managerMembershipIds(
+  locationId: string | null | undefined,
+  includeOwners = true,
+) {
+  if (!locationId) return [];
+  const { data, error } = await db()
+    .from("memberships")
+    .select("id,is_owner")
+    .eq("location_id", locationId)
+    .eq("status", "active")
+    .eq("role", "manager");
+  if (error) return [];
+  return (data ?? [])
+    .filter((m: AnyRecord) => includeOwners || !m.is_owner)
+    .map((m: AnyRecord) => m.id);
 }
 
 export async function ownerMembershipIds(locationId: string | null | undefined) {
-  if (!locationId) return []
+  if (!locationId) return [];
   const { data, error } = await db()
     .from("memberships")
     .select("id")
     .eq("location_id", locationId)
     .eq("status", "active")
     .eq("role", "manager")
-    .eq("is_owner", true)
-  if (error) return []
-  return (data ?? []).map((m: AnyRecord) => m.id)
+    .eq("is_owner", true);
+  if (error) return [];
+  return (data ?? []).map((m: AnyRecord) => m.id);
 }
 
-async function markSourceNotificationsRead(sourceType: string, sourceId: string | null | undefined) {
-  if (!sourceType || !isUuid(sourceId)) return
+async function markSourceNotificationsRead(
+  sourceType: string,
+  sourceId: string | null | undefined,
+) {
+  if (!sourceType || !isUuid(sourceId)) return;
   await db()
     .from("notifications")
     .update({ read_at: new Date().toISOString() })
     .eq("source_type", sourceType)
     .eq("source_id", sourceId)
-    .is("read_at", null)
+    .is("read_at", null);
 }
 
 function serializeNotification(row: AnyRecord) {
@@ -469,88 +580,108 @@ function serializeNotification(row: AnyRecord) {
     sourceId: row.source_id,
     createdAt: row.created_at,
     status: row.read_at ? "read" : "unread",
-  }
+  };
 }
 
 async function uniqueInviteCode() {
-  const admin = db()
+  const admin = db();
   for (let i = 0; i < 12; i += 1) {
-    const code = generateInviteCode()
-    const { data, error } = await admin.from("locations").select("id").ilike("invite_code", code).maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!data) return code
+    const code = generateInviteCode();
+    const { data, error } = await admin
+      .from("locations")
+      .select("id")
+      .ilike("invite_code", code)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return code;
   }
-  return generateInviteCode()
+  return generateInviteCode();
 }
 
 function signupOtpSecret() {
-  const secret = process.env.EMAIL_OTP_SECRET?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
-  if (!secret) throw new Error("EMAIL_OTP_SECRET is required for signup email verification.")
-  return secret
+  const secret =
+    process.env.EMAIL_OTP_SECRET?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!secret) throw new Error("EMAIL_OTP_SECRET is required for signup email verification.");
+  return secret;
 }
 
 function signupOtpHash(email: string, code: string) {
-  return createHmac("sha256", signupOtpSecret()).update(`signup:${email}:${code}`).digest("hex")
+  return createHmac("sha256", signupOtpSecret()).update(`signup:${email}:${code}`).digest("hex");
 }
 
 function codesMatch(left: string, right: string) {
-  const leftBuffer = Buffer.from(left, "hex")
-  const rightBuffer = Buffer.from(right, "hex")
-  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer)
+  const leftBuffer = Buffer.from(left, "hex");
+  const rightBuffer = Buffer.from(right, "hex");
+  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
 }
 
 function generateSignupOtp() {
-  return String(randomInt(0, 1_000_000)).padStart(6, "0")
+  return String(randomInt(0, 1_000_000)).padStart(6, "0");
 }
 
 function isAuthAlreadyRegisteredError(error: unknown) {
-  const message = error instanceof Error ? error.message : typeof (error as AnyRecord | null)?.message === "string" ? (error as AnyRecord).message : ""
-  return message.toLowerCase().includes("already") && message.toLowerCase().includes("registered")
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof (error as AnyRecord | null)?.message === "string"
+        ? (error as AnyRecord).message
+        : "";
+  return message.toLowerCase().includes("already") && message.toLowerCase().includes("registered");
 }
 
 async function findAuthUserByEmail(admin: AnyRecord, email: string) {
   for (let page = 1; page <= 10; page += 1) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 })
-    if (error) throw new Error(error.message)
-    const user = (data?.users ?? []).find((candidate: AnyRecord) => normalizeEmail(candidate.email) === email)
-    if (user) return user
-    if ((data?.users ?? []).length < 1000) return null
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw new Error(error.message);
+    const user = (data?.users ?? []).find(
+      (candidate: AnyRecord) => normalizeEmail(candidate.email) === email,
+    );
+    if (user) return user;
+    if ((data?.users ?? []).length < 1000) return null;
   }
-  return null
+  return null;
 }
 
 async function validateRegisterPayload(body: AnyRecord) {
-  const email = normalizeEmail(body.email)
-  const password = normalizedText(body.password)
-  const fullName = normalizedText(body.name ?? body.fullName)
-  const phone = normalizedText(body.phone)
+  const email = normalizeEmail(body.email);
+  const password = normalizedText(body.password);
+  const fullName = normalizedText(body.name ?? body.fullName);
+  const phone = normalizedText(body.phone);
 
   if (!fullName || !email || !phone || password.length < 6) {
-    return { ok: false as const, response: jsonError("Full name, email, phone, and a 6 character password are required.") }
+    return {
+      ok: false as const,
+      response: jsonError("Full name, email, phone, and a 6 character password are required."),
+    };
   }
-  if (!isValidEmail(email)) return { ok: false as const, response: jsonError("Enter a valid email address.") }
+  if (!isValidEmail(email))
+    return { ok: false as const, response: jsonError("Enter a valid email address.") };
 
   const { data: existingProfile, error } = await db()
     .from("app_users")
     .select("id")
     .eq("email", email)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (error) return { ok: false as const, response: serverError(error, "Registration failed.") }
-  if (existingProfile) return { ok: false as const, response: jsonError("An account with this email already exists.", 409) }
+  if (error) return { ok: false as const, response: serverError(error, "Registration failed.") };
+  if (existingProfile)
+    return {
+      ok: false as const,
+      response: jsonError("An account with this email already exists.", 409),
+    };
 
-  return { ok: true as const, email, password, fullName, phone }
+  return { ok: true as const, email, password, fullName, phone };
 }
 
 export async function handleRegisterRequestOtp(req: Request) {
   try {
-    const body = await req.json()
-    const payload = await validateRegisterPayload(body)
-    if (!payload.ok) return payload.response
+    const body = await req.json();
+    const payload = await validateRegisterPayload(body);
+    if (!payload.ok) return payload.response;
 
-    const admin = db()
-    const now = new Date()
-    const resendAfter = new Date(now.getTime() - SIGNUP_OTP_RESEND_SECONDS * 1000).toISOString()
+    const admin = db();
+    const now = new Date();
+    const resendAfter = new Date(now.getTime() - SIGNUP_OTP_RESEND_SECONDS * 1000).toISOString();
     const { data: recentOtp, error: recentError } = await admin
       .from("email_otps")
       .select("id,created_at")
@@ -560,20 +691,26 @@ export async function handleRegisterRequestOtp(req: Request) {
       .gte("created_at", resendAfter)
       .order("created_at", { ascending: false })
       .limit(1)
-      .maybeSingle()
+      .maybeSingle();
 
-    if (recentError) throw new Error(recentError.message)
-    if (recentOtp) return jsonError(`Please wait ${SIGNUP_OTP_RESEND_SECONDS} seconds before requesting another code.`, 429)
+    if (recentError) throw new Error(recentError.message);
+    if (recentOtp)
+      return jsonError(
+        `Please wait ${SIGNUP_OTP_RESEND_SECONDS} seconds before requesting another code.`,
+        429,
+      );
 
     await admin
       .from("email_otps")
       .update({ consumed_at: now.toISOString(), updated_at: now.toISOString() })
       .eq("email", payload.email)
       .eq("purpose", "signup")
-      .is("consumed_at", null)
+      .is("consumed_at", null);
 
-    const code = generateSignupOtp()
-    const expiresAt = new Date(now.getTime() + SIGNUP_OTP_EXPIRES_MINUTES * 60 * 1000).toISOString()
+    const code = generateSignupOtp();
+    const expiresAt = new Date(
+      now.getTime() + SIGNUP_OTP_EXPIRES_MINUTES * 60 * 1000,
+    ).toISOString();
     const { data: otp, error: otpError } = await admin
       .from("email_otps")
       .insert({
@@ -584,9 +721,9 @@ export async function handleRegisterRequestOtp(req: Request) {
         metadata: { fullName: payload.fullName, phone: payload.phone },
       })
       .select("*")
-      .single()
+      .single();
 
-    if (otpError) throw new Error(otpError.message)
+    if (otpError) throw new Error(otpError.message);
 
     try {
       await sendSignupOtpEmail({
@@ -595,28 +732,37 @@ export async function handleRegisterRequestOtp(req: Request) {
         code,
         otpId: otp.id,
         expiresInMinutes: SIGNUP_OTP_EXPIRES_MINUTES,
-      })
+      });
     } catch (error) {
-      await admin.from("email_otps").update({ consumed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", otp.id)
-      throw error
+      await admin
+        .from("email_otps")
+        .update({ consumed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+        .eq("id", otp.id);
+      throw error;
     }
 
-    return NextResponse.json({ ok: true, otpRequired: true, expiresAt, expiresInMinutes: SIGNUP_OTP_EXPIRES_MINUTES, resendAfterSeconds: SIGNUP_OTP_RESEND_SECONDS })
+    return NextResponse.json({
+      ok: true,
+      otpRequired: true,
+      expiresAt,
+      expiresInMinutes: SIGNUP_OTP_EXPIRES_MINUTES,
+      resendAfterSeconds: SIGNUP_OTP_RESEND_SECONDS,
+    });
   } catch (error) {
-    return serverError(error, "Could not send verification code.")
+    return serverError(error, "Could not send verification code.");
   }
 }
 
 export async function handleRegisterVerify(req: Request) {
   try {
-    const body = await req.json()
-    const payload = await validateRegisterPayload(body)
-    if (!payload.ok) return payload.response
+    const body = await req.json();
+    const payload = await validateRegisterPayload(body);
+    if (!payload.ok) return payload.response;
 
-    const code = normalizedText(body.otp ?? body.code).replace(/\s/g, "")
-    if (!/^\d{6}$/.test(code)) return jsonError("Enter the 6 digit verification code.")
+    const code = normalizedText(body.otp ?? body.code).replace(/\s/g, "");
+    if (!/^\d{6}$/.test(code)) return jsonError("Enter the 6 digit verification code.");
 
-    const admin = db()
+    const admin = db();
     const { data: otp, error: otpError } = await admin
       .from("email_otps")
       .select("*")
@@ -626,486 +772,723 @@ export async function handleRegisterVerify(req: Request) {
       .gt("expires_at", new Date().toISOString())
       .order("created_at", { ascending: false })
       .limit(1)
-      .maybeSingle()
+      .maybeSingle();
 
-    if (otpError) throw new Error(otpError.message)
-    if (!otp) return jsonError("Verification code expired. Request a new code.", 400)
-    if (Number(otp.attempts ?? 0) >= Number(otp.max_attempts ?? 5)) return jsonError("Too many verification attempts. Request a new code.", 429)
+    if (otpError) throw new Error(otpError.message);
+    if (!otp) return jsonError("Verification code expired. Request a new code.", 400);
+    if (Number(otp.attempts ?? 0) >= Number(otp.max_attempts ?? 5))
+      return jsonError("Too many verification attempts. Request a new code.", 429);
 
-    const expectedHash = signupOtpHash(payload.email, code)
-    const isValidCode = codesMatch(expectedHash, otp.otp_hash)
+    const expectedHash = signupOtpHash(payload.email, code);
+    const isValidCode = codesMatch(expectedHash, otp.otp_hash);
     if (!isValidCode) {
       await admin
         .from("email_otps")
         .update({ attempts: Number(otp.attempts ?? 0) + 1, updated_at: new Date().toISOString() })
-        .eq("id", otp.id)
-      return jsonError("Invalid verification code.", 400)
+        .eq("id", otp.id);
+      return jsonError("Invalid verification code.", 400);
     }
 
-    const consumedAt = new Date().toISOString()
+    const consumedAt = new Date().toISOString();
     await admin
       .from("email_otps")
       .update({ consumed_at: consumedAt, updated_at: consumedAt })
-      .eq("id", otp.id)
+      .eq("id", otp.id);
 
     const { data, error } = await admin.auth.admin.createUser({
       email: payload.email,
       password: payload.password,
       email_confirm: true,
       user_metadata: { full_name: payload.fullName },
-    })
-    let authUser = data.user
+    });
+    let authUser = data.user;
 
     if (error) {
-      if (!isAuthAlreadyRegisteredError(error)) throw new Error(error.message)
+      if (!isAuthAlreadyRegisteredError(error)) throw new Error(error.message);
 
-      authUser = await findAuthUserByEmail(admin, payload.email)
-      if (!authUser?.id) throw new Error(error.message)
+      authUser = await findAuthUserByEmail(admin, payload.email);
+      if (!authUser?.id) throw new Error(error.message);
 
       const { data: existingProfile, error: existingProfileError } = await admin
         .from("app_users")
         .select("id")
         .eq("auth_user_id", authUser.id)
-        .maybeSingle()
+        .maybeSingle();
 
-      if (existingProfileError) throw new Error(existingProfileError.message)
-      if (existingProfile) return jsonError("An account with this email already exists.", 409)
+      if (existingProfileError) throw new Error(existingProfileError.message);
+      if (existingProfile) return jsonError("An account with this email already exists.", 409);
 
       const { error: updateAuthError } = await admin.auth.admin.updateUserById(authUser.id, {
         password: payload.password,
         email_confirm: true,
         user_metadata: { ...(authUser.user_metadata ?? {}), full_name: payload.fullName },
-      })
-      if (updateAuthError) throw new Error(updateAuthError.message)
+      });
+      if (updateAuthError) throw new Error(updateAuthError.message);
     }
 
-    const userId = authUser?.id
-    if (!userId) throw new Error("Supabase did not return a user id.")
+    const userId = authUser?.id;
+    if (!userId) throw new Error("Supabase did not return a user id.");
 
     const { data: appUser, error: profileError } = await admin
       .from("app_users")
-      .upsert({ auth_user_id: userId, full_name: payload.fullName, email: payload.email, phone: payload.phone }, { onConflict: "auth_user_id" })
+      .upsert(
+        {
+          auth_user_id: userId,
+          full_name: payload.fullName,
+          email: payload.email,
+          phone: payload.phone,
+        },
+        { onConflict: "auth_user_id" },
+      )
       .select("*")
-      .single()
-    if (profileError) throw new Error(profileError.message)
-    clearUserRecordsCache()
+      .single();
+    if (profileError) throw new Error(profileError.message);
+    clearUserRecordsCache();
 
-    await sendWelcomeEmail({ userId: appUser.id, email: payload.email, name: payload.fullName }).catch(() => null)
+    await sendWelcomeEmail({
+      userId: appUser.id,
+      email: payload.email,
+      name: payload.fullName,
+    }).catch(() => null);
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true });
   } catch (error) {
-    return serverError(error, "Registration failed.")
+    return serverError(error, "Registration failed.");
   }
 }
 
-export const handleRegister = handleRegisterRequestOtp
+export const handleRegister = handleRegisterRequestOtp;
 
 export async function handleCompleteProfile(req: Request) {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth.response
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return auth.response;
 
   try {
-    const body = await req.json()
-    const fullName = normalizedText(body.fullName ?? body.name)
-    const phone = normalizedText(body.phone)
+    const body = await req.json();
+    const fullName = normalizedText(body.fullName ?? body.name);
+    const phone = normalizedText(body.phone);
     // Bind the email to the verified auth identity — never let the client claim someone
     // else's address (which would block the real owner and hijack their billing mail).
-    const email = normalizeEmail(auth.context.authUser.email ?? auth.context.appUser?.email)
+    const email = normalizeEmail(auth.context.authUser.email ?? auth.context.appUser?.email);
 
-    if (!fullName || !phone || !email) return jsonError("Full name, email, and phone are required.")
+    if (!fullName || !phone || !email)
+      return jsonError("Full name, email, and phone are required.");
 
     const payload: AnyRecord = {
       auth_user_id: auth.context.authUser.id,
       full_name: fullName,
       email,
       phone,
-    }
+    };
 
-    if (auth.context.appUser?.system_role === "superadmin") payload.system_role = "superadmin"
+    if (auth.context.appUser?.system_role === "superadmin") payload.system_role = "superadmin";
 
-    const { error } = await db().from("app_users").upsert(payload, { onConflict: "auth_user_id" })
-    if (error) throw new Error(error.message)
-    clearUserRecordsCache()
+    const { error } = await db().from("app_users").upsert(payload, { onConflict: "auth_user_id" });
+    if (error) throw new Error(error.message);
+    clearUserRecordsCache();
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to complete profile."), 500)
+    return jsonError(safeMessage(error, "Failed to complete profile."), 500);
   }
 }
 
 export async function handleSetupOrganization(req: Request) {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth.response
-  if (!auth.context.appUser?.id || !auth.context.appUser?.full_name || !auth.context.appUser?.phone) return jsonError("Complete your profile before creating an organization.", 403)
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return auth.response;
+  if (!auth.context.appUser?.id || !auth.context.appUser?.full_name || !auth.context.appUser?.phone)
+    return jsonError("Complete your profile before creating an organization.", 403);
 
   try {
-    const body = await req.json()
-    const companyName = normalizedText(body.companyName ?? body.name)
+    const body = await req.json();
+    const companyName = normalizedText(body.companyName ?? body.name);
     // Fall back to the account email when the form leaves billing email blank (empty string, so `??` won't catch it).
-    const billingEmail = normalizeEmail(body.billingEmail) || normalizeEmail(auth.context.appUser.email ?? auth.context.authUser.email)
-    const address = normalizedText(body.address)
+    const billingEmail =
+      normalizeEmail(body.billingEmail) ||
+      normalizeEmail(auth.context.appUser.email ?? auth.context.authUser.email);
+    const address = normalizedText(body.address);
 
     const missing = [
       !companyName && "company name",
       !billingEmail && "billing email",
       !address && "office address",
-    ].filter((field): field is string => Boolean(field))
-    if (missing.length) return jsonError(`Please provide the ${formatList(missing)} before creating the organization.`)
-    if (!isValidEmail(billingEmail)) return jsonError("Enter a valid billing email address.")
+    ].filter((field): field is string => Boolean(field));
+    if (missing.length)
+      return jsonError(
+        `Please provide the ${formatList(missing)} before creating the organization.`,
+      );
+    if (!isValidEmail(billingEmail)) return jsonError("Enter a valid billing email address.");
 
-    const admin = db()
-    const { data: existingOpen, error: existingError } = await admin.from("memberships").select("id,status").eq("user_id", auth.context.appUser.id).in("status", ["pending", "active"]).limit(1).maybeSingle()
-    if (existingError) throw new Error(existingError.message)
-    if (existingOpen) return jsonError("You already have an open membership.", 409)
+    const admin = db();
+    const { data: existingOpen, error: existingError } = await admin
+      .from("memberships")
+      .select("id,status")
+      .eq("user_id", auth.context.appUser.id)
+      .in("status", ["pending", "active"])
+      .limit(1)
+      .maybeSingle();
+    if (existingError) throw new Error(existingError.message);
+    if (existingOpen) return jsonError("You already have an open membership.", 409);
 
-    const code = await uniqueInviteCode()
-    const { data: organization, error: orgError } = await admin.from("organizations").insert({
-      name: companyName,
-      billing_email: billingEmail,
-      created_by_user_id: auth.context.appUser.id,
-    }).select("*").single()
-    if (orgError) throw new Error(orgError.message)
+    const code = await uniqueInviteCode();
+    const { data: organization, error: orgError } = await admin
+      .from("organizations")
+      .insert({
+        name: companyName,
+        billing_email: billingEmail,
+        created_by_user_id: auth.context.appUser.id,
+      })
+      .select("*")
+      .single();
+    if (orgError) throw new Error(orgError.message);
 
-    const { data: location, error: locationError } = await admin.from("locations").insert({
-      organization_id: organization.id,
-      name: normalizedText(body.workspaceName) || companyName,
-      address,
-      timezone: normalizedText(body.timezone) || "Asia/Dhaka",
-      office_start_time: normalizedText(body.officeStartTime) || "09:00",
-      office_end_time: normalizedText(body.officeEndTime) || "17:00",
-      weekend_days: sanitizeWeekendDays(body.weekendDays) ?? [5, 6],
-      late_threshold_minutes: numberValue(body.lateThresholdMinutes, 15),
-      require_late_reason: Boolean(body.requireLateReason ?? true),
-      remote_work_allowed: Boolean(body.remoteWorkAllowed ?? body.remoteWorkEnabled ?? false),
-      remote_days_per_week: numberValue(body.remoteDaysPerWeek, 0),
-      require_remote_approval: Boolean(body.requireManagerApproval ?? true),
-      require_remote_reason: Boolean(body.requireRemoteReason ?? false),
-      paid_sick_leaves_per_year: numberValue(body.paidSickLeavesPerYear, 0),
-      paid_casual_leaves_per_year: numberValue(body.paidCasualLeavesPerYear, 0),
-      invite_code: code,
-      is_active: true,
-    }).select("*").single()
+    const { data: location, error: locationError } = await admin
+      .from("locations")
+      .insert({
+        organization_id: organization.id,
+        name: normalizedText(body.workspaceName) || companyName,
+        address,
+        timezone: normalizedText(body.timezone) || "Asia/Dhaka",
+        office_start_time: normalizedText(body.officeStartTime) || "09:00",
+        office_end_time: normalizedText(body.officeEndTime) || "17:00",
+        weekend_days: sanitizeWeekendDays(body.weekendDays) ?? [5, 6],
+        late_threshold_minutes: numberValue(body.lateThresholdMinutes, 15),
+        require_late_reason: Boolean(body.requireLateReason ?? true),
+        remote_work_allowed: Boolean(body.remoteWorkAllowed ?? body.remoteWorkEnabled ?? false),
+        remote_days_per_week: numberValue(body.remoteDaysPerWeek, 0),
+        require_remote_approval: Boolean(body.requireManagerApproval ?? true),
+        require_remote_reason: Boolean(body.requireRemoteReason ?? false),
+        paid_sick_leaves_per_year: numberValue(body.paidSickLeavesPerYear, 0),
+        paid_casual_leaves_per_year: numberValue(body.paidCasualLeavesPerYear, 0),
+        invite_code: code,
+        is_active: true,
+      })
+      .select("*")
+      .single();
     if (locationError) {
       // Don't leave an orphaned organization behind (delete cascades to locations)
-      await admin.from("organizations").delete().eq("id", organization.id)
-      throw new Error(locationError.message)
+      await admin.from("organizations").delete().eq("id", organization.id);
+      throw new Error(locationError.message);
     }
 
-    const { data: membership, error: membershipError } = await admin.from("memberships").insert({
-      user_id: auth.context.appUser.id,
-      organization_id: organization.id,
-      location_id: location.id,
-      role: "manager",
-      status: "active",
-      is_owner: true,
-      approved_at: new Date().toISOString(),
-      employee_id: null,
-      department: null,
-      designation: "Organization Owner",
-      joining_date: null,
-    }).select("*").single()
+    const { data: membership, error: membershipError } = await admin
+      .from("memberships")
+      .insert({
+        user_id: auth.context.appUser.id,
+        organization_id: organization.id,
+        location_id: location.id,
+        role: "manager",
+        status: "active",
+        is_owner: true,
+        approved_at: new Date().toISOString(),
+        employee_id: null,
+        department: null,
+        designation: "Organization Owner",
+        joining_date: null,
+      })
+      .select("*")
+      .single();
     if (membershipError) {
-      await admin.from("organizations").delete().eq("id", organization.id)
+      await admin.from("organizations").delete().eq("id", organization.id);
       // Two concurrent setup requests can pass the existing-membership check above; the
       // unique constraint is the backstop — surface it as a clean 409, not a 500.
-      if (isUniqueConstraintError(membershipError)) return jsonError("You already have an open membership.", 409)
-      throw new Error(membershipError.message)
+      if (isUniqueConstraintError(membershipError))
+        return jsonError("You already have an open membership.", 409);
+      throw new Error(membershipError.message);
     }
 
-    const { error: updateError } = await admin.from("app_users").update({ active_membership_id: membership.id }).eq("id", auth.context.appUser.id)
-    if (updateError) throw new Error(updateError.message)
-    clearUserRecordsCache()
+    const { error: updateError } = await admin
+      .from("app_users")
+      .update({ active_membership_id: membership.id })
+      .eq("id", auth.context.appUser.id);
+    if (updateError) throw new Error(updateError.message);
+    clearUserRecordsCache();
 
-    const nextContext: DomainContext = { ...auth.context, appUser: auth.context.appUser, membership, organization, location, isManager: true, isOwner: true, role: "manager" }
-    await audit(nextContext, { action: "organization.created", targetType: "organization", targetId: organization.id, after: organization })
+    const nextContext: DomainContext = {
+      ...auth.context,
+      appUser: auth.context.appUser,
+      membership,
+      organization,
+      location,
+      isManager: true,
+      isOwner: true,
+      role: "manager",
+    };
+    await audit(nextContext, {
+      action: "organization.created",
+      targetType: "organization",
+      targetId: organization.id,
+      after: organization,
+    });
 
-    const workspace = serializeLocation(location, organization)
-    return NextResponse.json({ workspace: { ...workspace, organizationId: organization.id, membershipId: membership.id, role: "manager", status: "active" } }, { status: 201 })
+    const workspace = serializeLocation(location, organization);
+    return NextResponse.json(
+      {
+        workspace: {
+          ...workspace,
+          organizationId: organization.id,
+          membershipId: membership.id,
+          role: "manager",
+          status: "active",
+        },
+      },
+      { status: 201 },
+    );
   } catch (error) {
-    return serverError(error, "Failed to create organization.")
+    return serverError(error, "Failed to create organization.");
   }
 }
 
 export async function handleCurrentMembership() {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth.response
-  const user = auth.context.appUser
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return auth.response;
+  const user = auth.context.appUser;
   return NextResponse.json({
-    user: user ? { id: user.id, name: user.full_name ?? "", email: user.email ?? "", phone: user.phone ?? "" } : null,
+    user: user
+      ? {
+          id: user.id,
+          name: user.full_name ?? "",
+          email: user.email ?? "",
+          phone: user.phone ?? "",
+        }
+      : null,
     membership: serializeMembership(auth.context.membership, user),
-    organization: auth.context.organization ? { id: auth.context.organization.id, name: auth.context.organization.name, billingEmail: auth.context.organization.billing_email } : null,
-    location: auth.context.location ? serializeLocation(auth.context.location, auth.context.organization) : null,
-  })
+    organization: auth.context.organization
+      ? {
+          id: auth.context.organization.id,
+          name: auth.context.organization.name,
+          billingEmail: auth.context.organization.billing_email,
+        }
+      : null,
+    location: auth.context.location
+      ? serializeLocation(auth.context.location, auth.context.organization)
+      : null,
+  });
 }
 
 export async function handleWorkspaceCurrent(req: NextRequest) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
     if (req.method === "PATCH") {
-      if (!isOwner(auth.context)) return jsonError("Only organization owners can edit office settings.", 403)
-      const body = await req.json()
-      const orgPatch: AnyRecord = {}
-      const locPatch: AnyRecord = {}
+      if (!isOwner(auth.context))
+        return jsonError("Only organization owners can edit office settings.", 403);
+      const body = await req.json();
+      const orgPatch: AnyRecord = {};
+      const locPatch: AnyRecord = {};
 
-      if (body.companyName ?? body.name) orgPatch.name = normalizedText(body.companyName ?? body.name)
+      if (body.companyName ?? body.name)
+        orgPatch.name = normalizedText(body.companyName ?? body.name);
       if (body.billingEmail) {
-        if (!isValidEmail(body.billingEmail)) return jsonError("Enter a valid billing email address.")
-        orgPatch.billing_email = normalizeEmail(body.billingEmail)
+        if (!isValidEmail(body.billingEmail))
+          return jsonError("Enter a valid billing email address.");
+        orgPatch.billing_email = normalizeEmail(body.billingEmail);
       }
-      if (body.address) locPatch.address = normalizedText(body.address)
-      if (body.timezone) locPatch.timezone = normalizedText(body.timezone)
-      if (body.officeStartTime) locPatch.office_start_time = normalizedText(body.officeStartTime)
-      if (body.officeEndTime) locPatch.office_end_time = normalizedText(body.officeEndTime)
-      if (Array.isArray(body.weekendDays)) locPatch.weekend_days = sanitizeWeekendDays(body.weekendDays)
-      if (body.lateThresholdMinutes !== undefined) locPatch.late_threshold_minutes = numberValue(body.lateThresholdMinutes, 15)
-      if (body.remoteDaysPerWeek !== undefined) locPatch.remote_days_per_week = numberValue(body.remoteDaysPerWeek, 0)
-      if (body.remoteWorkAllowed !== undefined) locPatch.remote_work_allowed = Boolean(body.remoteWorkAllowed)
-      if (body.requireManagerApproval !== undefined) locPatch.require_remote_approval = Boolean(body.requireManagerApproval)
-      if (body.requireRemoteReason !== undefined) locPatch.require_remote_reason = Boolean(body.requireRemoteReason)
-      if (body.requireLateReason !== undefined) locPatch.require_late_reason = Boolean(body.requireLateReason)
-      if (body.paidSickLeavesPerYear !== undefined) locPatch.paid_sick_leaves_per_year = numberValue(body.paidSickLeavesPerYear, 0)
-      if (body.paidCasualLeavesPerYear !== undefined) locPatch.paid_casual_leaves_per_year = numberValue(body.paidCasualLeavesPerYear, 0)
-      if (Array.isArray(body.scheduledBreaks)) locPatch.scheduled_breaks = sanitizeScheduledBreaks(body.scheduledBreaks)
+      if (body.address) locPatch.address = normalizedText(body.address);
+      if (body.timezone) locPatch.timezone = normalizedText(body.timezone);
+      if (body.officeStartTime) locPatch.office_start_time = normalizedText(body.officeStartTime);
+      if (body.officeEndTime) locPatch.office_end_time = normalizedText(body.officeEndTime);
+      if (Array.isArray(body.weekendDays))
+        locPatch.weekend_days = sanitizeWeekendDays(body.weekendDays);
+      if (body.lateThresholdMinutes !== undefined)
+        locPatch.late_threshold_minutes = numberValue(body.lateThresholdMinutes, 15);
+      if (body.remoteDaysPerWeek !== undefined)
+        locPatch.remote_days_per_week = numberValue(body.remoteDaysPerWeek, 0);
+      if (body.remoteWorkAllowed !== undefined)
+        locPatch.remote_work_allowed = Boolean(body.remoteWorkAllowed);
+      if (body.requireManagerApproval !== undefined)
+        locPatch.require_remote_approval = Boolean(body.requireManagerApproval);
+      if (body.requireRemoteReason !== undefined)
+        locPatch.require_remote_reason = Boolean(body.requireRemoteReason);
+      if (body.requireLateReason !== undefined)
+        locPatch.require_late_reason = Boolean(body.requireLateReason);
+      if (body.paidSickLeavesPerYear !== undefined)
+        locPatch.paid_sick_leaves_per_year = numberValue(body.paidSickLeavesPerYear, 0);
+      if (body.paidCasualLeavesPerYear !== undefined)
+        locPatch.paid_casual_leaves_per_year = numberValue(body.paidCasualLeavesPerYear, 0);
+      if (Array.isArray(body.scheduledBreaks))
+        locPatch.scheduled_breaks = sanitizeScheduledBreaks(body.scheduledBreaks);
 
-      const admin = db()
+      const admin = db();
       if (Object.keys(orgPatch).length > 0) {
-        const { error } = await admin.from("organizations").update(orgPatch).eq("id", auth.context.organization?.id)
-        if (error) throw new Error(error.message)
+        const { error } = await admin
+          .from("organizations")
+          .update(orgPatch)
+          .eq("id", auth.context.organization?.id);
+        if (error) throw new Error(error.message);
       }
       if (Object.keys(locPatch).length > 0) {
-        const { error } = await admin.from("locations").update(locPatch).eq("id", auth.context.location?.id)
-        if (error) throw new Error(error.message)
+        const { error } = await admin
+          .from("locations")
+          .update(locPatch)
+          .eq("id", auth.context.location?.id);
+        if (error) throw new Error(error.message);
       }
-      await audit(auth.context, { action: "settings.updated", targetType: "location", targetId: auth.context.location?.id, after: { ...orgPatch, ...locPatch } })
+      await audit(auth.context, {
+        action: "settings.updated",
+        targetType: "location",
+        targetId: auth.context.location?.id,
+        after: { ...orgPatch, ...locPatch },
+      });
     }
 
-    const { data: organization } = await db().from("organizations").select("*").eq("id", auth.context.organization?.id).maybeSingle()
-    const { data: location } = await db().from("locations").select("*").eq("id", auth.context.location?.id).maybeSingle()
-    return NextResponse.json({ workspace: serializeLocation(location, organization) })
+    const { data: organization } = await db()
+      .from("organizations")
+      .select("*")
+      .eq("id", auth.context.organization?.id)
+      .maybeSingle();
+    const { data: location } = await db()
+      .from("locations")
+      .select("*")
+      .eq("id", auth.context.location?.id)
+      .maybeSingle();
+    return NextResponse.json({ workspace: serializeLocation(location, organization) });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load workspace."), 500)
+    return jsonError(safeMessage(error, "Failed to load workspace."), 500);
   }
 }
 
 export async function handleRefreshInviteCode() {
-  const auth = await requireOwnerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireOwnerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const code = await uniqueInviteCode()
-    const { data, error } = await db().from("locations").update({ invite_code: code }).eq("id", auth.context.location?.id).select("*").single()
-    if (error) throw new Error(error.message)
-    await audit(auth.context, { action: "invite.regenerated", targetType: "location", targetId: data.id, note: "Invite code regenerated." })
-    return NextResponse.json({ inviteCode: data.invite_code })
+    const code = await uniqueInviteCode();
+    const { data, error } = await db()
+      .from("locations")
+      .update({ invite_code: code })
+      .eq("id", auth.context.location?.id)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await audit(auth.context, {
+      action: "invite.regenerated",
+      targetType: "location",
+      targetId: data.id,
+      note: "Invite code regenerated.",
+    });
+    return NextResponse.json({ inviteCode: data.invite_code });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to refresh invite code."), 500)
+    return jsonError(safeMessage(error, "Failed to refresh invite code."), 500);
   }
 }
 
 export async function handleJoinPreview(req: Request) {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth.response
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return auth.response;
 
   try {
-    const body = await req.json()
-    const inviteCode = normalizedText(body.inviteCode).toUpperCase()
-    const { data: location, error } = await db().from("locations").select("*").ilike("invite_code", inviteCode).eq("is_active", true).maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!location) return jsonError("No organization found for that invite code.", 404)
+    const body = await req.json();
+    const inviteCode = normalizedText(body.inviteCode).toUpperCase();
+    const { data: location, error } = await db()
+      .from("locations")
+      .select("*")
+      .ilike("invite_code", inviteCode)
+      .eq("is_active", true)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!location) return jsonError("No organization found for that invite code.", 404);
 
-    const { data: organization, error: orgError } = await db().from("organizations").select("*").eq("id", location.organization_id).maybeSingle()
-    if (orgError) throw new Error(orgError.message)
-    if (!organization) return jsonError("Organization not found.", 404)
+    const { data: organization, error: orgError } = await db()
+      .from("organizations")
+      .select("*")
+      .eq("id", location.organization_id)
+      .maybeSingle();
+    if (orgError) throw new Error(orgError.message);
+    if (!organization) return jsonError("Organization not found.", 404);
 
-    return NextResponse.json({ preview: { organizationName: organization.name, workspaceName: location.name, address: location.address ?? "" } })
+    return NextResponse.json({
+      preview: {
+        organizationName: organization.name,
+        workspaceName: location.name,
+        address: location.address ?? "",
+      },
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to preview invite."), 500)
+    return jsonError(safeMessage(error, "Failed to preview invite."), 500);
   }
 }
 
 export async function handleJoinWorkspace(req: Request) {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth.response
-  if (!auth.context.appUser?.id || !auth.context.appUser?.full_name || !auth.context.appUser?.phone) return jsonError("Complete your profile before requesting workspace access.", 403)
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return auth.response;
+  if (!auth.context.appUser?.id || !auth.context.appUser?.full_name || !auth.context.appUser?.phone)
+    return jsonError("Complete your profile before requesting workspace access.", 403);
 
   try {
-    const body = await req.json()
-    const inviteCode = normalizedText(body.inviteCode).toUpperCase()
-    const employeeId = normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "")
-    const department = normalizedText(body.department)
-    const designation = normalizedText(body.designation)
-    const address = normalizedText(body.address) || null
-    const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group)
-    if (bloodGroup === null) return jsonError("Select a valid blood group.")
-    if (!inviteCode || !employeeId || !department || !designation) return jsonError("Invite code, employee ID, department, and designation are required.")
+    const body = await req.json();
+    const inviteCode = normalizedText(body.inviteCode).toUpperCase();
+    const employeeId = normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "");
+    const department = normalizedText(body.department);
+    const designation = normalizedText(body.designation);
+    const address = normalizedText(body.address) || null;
+    const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group);
+    if (bloodGroup === null) return jsonError("Select a valid blood group.");
+    if (!inviteCode || !employeeId || !department || !designation)
+      return jsonError("Invite code, employee ID, department, and designation are required.");
 
-    const admin = db()
-    const { data: existingOpen, error: existingError } = await admin.from("memberships").select("id,status").eq("user_id", auth.context.appUser.id).in("status", ["pending", "active"]).limit(1).maybeSingle()
-    if (existingError) throw new Error(existingError.message)
-    if (existingOpen) return jsonError("You already have an open membership request.", 409)
+    const admin = db();
+    const { data: existingOpen, error: existingError } = await admin
+      .from("memberships")
+      .select("id,status")
+      .eq("user_id", auth.context.appUser.id)
+      .in("status", ["pending", "active"])
+      .limit(1)
+      .maybeSingle();
+    if (existingError) throw new Error(existingError.message);
+    if (existingOpen) return jsonError("You already have an open membership request.", 409);
 
-    const { data: location, error: locError } = await admin.from("locations").select("*").ilike("invite_code", inviteCode).eq("is_active", true).maybeSingle()
-    if (locError) throw new Error(locError.message)
-    if (!location) return jsonError("No organization found for that invite code.", 404)
+    const { data: location, error: locError } = await admin
+      .from("locations")
+      .select("*")
+      .ilike("invite_code", inviteCode)
+      .eq("is_active", true)
+      .maybeSingle();
+    if (locError) throw new Error(locError.message);
+    if (!location) return jsonError("No organization found for that invite code.", 404);
 
-    const { data: organization, error: orgError } = await admin.from("organizations").select("*").eq("id", location.organization_id).maybeSingle()
-    if (orgError) throw new Error(orgError.message)
-    if (!organization) return jsonError("Organization not found.", 404)
+    const { data: organization, error: orgError } = await admin
+      .from("organizations")
+      .select("*")
+      .eq("id", location.organization_id)
+      .maybeSingle();
+    if (orgError) throw new Error(orgError.message);
+    if (!organization) return jsonError("Organization not found.", 404);
 
-    const { data: membership, error: membershipError } = await admin.from("memberships").insert({
-      user_id: auth.context.appUser.id,
-      organization_id: organization.id,
-      location_id: location.id,
-      employee_id: employeeId,
-      department,
-      designation,
-      address,
-      blood_group: bloodGroup || null,
-      joining_date: normalizedText(body.joiningDate) || null,
-      invite_code_used: inviteCode,
-      role: "employee",
-      status: "pending",
-      is_owner: false,
-    }).select("*").single()
+    const { data: membership, error: membershipError } = await admin
+      .from("memberships")
+      .insert({
+        user_id: auth.context.appUser.id,
+        organization_id: organization.id,
+        location_id: location.id,
+        employee_id: employeeId,
+        department,
+        designation,
+        address,
+        blood_group: bloodGroup || null,
+        joining_date: normalizedText(body.joiningDate) || null,
+        invite_code_used: inviteCode,
+        role: "employee",
+        status: "pending",
+        is_owner: false,
+      })
+      .select("*")
+      .single();
     if (membershipError) {
       if (isUniqueConstraintError(membershipError)) {
-        return jsonError("That employee ID or membership request already exists. Check your details and try again.", 409)
+        return jsonError(
+          "That employee ID or membership request already exists. Check your details and try again.",
+          409,
+        );
       }
-      throw new Error(membershipError.message)
+      throw new Error(membershipError.message);
     }
-    clearUserRecordsCache()
+    clearUserRecordsCache();
 
-    const managerIds = await managerMembershipIds(location.id)
-    await notifyMembers({ ...auth.context, membership, organization, location, role: "onboarding" }, managerIds, { title: "New join request", message: `${auth.context.appUser.full_name} requested access.`, sourceType: "membership", sourceId: membership.id, href: "/inbox" })
+    const managerIds = await managerMembershipIds(location.id);
+    await notifyMembers(
+      { ...auth.context, membership, organization, location, role: "onboarding" },
+      managerIds,
+      {
+        title: "New join request",
+        message: `${auth.context.appUser.full_name} requested access.`,
+        sourceType: "membership",
+        sourceId: membership.id,
+        href: "/inbox",
+      },
+    );
 
-    return NextResponse.json({ message: "Your join request is waiting for manager approval.", workspace: { ...serializeLocation(location, organization), organizationId: organization.id, membershipId: membership.id, role: "employee", status: "pending" } }, { status: 201 })
+    return NextResponse.json(
+      {
+        message: "Your join request is waiting for manager approval.",
+        workspace: {
+          ...serializeLocation(location, organization),
+          organizationId: organization.id,
+          membershipId: membership.id,
+          role: "employee",
+          status: "pending",
+        },
+      },
+      { status: 201 },
+    );
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to request workspace access."), 500)
+    return jsonError(safeMessage(error, "Failed to request workspace access."), 500);
   }
 }
 
 export async function handleMembershipAction(req: Request, membershipId: string) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const action = normalizedText(body.action || (req.method === "PATCH" ? "update" : ""))
-    const admin = db()
-    const { data: target, error: targetError } = await admin.from("memberships").select("*").eq("id", membershipId).maybeSingle()
-    if (targetError) throw new Error(targetError.message)
-    if (!target) return jsonError("Membership not found.", 404)
-    if (!canManageTarget(auth.context, target)) return jsonError("You do not have permission to update this member.", 403)
+    const body = await req.json().catch(() => ({}));
+    const action = normalizedText(body.action || (req.method === "PATCH" ? "update" : ""));
+    const admin = db();
+    const { data: target, error: targetError } = await admin
+      .from("memberships")
+      .select("*")
+      .eq("id", membershipId)
+      .maybeSingle();
+    if (targetError) throw new Error(targetError.message);
+    if (!target) return jsonError("Membership not found.", 404);
+    if (!canManageTarget(auth.context, target))
+      return jsonError("You do not have permission to update this member.", 403);
     // Approve/reject are join-request decisions. Without a pending-status guard a manager
     // could reject an active employee (locking them out) or approve a deactivated one.
-    if ((action === "approve" || action === "reject") && target.status !== "pending") return jsonError("Only pending join requests can be approved or rejected.", 409)
+    if ((action === "approve" || action === "reject") && target.status !== "pending")
+      return jsonError("Only pending join requests can be approved or rejected.", 409);
 
-    const patch: AnyRecord = {}
-    const now = new Date().toISOString()
+    const patch: AnyRecord = {};
+    const now = new Date().toISOString();
 
     if (action === "approve") {
-      patch.status = "active"
-      patch.approved_at = now
-      patch.approved_by_membership_id = auth.context.membership?.id ?? null
+      patch.status = "active";
+      patch.approved_at = now;
+      patch.approved_by_membership_id = auth.context.membership?.id ?? null;
     } else if (action === "reject") {
-      patch.status = "rejected"
-      patch.rejected_at = now
-      patch.rejected_by_membership_id = auth.context.membership?.id ?? null
-      patch.rejection_note = normalizedText(body.rejectionNote ?? body.note ?? body.reviewNote) || "Rejected by manager."
+      patch.status = "rejected";
+      patch.rejected_at = now;
+      patch.rejected_by_membership_id = auth.context.membership?.id ?? null;
+      patch.rejection_note =
+        normalizedText(body.rejectionNote ?? body.note ?? body.reviewNote) ||
+        "Rejected by manager.";
     } else if (action === "deactivate") {
-      if (!isOwner(auth.context)) return jsonError("Only owners can deactivate members.", 403)
+      if (!isOwner(auth.context)) return jsonError("Only owners can deactivate members.", 403);
       if (target.is_owner) {
-        const { count } = await admin.from("memberships").select("id", { count: "exact", head: true }).eq("organization_id", target.organization_id).eq("status", "active").eq("is_owner", true)
-        if ((count ?? 0) <= 1) return jsonError("The last active owner cannot be deactivated.", 409)
+        const { count } = await admin
+          .from("memberships")
+          .select("id", { count: "exact", head: true })
+          .eq("organization_id", target.organization_id)
+          .eq("status", "active")
+          .eq("is_owner", true);
+        if ((count ?? 0) <= 1)
+          return jsonError("The last active owner cannot be deactivated.", 409);
       }
-      patch.status = "deactivated"
-      patch.deactivated_at = now
-      patch.deactivated_by_membership_id = auth.context.membership?.id ?? null
-      patch.deactivation_note = normalizedText(body.note) || null
+      patch.status = "deactivated";
+      patch.deactivated_at = now;
+      patch.deactivated_by_membership_id = auth.context.membership?.id ?? null;
+      patch.deactivation_note = normalizedText(body.note) || null;
     } else if (action === "promote") {
-      if (!isOwner(auth.context)) return jsonError("Only owners can promote members.", 403)
-      patch.role = "manager"
+      if (!isOwner(auth.context)) return jsonError("Only owners can promote members.", 403);
+      patch.role = "manager";
     } else if (action === "demote") {
-      if (!isOwner(auth.context)) return jsonError("Only owners can demote managers.", 403)
-      if (target.is_owner) return jsonError("Revoke owner access before demoting this manager.", 409)
-      patch.role = "employee"
+      if (!isOwner(auth.context)) return jsonError("Only owners can demote managers.", 403);
+      if (target.is_owner)
+        return jsonError("Revoke owner access before demoting this manager.", 409);
+      patch.role = "employee";
     } else if (action === "grant_owner") {
-      if (!isOwner(auth.context)) return jsonError("Only owners can grant owner access.", 403)
-      patch.role = "manager"
-      patch.is_owner = true
+      if (!isOwner(auth.context)) return jsonError("Only owners can grant owner access.", 403);
+      patch.role = "manager";
+      patch.is_owner = true;
     } else if (action === "revoke_owner") {
-      if (!isOwner(auth.context)) return jsonError("Only owners can revoke owner access.", 403)
-      const { count } = await admin.from("memberships").select("id", { count: "exact", head: true }).eq("organization_id", target.organization_id).eq("status", "active").eq("is_owner", true)
-      if ((count ?? 0) <= 1 && target.is_owner) return jsonError("The last active owner cannot lose owner access.", 409)
-      patch.is_owner = false
+      if (!isOwner(auth.context)) return jsonError("Only owners can revoke owner access.", 403);
+      const { count } = await admin
+        .from("memberships")
+        .select("id", { count: "exact", head: true })
+        .eq("organization_id", target.organization_id)
+        .eq("status", "active")
+        .eq("is_owner", true);
+      if ((count ?? 0) <= 1 && target.is_owner)
+        return jsonError("The last active owner cannot lose owner access.", 409);
+      patch.is_owner = false;
     } else {
-      if (body.employeeId !== undefined) patch.employee_id = normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "") || null
-      if (body.department !== undefined) patch.department = normalizedText(body.department) || null
-      if (body.designation !== undefined) patch.designation = normalizedText(body.designation) || null
-      if (body.address !== undefined) patch.address = normalizedText(body.address) || null
+      if (body.employeeId !== undefined)
+        patch.employee_id =
+          normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "") || null;
+      if (body.department !== undefined) patch.department = normalizedText(body.department) || null;
+      if (body.designation !== undefined)
+        patch.designation = normalizedText(body.designation) || null;
+      if (body.address !== undefined) patch.address = normalizedText(body.address) || null;
       if (body.bloodGroup !== undefined || body.blood_group !== undefined) {
-        const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group)
-        if (bloodGroup === null) return jsonError("Select a valid blood group.")
-        patch.blood_group = bloodGroup || null
+        const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group);
+        if (bloodGroup === null) return jsonError("Select a valid blood group.");
+        patch.blood_group = bloodGroup || null;
       }
-      if (body.joiningDate !== undefined) patch.joining_date = normalizedText(body.joiningDate) || null
+      if (body.joiningDate !== undefined)
+        patch.joining_date = normalizedText(body.joiningDate) || null;
     }
 
-    const { data: updated, error: updateError } = await admin.from("memberships").update(patch).eq("id", membershipId).select("*").single()
+    const { data: updated, error: updateError } = await admin
+      .from("memberships")
+      .update(patch)
+      .eq("id", membershipId)
+      .select("*")
+      .single();
     if (updateError) {
       if (isUniqueConstraintError(updateError)) {
-        return jsonError("That employee ID is already assigned in this organization.", 409)
+        return jsonError("That employee ID is already assigned in this organization.", 409);
       }
-      throw new Error(updateError.message)
+      throw new Error(updateError.message);
     }
 
-    if (updated.status === "active") await admin.from("app_users").update({ active_membership_id: updated.id }).eq("id", updated.user_id)
-    if (["rejected", "deactivated"].includes(updated.status)) await admin.from("app_users").update({ active_membership_id: null }).eq("id", updated.user_id).eq("active_membership_id", updated.id)
+    if (updated.status === "active")
+      await admin
+        .from("app_users")
+        .update({ active_membership_id: updated.id })
+        .eq("id", updated.user_id);
+    if (["rejected", "deactivated"].includes(updated.status))
+      await admin
+        .from("app_users")
+        .update({ active_membership_id: null })
+        .eq("id", updated.user_id)
+        .eq("active_membership_id", updated.id);
     // Role/status/owner changes land here — the target user's cached context must go.
-    clearUserRecordsCache()
+    clearUserRecordsCache();
 
-    await audit(auth.context, { action: `membership.${action || "updated"}`, targetType: "membership", targetId: updated.id, before: target, after: updated, note: normalizedText(body.reviewNote ?? body.note) })
-    await markSourceNotificationsRead("membership", updated.id)
-    const users = await getAppUsersById([updated.user_id])
-    return NextResponse.json({ membership: serializeMembership(updated, users.get(updated.user_id)) })
+    await audit(auth.context, {
+      action: `membership.${action || "updated"}`,
+      targetType: "membership",
+      targetId: updated.id,
+      before: target,
+      after: updated,
+      note: normalizedText(body.reviewNote ?? body.note),
+    });
+    await markSourceNotificationsRead("membership", updated.id);
+    const users = await getAppUsersById([updated.user_id]);
+    return NextResponse.json({
+      membership: serializeMembership(updated, users.get(updated.user_id)),
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to update member."), 500)
+    return jsonError(safeMessage(error, "Failed to update member."), 500);
   }
 }
 
-
 function normalizeTaskStatus(value: unknown) {
-  const status = normalizedText(value)
-  if (["backlog", "todo", "in_progress", "done"].includes(status)) return status
-  if (status === "blocked") return "in_progress"
-  return "todo"
+  const status = normalizedText(value);
+  if (["backlog", "todo", "in_progress", "done"].includes(status)) return status;
+  if (status === "blocked") return "in_progress";
+  return "todo";
 }
 
 function normalizeComplaintCategory(value: unknown) {
-  const category = normalizedText(value)
+  const category = normalizedText(value);
   const map: Record<string, string> = {
     office_issue: "office",
     hr_issue: "hr",
     technical_issue: "technical",
     management_issue: "general",
-  }
-  if (["general", "hr", "technical", "office", "other"].includes(category)) return category
-  return map[category] ?? "general"
+  };
+  if (["general", "hr", "technical", "office", "other"].includes(category)) return category;
+  return map[category] ?? "general";
 }
 
 function attendanceUiStatus(row: AnyRecord) {
-  if (!row) return "absent"
-  if (row.remote_approval_status === "pending") return "remote"
-  if (row.remote_approval_status === "rejected") return "absent"
-  if (row.check_in_mode === "remote") return "remote"
-  if (row.late_by_minutes > 0 || ["pending", "kept_late"].includes(row.late_review_status)) return "late"
-  return "present"
+  if (!row) return "absent";
+  if (row.remote_approval_status === "pending") return "remote";
+  if (row.remote_approval_status === "rejected") return "absent";
+  if (row.check_in_mode === "remote") return "remote";
+  if (row.late_by_minutes > 0 || ["pending", "kept_late"].includes(row.late_review_status))
+    return "late";
+  return "present";
 }
 
-export function serializeAttendance(row: AnyRecord, user?: AnyRecord | null, membership?: AnyRecord | null) {
-  const status = attendanceUiStatus(row)
+export function serializeAttendance(
+  row: AnyRecord,
+  user?: AnyRecord | null,
+  membership?: AnyRecord | null,
+) {
+  const status = attendanceUiStatus(row);
   return {
     id: row.id,
     _id: row.id,
@@ -1120,109 +1503,160 @@ export function serializeAttendance(row: AnyRecord, user?: AnyRecord | null, mem
     checkIn: row.check_in_at,
     checkOut: row.check_out_at,
     note: row.remote_reason ?? row.late_reason ?? undefined,
-    managerApproved: !["pending", "rejected"].includes(row.remote_approval_status ?? "not_required"),
+    managerApproved: !["pending", "rejected"].includes(
+      row.remote_approval_status ?? "not_required",
+    ),
     isEarlyLeave: false,
     missingCheckoutStatus: row.missing_checkout_status ?? "not_required",
-  }
+  };
 }
 
 function weekRangeForDateKey(dateKey: string) {
-  const current = new Date(`${dateKey}T00:00:00Z`)
-  const day = current.getUTCDay()
-  const mondayOffset = day === 0 ? -6 : 1 - day
-  const start = new Date(current)
-  start.setUTCDate(current.getUTCDate() + mondayOffset)
-  const end = new Date(start)
-  end.setUTCDate(start.getUTCDate() + 6)
-  return { start: todayKey(start), end: todayKey(end) }
+  const current = new Date(`${dateKey}T00:00:00Z`);
+  const day = current.getUTCDay();
+  const mondayOffset = day === 0 ? -6 : 1 - day;
+  const start = new Date(current);
+  start.setUTCDate(current.getUTCDate() + mondayOffset);
+  const end = new Date(start);
+  end.setUTCDate(start.getUTCDate() + 6);
+  return { start: todayKey(start), end: todayKey(end) };
 }
 
 function calculateLateMinutes(location: AnyRecord | null, now = new Date()) {
-  if (!location?.office_start_time) return 0
-  const [hh, mm] = String(location.office_start_time).split(":").map((value) => Number(value))
-  const current = timePartsInTimeZone(now, location.timezone)
-  const startMinutes = (Number.isFinite(hh) ? hh : 9) * 60 + (Number.isFinite(mm) ? mm : 0)
-  const currentMinutes = current.hour * 60 + current.minute
-  const threshold = numberValue(location.late_threshold_minutes, 0)
-  const minutes = currentMinutes - startMinutes
-  return minutes > threshold ? minutes : 0
+  if (!location?.office_start_time) return 0;
+  const [hh, mm] = String(location.office_start_time)
+    .split(":")
+    .map((value) => Number(value));
+  const current = timePartsInTimeZone(now, location.timezone);
+  const startMinutes = (Number.isFinite(hh) ? hh : 9) * 60 + (Number.isFinite(mm) ? mm : 0);
+  const currentMinutes = current.hour * 60 + current.minute;
+  const threshold = numberValue(location.late_threshold_minutes, 0);
+  const minutes = currentMinutes - startMinutes;
+  return minutes > threshold ? minutes : 0;
 }
 
 export async function handleAttendance(req: NextRequest) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
-  const admin = db()
+  const admin = db();
   try {
     if (req.method === "GET") {
-      let query = admin.from("attendance_records").select("*").eq("location_id", auth.context.membership?.location_id).order("attendance_date", { ascending: false }).limit(250)
-      if (auth.context.role === "employee") query = query.eq("membership_id", auth.context.membership?.id)
-      const { data, error } = await query
-      if (error) throw new Error(error.message)
+      let query = admin
+        .from("attendance_records")
+        .select("*")
+        .eq("location_id", auth.context.membership?.location_id)
+        .order("attendance_date", { ascending: false })
+        .limit(250);
+      if (auth.context.role === "employee")
+        query = query.eq("membership_id", auth.context.membership?.id);
+      const { data, error } = await query;
+      if (error) throw new Error(error.message);
 
-      const memberships = await getRawMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
-      const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
-      const users = await getAppUsersById(memberships.map((m: AnyRecord) => m.user_id))
-      return NextResponse.json({ attendance: (data ?? []).map((row: AnyRecord) => serializeAttendance(row, users.get(mMap.get(row.membership_id)?.user_id), mMap.get(row.membership_id))) })
+      const memberships = await getRawMembershipsForLocation(auth.context.membership?.location_id, [
+        "active",
+        "deactivated",
+      ]);
+      const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
+      const users = await getAppUsersById(memberships.map((m: AnyRecord) => m.user_id));
+      return NextResponse.json({
+        attendance: (data ?? []).map((row: AnyRecord) =>
+          serializeAttendance(
+            row,
+            users.get(mMap.get(row.membership_id)?.user_id),
+            mMap.get(row.membership_id),
+          ),
+        ),
+      });
     }
 
     if (req.method === "POST") {
-      if (auth.context.isOwner) return jsonError("Organization owners are exempt from attendance tracking.", 400)
-      const body = await req.json()
-      const checkInMode = normalizedText(body.checkInType ?? body.check_in_mode).toLowerCase()
-      if (!["office", "remote"].includes(checkInMode)) return jsonError("Choose Office check-in or Remote check-in.")
+      if (auth.context.isOwner)
+        return jsonError("Organization owners are exempt from attendance tracking.", 400);
+      const body = await req.json();
+      const checkInMode = normalizedText(body.checkInType ?? body.check_in_mode).toLowerCase();
+      if (!["office", "remote"].includes(checkInMode))
+        return jsonError("Choose Office check-in or Remote check-in.");
 
-      const now = new Date()
-      const attendanceDate = dateKeyInTimeZone(now, auth.context.location?.timezone)
-      const requestIp = resolveRequestIp(req)
-      const remoteReason = normalizedText(body.remoteReason ?? body.note)
-      const lateReason = normalizedText(body.lateReason ?? body.note)
-      let officeNetworkStatus: Awaited<ReturnType<typeof getOfficeNetworkStatus>> | null = null
+      const now = new Date();
+      const attendanceDate = dateKeyInTimeZone(now, auth.context.location?.timezone);
+      const requestIp = resolveRequestIp(req);
+      const remoteReason = normalizedText(body.remoteReason ?? body.note);
+      const lateReason = normalizedText(body.lateReason ?? body.note);
+      let officeNetworkStatus: Awaited<ReturnType<typeof getOfficeNetworkStatus>> | null = null;
 
       const existingQuery = admin
         .from("attendance_records")
         .select("*")
         .eq("membership_id", auth.context.membership?.id)
-        .eq("attendance_date", attendanceDate)
+        .eq("attendance_date", attendanceDate);
 
-      const { data: existing, error: existingError } = await existingQuery.maybeSingle()
-      if (existingError) throw new Error(existingError.message)
+      const { data: existing, error: existingError } = await existingQuery.maybeSingle();
+      if (existingError) throw new Error(existingError.message);
       if (existing) {
         return NextResponse.json({
           attendance: serializeAttendance(existing, auth.context.appUser, auth.context.membership),
           alreadyCheckedIn: true,
-        })
+        });
       }
 
       if (checkInMode === "office") {
-        const networkCheck = await ensureOfficeNetworkForCheckIn(auth.context, req)
-        officeNetworkStatus = networkCheck.status
+        const networkCheck = await ensureOfficeNetworkForCheckIn(auth.context, req);
+        officeNetworkStatus = networkCheck.status;
         if (!networkCheck.ok) {
-          return NextResponse.json({
-            error: networkCheck.status.message || "You are not connected to an approved office network.",
-            code: "OFFICE_NETWORK_REQUIRED",
-            remoteWorkAllowed: networkCheck.status.remoteWorkAllowed,
-            remoteCheckInAvailable: networkCheck.status.remoteCheckInAvailable,
-            currentIpMasked: networkCheck.status.currentIpMasked,
-          }, { status: 403 })
+          return NextResponse.json(
+            {
+              error:
+                networkCheck.status.message ||
+                "You are not connected to an approved office network.",
+              code: "OFFICE_NETWORK_REQUIRED",
+              remoteWorkAllowed: networkCheck.status.remoteWorkAllowed,
+              remoteCheckInAvailable: networkCheck.status.remoteCheckInAvailable,
+              currentIpMasked: networkCheck.status.currentIpMasked,
+            },
+            { status: 403 },
+          );
         }
       }
 
       if (checkInMode === "remote") {
-        const remoteAllowed = Boolean(auth.context.location?.remote_work_allowed)
+        const remoteAllowed = Boolean(auth.context.location?.remote_work_allowed);
         if (!remoteAllowed) {
-          await logCheckInAttempt(auth.context, req, "remote", false, "REMOTE_CHECKIN_DISABLED", "Remote check-in is not enabled for this office.")
-          return NextResponse.json({ error: "Remote check-in is not enabled for this office.", code: "REMOTE_CHECKIN_DISABLED" }, { status: 403 })
+          await logCheckInAttempt(
+            auth.context,
+            req,
+            "remote",
+            false,
+            "REMOTE_CHECKIN_DISABLED",
+            "Remote check-in is not enabled for this office.",
+          );
+          return NextResponse.json(
+            {
+              error: "Remote check-in is not enabled for this office.",
+              code: "REMOTE_CHECKIN_DISABLED",
+            },
+            { status: 403 },
+          );
         }
 
         if (auth.context.location?.require_remote_reason && !remoteReason) {
-          await logCheckInAttempt(auth.context, req, "remote", false, "REMOTE_REASON_REQUIRED", "Remote check-in requires a reason.")
-          return NextResponse.json({ error: "Remote check-in requires a reason.", code: "REMOTE_REASON_REQUIRED" }, { status: 400 })
+          await logCheckInAttempt(
+            auth.context,
+            req,
+            "remote",
+            false,
+            "REMOTE_REASON_REQUIRED",
+            "Remote check-in requires a reason.",
+          );
+          return NextResponse.json(
+            { error: "Remote check-in requires a reason.", code: "REMOTE_REASON_REQUIRED" },
+            { status: 400 },
+          );
         }
 
-        const weeklyLimit = numberValue(auth.context.location?.remote_days_per_week, 0)
+        const weeklyLimit = numberValue(auth.context.location?.remote_days_per_week, 0);
         if (weeklyLimit > 0) {
-          const { start, end } = weekRangeForDateKey(attendanceDate)
+          const { start, end } = weekRangeForDateKey(attendanceDate);
           const { count, error: countError } = await admin
             .from("attendance_records")
             .select("id", { count: "exact", head: true })
@@ -1230,25 +1664,45 @@ export async function handleAttendance(req: NextRequest) {
             .eq("check_in_mode", "remote")
             .neq("remote_approval_status", "rejected")
             .gte("attendance_date", start)
-            .lte("attendance_date", end)
+            .lte("attendance_date", end);
 
-          if (countError) throw new Error(countError.message)
+          if (countError) throw new Error(countError.message);
           if ((count ?? 0) >= weeklyLimit) {
-            await logCheckInAttempt(auth.context, req, "remote", false, "REMOTE_WEEKLY_LIMIT_REACHED", "You have reached this week's remote check-in limit.")
-            return NextResponse.json({ error: "You have reached this week's remote check-in limit.", code: "REMOTE_WEEKLY_LIMIT_REACHED" }, { status: 403 })
+            await logCheckInAttempt(
+              auth.context,
+              req,
+              "remote",
+              false,
+              "REMOTE_WEEKLY_LIMIT_REACHED",
+              "You have reached this week's remote check-in limit.",
+            );
+            return NextResponse.json(
+              {
+                error: "You have reached this week's remote check-in limit.",
+                code: "REMOTE_WEEKLY_LIMIT_REACHED",
+              },
+              { status: 403 },
+            );
           }
         }
       }
 
-      const lateByMinutes = checkInMode === "office" ? calculateLateMinutes(auth.context.location, now) : 0
-      const remoteNeedsApproval = checkInMode === "remote" && auth.context.location?.require_remote_approval !== false
-      const lateNeedsReview = lateByMinutes > 0
-      const networkVerificationStatus = checkInMode === "office"
-        ? officeNetworkStatus?.officeNetworkCheckinEnabled ? "approved_office_network" : "protection_disabled"
-        : "remote_allowed"
-      const networkVerificationMessage = checkInMode === "office"
-        ? officeNetworkStatus?.message ?? "Office network protection is turned off. Office check-in is currently allowed from any internet connection."
-        : "Remote check-in policy allowed."
+      const lateByMinutes =
+        checkInMode === "office" ? calculateLateMinutes(auth.context.location, now) : 0;
+      const remoteNeedsApproval =
+        checkInMode === "remote" && auth.context.location?.require_remote_approval !== false;
+      const lateNeedsReview = lateByMinutes > 0;
+      const networkVerificationStatus =
+        checkInMode === "office"
+          ? officeNetworkStatus?.officeNetworkCheckinEnabled
+            ? "approved_office_network"
+            : "protection_disabled"
+          : "remote_allowed";
+      const networkVerificationMessage =
+        checkInMode === "office"
+          ? (officeNetworkStatus?.message ??
+            "Office network protection is turned off. Office check-in is currently allowed from any internet connection.")
+          : "Remote check-in policy allowed.";
 
       const row = {
         organization_id: auth.context.membership?.organization_id,
@@ -1265,13 +1719,18 @@ export async function handleAttendance(req: NextRequest) {
         missing_checkout_status: "not_required",
         check_in_ip: requestIp.usable ? requestIp.ip : null,
         check_in_ip_masked: maskIp(requestIp.ip),
-        office_network_id: checkInMode === "office" ? officeNetworkStatus?.matchedNetworkId ?? null : null,
+        office_network_id:
+          checkInMode === "office" ? (officeNetworkStatus?.matchedNetworkId ?? null) : null,
         network_verification_status: networkVerificationStatus,
         network_verification_message: networkVerificationMessage,
         check_in_user_agent: req.headers.get("user-agent"),
-      }
+      };
 
-      const { data, error } = await admin.from("attendance_records").insert(row).select("*").single()
+      const { data, error } = await admin
+        .from("attendance_records")
+        .insert(row)
+        .select("*")
+        .single();
       if (error) {
         if (isUniqueConstraintError(error, "attendance_one_record_per_member_date")) {
           const { data: duplicate, error: duplicateError } = await admin
@@ -1279,107 +1738,173 @@ export async function handleAttendance(req: NextRequest) {
             .select("*")
             .eq("membership_id", auth.context.membership?.id)
             .eq("attendance_date", attendanceDate)
-            .maybeSingle()
-          if (duplicateError) throw new Error(duplicateError.message)
+            .maybeSingle();
+          if (duplicateError) throw new Error(duplicateError.message);
           if (duplicate) {
             return NextResponse.json({
-              attendance: serializeAttendance(duplicate, auth.context.appUser, auth.context.membership),
+              attendance: serializeAttendance(
+                duplicate,
+                auth.context.appUser,
+                auth.context.membership,
+              ),
               alreadyCheckedIn: true,
-            })
+            });
           }
         }
-        throw new Error(error.message)
+        throw new Error(error.message);
       }
 
       if (remoteNeedsApproval || lateNeedsReview) {
-        const ids = await managerMembershipIds(auth.context.membership?.location_id)
-        await notifyMembers(auth.context, ids, { title: remoteNeedsApproval ? "Remote check-in needs review" : "Late check-in needs review", message: `${auth.context.appUser?.full_name ?? "A team member"} submitted an attendance exception.`, sourceType: remoteNeedsApproval ? "attendance_remote" : "attendance_late", sourceId: data.id, href: "/inbox" })
+        const ids = await managerMembershipIds(auth.context.membership?.location_id);
+        await notifyMembers(auth.context, ids, {
+          title: remoteNeedsApproval
+            ? "Remote check-in needs review"
+            : "Late check-in needs review",
+          message: `${auth.context.appUser?.full_name ?? "A team member"} submitted an attendance exception.`,
+          sourceType: remoteNeedsApproval ? "attendance_remote" : "attendance_late",
+          sourceId: data.id,
+          href: "/inbox",
+        });
       }
 
-      return NextResponse.json({ attendance: serializeAttendance(data, auth.context.appUser, auth.context.membership) }, { status: 201 })
+      return NextResponse.json(
+        { attendance: serializeAttendance(data, auth.context.appUser, auth.context.membership) },
+        { status: 201 },
+      );
     }
 
     if (req.method === "PATCH") {
-      const body = await req.json()
-      const attendanceId = normalizedText(body.attendanceId)
-      if (!attendanceId) return jsonError("Attendance id is required.")
+      const body = await req.json();
+      const attendanceId = normalizedText(body.attendanceId);
+      if (!attendanceId) return jsonError("Attendance id is required.");
 
-      const { data: original, error: readError } = await admin.from("attendance_records").select("*").eq("id", attendanceId).maybeSingle()
-      if (readError) throw new Error(readError.message)
-      if (!original) return jsonError("Attendance record not found.", 404)
+      const { data: original, error: readError } = await admin
+        .from("attendance_records")
+        .select("*")
+        .eq("id", attendanceId)
+        .maybeSingle();
+      if (readError) throw new Error(readError.message);
+      if (!original) return jsonError("Attendance record not found.", 404);
       // Tenant-scope: the admin client bypasses RLS, so a foreign attendance id must 404
       // rather than be checkout-able / reviewable cross-tenant. Superadmins act platform-wide.
-      if (!auth.context.isSuperadmin && original.location_id !== auth.context.membership?.location_id) return jsonError("Attendance record not found.", 404)
+      if (
+        !auth.context.isSuperadmin &&
+        original.location_id !== auth.context.membership?.location_id
+      )
+        return jsonError("Attendance record not found.", 404);
 
       if (body.action === "checkout" || !body.action) {
-        if (original.membership_id !== auth.context.membership?.id) return jsonError("You can only check out your own attendance.", 403)
-        const { data, error } = await admin.from("attendance_records").update({ check_out_at: new Date().toISOString(), missing_checkout_status: "not_required" }).eq("id", attendanceId).select("*").single()
-        if (error) throw new Error(error.message)
-        return NextResponse.json({ attendance: serializeAttendance(data, auth.context.appUser, auth.context.membership) })
+        if (original.membership_id !== auth.context.membership?.id)
+          return jsonError("You can only check out your own attendance.", 403);
+        const { data, error } = await admin
+          .from("attendance_records")
+          .update({
+            check_out_at: new Date().toISOString(),
+            missing_checkout_status: "not_required",
+          })
+          .eq("id", attendanceId)
+          .select("*")
+          .single();
+        if (error) throw new Error(error.message);
+        return NextResponse.json({
+          attendance: serializeAttendance(data, auth.context.appUser, auth.context.membership),
+        });
       }
 
-      if (!auth.context.isManager) return jsonError("Only managers can review attendance.", 403)
-      const patch: AnyRecord = {}
-      const now = new Date().toISOString()
+      if (!auth.context.isManager) return jsonError("Only managers can review attendance.", 403);
+      const patch: AnyRecord = {};
+      const now = new Date().toISOString();
 
       if (body.action === "approve_remote") {
-        patch.remote_approval_status = "approved"
-        patch.remote_reviewed_by_membership_id = auth.context.membership?.id ?? null
-        patch.remote_reviewed_at = now
+        patch.remote_approval_status = "approved";
+        patch.remote_reviewed_by_membership_id = auth.context.membership?.id ?? null;
+        patch.remote_reviewed_at = now;
       }
       if (body.action === "reject_remote") {
-        patch.remote_approval_status = "rejected"
-        patch.remote_reviewed_by_membership_id = auth.context.membership?.id ?? null
-        patch.remote_reviewed_at = now
-        patch.remote_rejection_note = normalizedText(body.note) || "Remote work rejected."
+        patch.remote_approval_status = "rejected";
+        patch.remote_reviewed_by_membership_id = auth.context.membership?.id ?? null;
+        patch.remote_reviewed_at = now;
+        patch.remote_rejection_note = normalizedText(body.note) || "Remote work rejected.";
       }
       if (body.action === "excuse_late") {
-        patch.late_review_status = "excused"
-        patch.late_reviewed_by_membership_id = auth.context.membership?.id ?? null
-        patch.late_reviewed_at = now
+        patch.late_review_status = "excused";
+        patch.late_reviewed_by_membership_id = auth.context.membership?.id ?? null;
+        patch.late_reviewed_at = now;
       }
       if (body.action === "keep_late") {
-        patch.late_review_status = "kept_late"
-        patch.late_reviewed_by_membership_id = auth.context.membership?.id ?? null
-        patch.late_reviewed_at = now
+        patch.late_review_status = "kept_late";
+        patch.late_reviewed_by_membership_id = auth.context.membership?.id ?? null;
+        patch.late_reviewed_at = now;
       }
       if (body.action === "review_missing_checkout") {
-        patch.missing_checkout_status = "reviewed"
-        patch.missing_checkout_reviewed_by_membership_id = auth.context.membership?.id ?? null
-        patch.missing_checkout_reviewed_at = now
+        patch.missing_checkout_status = "reviewed";
+        patch.missing_checkout_reviewed_by_membership_id = auth.context.membership?.id ?? null;
+        patch.missing_checkout_reviewed_at = now;
       }
 
-      if (Object.keys(patch).length === 0) return jsonError("Unsupported attendance action.", 400)
-      const { data, error } = await admin.from("attendance_records").update(patch).eq("id", attendanceId).select("*").single()
-      if (error) throw new Error(error.message)
-      await audit(auth.context, { action: `attendance.${body.action}`, targetType: "attendance_record", targetId: data.id, before: original, after: data, note: normalizedText(body.note) })
-      const sourceType = body.action === "approve_remote" || body.action === "reject_remote" ? "attendance_remote" : body.action === "excuse_late" || body.action === "keep_late" ? "attendance_late" : "attendance_missing_checkout"
-      await markSourceNotificationsRead(sourceType, data.id)
-      return NextResponse.json({ attendance: serializeAttendance(data) })
+      if (Object.keys(patch).length === 0) return jsonError("Unsupported attendance action.", 400);
+      const { data, error } = await admin
+        .from("attendance_records")
+        .update(patch)
+        .eq("id", attendanceId)
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await audit(auth.context, {
+        action: `attendance.${body.action}`,
+        targetType: "attendance_record",
+        targetId: data.id,
+        before: original,
+        after: data,
+        note: normalizedText(body.note),
+      });
+      const sourceType =
+        body.action === "approve_remote" || body.action === "reject_remote"
+          ? "attendance_remote"
+          : body.action === "excuse_late" || body.action === "keep_late"
+            ? "attendance_late"
+            : "attendance_missing_checkout";
+      await markSourceNotificationsRead(sourceType, data.id);
+      return NextResponse.json({ attendance: serializeAttendance(data) });
     }
 
-    return jsonError("Unsupported method.", 405)
+    return jsonError("Unsupported method.", 405);
   } catch (error) {
-    return jsonError(safeMessage(error, "Attendance action failed."), 500)
+    return jsonError(safeMessage(error, "Attendance action failed."), 500);
   }
 }
 
 export async function serializeLeaveRows(context: DomainContext, scope: string | null) {
-  const admin = db()
-  let leaveQuery = admin.from("leave_requests").select("*").eq("location_id", context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
-  let halfQuery = admin.from("half_day_requests").select("*").eq("location_id", context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
+  const admin = db();
+  let leaveQuery = admin
+    .from("leave_requests")
+    .select("*")
+    .eq("location_id", context.membership?.location_id)
+    .order("created_at", { ascending: false })
+    .limit(250);
+  let halfQuery = admin
+    .from("half_day_requests")
+    .select("*")
+    .eq("location_id", context.membership?.location_id)
+    .order("created_at", { ascending: false })
+    .limit(250);
 
   if (scope !== "workspace" || !context.isManager) {
-    leaveQuery = leaveQuery.eq("requester_membership_id", context.membership?.id)
-    halfQuery = halfQuery.eq("requester_membership_id", context.membership?.id)
+    leaveQuery = leaveQuery.eq("requester_membership_id", context.membership?.id);
+    halfQuery = halfQuery.eq("requester_membership_id", context.membership?.id);
   }
 
-  const [{ data: leaves, error: leaveError }, { data: halves, error: halfError }] = await Promise.all([leaveQuery, halfQuery])
-  if (leaveError) throw new Error(leaveError.message)
-  if (halfError) throw new Error(halfError.message)
+  const [{ data: leaves, error: leaveError }, { data: halves, error: halfError }] =
+    await Promise.all([leaveQuery, halfQuery]);
+  if (leaveError) throw new Error(leaveError.message);
+  if (halfError) throw new Error(halfError.message);
 
-  const memberships = await getMembershipsForLocation(context.membership?.location_id, ["active", "pending", "deactivated"])
-  const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
+  const memberships = await getMembershipsForLocation(context.membership?.location_id, [
+    "active",
+    "pending",
+    "deactivated",
+  ]);
+  const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
 
   const full = (leaves ?? []).map((row: AnyRecord) => ({
     id: row.id,
@@ -1397,7 +1922,7 @@ export async function serializeLeaveRows(context: DomainContext, scope: string |
     isRetroactive: row.start_date < todayKey(),
     reviewNote: row.review_note ?? row.rejection_note ?? row.cancellation_note ?? null,
     createdAt: row.created_at,
-  }))
+  }));
 
   const half = (halves ?? []).map((row: AnyRecord) => ({
     id: row.id,
@@ -1414,125 +1939,207 @@ export async function serializeLeaveRows(context: DomainContext, scope: string |
     status: row.status,
     reviewNote: row.review_note ?? row.rejection_note ?? row.cancellation_note ?? null,
     createdAt: row.created_at,
-  }))
+  }));
 
-  return [...full, ...half].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+  return [...full, ...half].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
 export async function handleLeaveRequests(req: NextRequest) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
     if (req.method === "GET") {
-      const rows = await serializeLeaveRows(auth.context, getUrl(req).searchParams.get("scope"))
-      return NextResponse.json({ leaveRequests: rows })
+      const rows = await serializeLeaveRows(auth.context, getUrl(req).searchParams.get("scope"));
+      return NextResponse.json({ leaveRequests: rows });
     }
 
-    const body = await req.json()
-    if (auth.context.isOwner) return jsonError("Organization owners do not need to request leave.", 400)
+    const body = await req.json();
+    if (auth.context.isOwner)
+      return jsonError("Organization owners do not need to request leave.", 400);
 
-    const kind = normalizedText(body.requestKind || (body.halfDayPeriod ? "half_day_request" : "full_day_leave"))
+    const kind = normalizedText(
+      body.requestKind || (body.halfDayPeriod ? "half_day_request" : "full_day_leave"),
+    );
     if (kind === "half_day_request") {
-      const requestDate = normalizedText(body.date)
-      const half = normalizedText(body.halfDayPeriod)
-      if (!requestDate || !["first_half", "second_half"].includes(half)) return jsonError("Date and half-day period are required.")
+      const requestDate = normalizedText(body.date);
+      const half = normalizedText(body.halfDayPeriod);
+      if (!requestDate || !["first_half", "second_half"].includes(half))
+        return jsonError("Date and half-day period are required.");
 
-      const { data, error } = await db().from("half_day_requests").insert({
+      const { data, error } = await db()
+        .from("half_day_requests")
+        .insert({
+          organization_id: auth.context.membership?.organization_id,
+          location_id: auth.context.membership?.location_id,
+          requester_membership_id: auth.context.membership?.id,
+          request_date: requestDate,
+          half,
+          reason: normalizedText(body.reason) || "Half-day request",
+          status: "pending",
+        })
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await notifyMembers(
+        auth.context,
+        await managerMembershipIds(auth.context.membership?.location_id),
+        {
+          title: "Half-day request",
+          message: `${auth.context.appUser?.full_name ?? "A team member"} requested a half-day.`,
+          sourceType: "half_day_request",
+          sourceId: data.id,
+          href: "/inbox",
+        },
+      );
+      return NextResponse.json(
+        {
+          leaveRequest: (await serializeLeaveRows(auth.context, null)).find(
+            (row) => row.id === data.id,
+          ),
+        },
+        { status: 201 },
+      );
+    }
+
+    const startDate = normalizedText(body.startDate);
+    const endDate = normalizedText(body.endDate || body.startDate);
+    const leaveType = normalizedText(body.leaveType || "casual");
+    if (!startDate || !endDate || !["sick", "casual"].includes(leaveType))
+      return jsonError("Valid leave type, start date, and end date are required.");
+    if (endDate < startDate) return jsonError("End date must be on or after the start date.");
+
+    const days = dateDiffDays(startDate, endDate);
+    const { data, error } = await db()
+      .from("leave_requests")
+      .insert({
         organization_id: auth.context.membership?.organization_id,
         location_id: auth.context.membership?.location_id,
         requester_membership_id: auth.context.membership?.id,
-        request_date: requestDate,
-        half,
-        reason: normalizedText(body.reason) || "Half-day request",
+        leave_type: leaveType,
+        start_date: startDate,
+        end_date: endDate,
+        requested_day_count: days,
+        reason: normalizedText(body.reason) || "Leave request",
         status: "pending",
-      }).select("*").single()
-      if (error) throw new Error(error.message)
-      await notifyMembers(auth.context, await managerMembershipIds(auth.context.membership?.location_id), { title: "Half-day request", message: `${auth.context.appUser?.full_name ?? "A team member"} requested a half-day.`, sourceType: "half_day_request", sourceId: data.id, href: "/inbox" })
-      return NextResponse.json({ leaveRequest: (await serializeLeaveRows(auth.context, null)).find((row) => row.id === data.id) }, { status: 201 })
-    }
-
-    const startDate = normalizedText(body.startDate)
-    const endDate = normalizedText(body.endDate || body.startDate)
-    const leaveType = normalizedText(body.leaveType || "casual")
-    if (!startDate || !endDate || !["sick", "casual"].includes(leaveType)) return jsonError("Valid leave type, start date, and end date are required.")
-    if (endDate < startDate) return jsonError("End date must be on or after the start date.")
-
-    const days = dateDiffDays(startDate, endDate)
-    const { data, error } = await db().from("leave_requests").insert({
-      organization_id: auth.context.membership?.organization_id,
-      location_id: auth.context.membership?.location_id,
-      requester_membership_id: auth.context.membership?.id,
-      leave_type: leaveType,
-      start_date: startDate,
-      end_date: endDate,
-      requested_day_count: days,
-      reason: normalizedText(body.reason) || "Leave request",
-      status: "pending",
-    }).select("*").single()
-    if (error) throw new Error(error.message)
-    await notifyMembers(auth.context, await managerMembershipIds(auth.context.membership?.location_id), { title: "Leave request", message: `${auth.context.appUser?.full_name ?? "A team member"} requested leave.`, sourceType: "leave_request", sourceId: data.id, href: "/inbox" })
-    return NextResponse.json({ leaveRequest: (await serializeLeaveRows(auth.context, null)).find((row) => row.id === data.id) }, { status: 201 })
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await notifyMembers(
+      auth.context,
+      await managerMembershipIds(auth.context.membership?.location_id),
+      {
+        title: "Leave request",
+        message: `${auth.context.appUser?.full_name ?? "A team member"} requested leave.`,
+        sourceType: "leave_request",
+        sourceId: data.id,
+        href: "/inbox",
+      },
+    );
+    return NextResponse.json(
+      {
+        leaveRequest: (await serializeLeaveRows(auth.context, null)).find(
+          (row) => row.id === data.id,
+        ),
+      },
+      { status: 201 },
+    );
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process leave request."), 500)
+    return jsonError(safeMessage(error, "Failed to process leave request."), 500);
   }
 }
 
 export async function handleLeaveRequestAction(req: Request, requestId: string) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const action = normalizedText(body.action)
-    const table = normalizedText(body.requestKind) === "half_day_request" ? "half_day_requests" : "leave_requests"
-    const idColumn = table === "half_day_requests" ? "requester_membership_id" : "requester_membership_id"
+    const body = await req.json().catch(() => ({}));
+    const action = normalizedText(body.action);
+    const table =
+      normalizedText(body.requestKind) === "half_day_request"
+        ? "half_day_requests"
+        : "leave_requests";
+    const idColumn =
+      table === "half_day_requests" ? "requester_membership_id" : "requester_membership_id";
 
-    const admin = db()
-    const { data: original, error: readError } = await admin.from(table).select("*").eq("id", requestId).maybeSingle()
-    if (readError) throw new Error(readError.message)
-    if (!original) return jsonError("Request not found.", 404)
+    const admin = db();
+    const { data: original, error: readError } = await admin
+      .from(table)
+      .select("*")
+      .eq("id", requestId)
+      .maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!original) return jsonError("Request not found.", 404);
     // Terminal-state guard: a settled request must not be re-transitioned by a replayed PATCH.
-    if ((action === "approve" || action === "reject") && original.status !== "pending") return jsonError("This request has already been reviewed.", 409)
+    if ((action === "approve" || action === "reject") && original.status !== "pending")
+      return jsonError("This request has already been reviewed.", 409);
 
-    const targetMembershipId = original[idColumn]
-    const { data: targetMembership, error: targetError } = await admin.from("memberships").select("*").eq("id", targetMembershipId).maybeSingle()
-    if (targetError) throw new Error(targetError.message)
-    if (!targetMembership || !canManageTarget(auth.context, targetMembership)) return jsonError("You do not have permission to review this request.", 403)
+    const targetMembershipId = original[idColumn];
+    const { data: targetMembership, error: targetError } = await admin
+      .from("memberships")
+      .select("*")
+      .eq("id", targetMembershipId)
+      .maybeSingle();
+    if (targetError) throw new Error(targetError.message);
+    if (!targetMembership || !canManageTarget(auth.context, targetMembership))
+      return jsonError("You do not have permission to review this request.", 403);
 
-    const now = new Date().toISOString()
-    const patch: AnyRecord = {}
+    const now = new Date().toISOString();
+    const patch: AnyRecord = {};
 
     if (action === "approve") {
-      patch.status = "approved"
-      patch.reviewed_by_membership_id = auth.context.membership?.id ?? null
-      patch.reviewed_at = now
-      patch.review_note = normalizedText(body.reviewNote) || null
+      patch.status = "approved";
+      patch.reviewed_by_membership_id = auth.context.membership?.id ?? null;
+      patch.reviewed_at = now;
+      patch.review_note = normalizedText(body.reviewNote) || null;
     } else if (action === "reject") {
-      patch.status = "rejected"
-      patch.reviewed_by_membership_id = auth.context.membership?.id ?? null
-      patch.reviewed_at = now
-      patch.rejection_note = normalizedText(body.rejectionNote ?? body.reviewNote ?? body.note) || "Rejected by manager."
+      patch.status = "rejected";
+      patch.reviewed_by_membership_id = auth.context.membership?.id ?? null;
+      patch.reviewed_at = now;
+      patch.rejection_note =
+        normalizedText(body.rejectionNote ?? body.reviewNote ?? body.note) ||
+        "Rejected by manager.";
     } else if (action === "cancel") {
-      patch.status = "cancelled"
-      patch.cancelled_by_membership_id = auth.context.membership?.id ?? null
-      patch.cancelled_at = now
-      patch.cancellation_note = normalizedText(body.cancellationNote ?? body.note) || null
+      patch.status = "cancelled";
+      patch.cancelled_by_membership_id = auth.context.membership?.id ?? null;
+      patch.cancelled_at = now;
+      patch.cancellation_note = normalizedText(body.cancellationNote ?? body.note) || null;
     } else {
-      return jsonError("Unsupported request action.", 400)
+      return jsonError("Unsupported request action.", 400);
     }
 
-    const { data, error } = await admin.from(table).update(patch).eq("id", requestId).select("*").single()
-    if (error) throw new Error(error.message)
-    await audit(auth.context, { action: `${table}.${patch.status}`, targetType: table, targetId: data.id, before: original, after: data, note: normalizedText(body.reviewNote ?? body.note) })
-    await markSourceNotificationsRead(table === "half_day_requests" ? "half_day_request" : "leave_request", data.id)
-    return NextResponse.json({ leaveRequest: data })
+    const { data, error } = await admin
+      .from(table)
+      .update(patch)
+      .eq("id", requestId)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await audit(auth.context, {
+      action: `${table}.${patch.status}`,
+      targetType: table,
+      targetId: data.id,
+      before: original,
+      after: data,
+      note: normalizedText(body.reviewNote ?? body.note),
+    });
+    await markSourceNotificationsRead(
+      table === "half_day_requests" ? "half_day_request" : "leave_request",
+      data.id,
+    );
+    return NextResponse.json({ leaveRequest: data });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to review request."), 500)
+    return jsonError(safeMessage(error, "Failed to review request."), 500);
   }
 }
 
-export function serializeTask(row: AnyRecord, assignee?: AnyRecord | null, assigner?: AnyRecord | null) {
+export function serializeTask(
+  row: AnyRecord,
+  assignee?: AnyRecord | null,
+  assigner?: AnyRecord | null,
+) {
   return {
     id: row.id,
     _id: row.id,
@@ -1549,107 +2156,207 @@ export function serializeTask(row: AnyRecord, assignee?: AnyRecord | null, assig
     archivedAt: row.archived_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-  }
+  };
 }
 
 // The composer submits a membership id when a member is picked; older/free-text callers
 // send `assignedToName`. Resolve to a membership id (unique active-member name match),
 // falling back to null (unassigned / whole team) for "Workspace team", blanks, or ambiguity.
-async function resolveAssigneeMembershipId(locationId: string | null | undefined, body: AnyRecord): Promise<string | null> {
-  const explicit = body.assignedToMembershipId ?? body.assignedTo
-  if (isUuid(explicit)) return explicit
-  const name = normalizedText(body.assignedToName)
-  if (!name || name.toLowerCase() === "workspace team") return null
-  const members = await getMembershipsForLocation(locationId, ["active"])
-  const matches = members.filter((m: AnyRecord) => String(m.name ?? "").trim().toLowerCase() === name.toLowerCase())
-  return matches.length === 1 ? matches[0].id : null
+async function resolveAssigneeMembershipId(
+  locationId: string | null | undefined,
+  body: AnyRecord,
+): Promise<string | null> {
+  const explicit = body.assignedToMembershipId ?? body.assignedTo;
+  if (isUuid(explicit)) return explicit;
+  const name = normalizedText(body.assignedToName);
+  if (!name || name.toLowerCase() === "workspace team") return null;
+  const members = await getMembershipsForLocation(locationId, ["active"]);
+  const matches = members.filter(
+    (m: AnyRecord) =>
+      String(m.name ?? "")
+        .trim()
+        .toLowerCase() === name.toLowerCase(),
+  );
+  return matches.length === 1 ? matches[0].id : null;
 }
 
 export async function handleTasks(req: NextRequest) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     if (req.method === "GET") {
       // The taskboard requests ?status=archived for the history tab
-      const archived = getUrl(req).searchParams.get("status") === "archived"
-      let query = admin.from("tasks").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false })
-      query = archived ? query.not("archived_at", "is", null) : query.is("archived_at", null)
-      if (!auth.context.isManager) query = query.eq("assigned_to_membership_id", auth.context.membership?.id)
-      const { data, error } = await query
-      if (error) throw new Error(error.message)
-      const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
-      const map = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
-      return NextResponse.json({ tasks: (data ?? []).map((row: AnyRecord) => serializeTask(row, map.get(row.assigned_to_membership_id), map.get(row.assigned_by_membership_id))) })
+      const archived = getUrl(req).searchParams.get("status") === "archived";
+      let query = admin
+        .from("tasks")
+        .select("*")
+        .eq("location_id", auth.context.membership?.location_id)
+        .order("created_at", { ascending: false });
+      query = archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
+      if (!auth.context.isManager)
+        query = query.eq("assigned_to_membership_id", auth.context.membership?.id);
+      const { data, error } = await query;
+      if (error) throw new Error(error.message);
+      const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, [
+        "active",
+        "deactivated",
+      ]);
+      const map = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
+      return NextResponse.json({
+        tasks: (data ?? []).map((row: AnyRecord) =>
+          serializeTask(
+            row,
+            map.get(row.assigned_to_membership_id),
+            map.get(row.assigned_by_membership_id),
+          ),
+        ),
+      });
     }
 
-    if (!auth.context.isManager) return jsonError("Only managers can create tasks.", 403)
-    const body = await req.json()
-    const title = normalizedText(body.title)
-    if (!title) return jsonError("Task title is required.")
-    const { data, error } = await admin.from("tasks").insert({
-      organization_id: auth.context.membership?.organization_id,
-      location_id: auth.context.membership?.location_id,
-      title,
-      description: normalizedText(body.description) || null,
-      status: normalizeTaskStatus(body.status),
-      priority: normalizedText(body.priority) || "medium",
-      deadline: normalizedText(body.deadline) || null,
-      assigned_to_membership_id: await resolveAssigneeMembershipId(auth.context.membership?.location_id, body),
-      assigned_by_membership_id: auth.context.membership?.id,
-    }).select("*").single()
-    if (error) throw new Error(error.message)
-    await audit(auth.context, { action: "task.created", targetType: "task", targetId: data.id, after: data })
-    const members = await getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
-    const map = new Map<string, AnyRecord>(members.map((m: AnyRecord) => [m.id, m]))
-    return NextResponse.json({ task: serializeTask(data, map.get(data.assigned_to_membership_id), map.get(data.assigned_by_membership_id)) }, { status: 201 })
+    if (!auth.context.isManager) return jsonError("Only managers can create tasks.", 403);
+    const body = await req.json();
+    const title = normalizedText(body.title);
+    if (!title) return jsonError("Task title is required.");
+    const { data, error } = await admin
+      .from("tasks")
+      .insert({
+        organization_id: auth.context.membership?.organization_id,
+        location_id: auth.context.membership?.location_id,
+        title,
+        description: normalizedText(body.description) || null,
+        status: normalizeTaskStatus(body.status),
+        priority: normalizedText(body.priority) || "medium",
+        deadline: normalizedText(body.deadline) || null,
+        assigned_to_membership_id: await resolveAssigneeMembershipId(
+          auth.context.membership?.location_id,
+          body,
+        ),
+        assigned_by_membership_id: auth.context.membership?.id,
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await audit(auth.context, {
+      action: "task.created",
+      targetType: "task",
+      targetId: data.id,
+      after: data,
+    });
+    const members = await getMembershipsForLocation(auth.context.membership?.location_id, [
+      "active",
+      "deactivated",
+    ]);
+    const map = new Map<string, AnyRecord>(members.map((m: AnyRecord) => [m.id, m]));
+    return NextResponse.json(
+      {
+        task: serializeTask(
+          data,
+          map.get(data.assigned_to_membership_id),
+          map.get(data.assigned_by_membership_id),
+        ),
+      },
+      { status: 201 },
+    );
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process task."), 500)
+    return jsonError(safeMessage(error, "Failed to process task."), 500);
   }
 }
 
 export async function handleTaskById(req: Request, taskId: string) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     // Scope the lookup to the caller's tenant so a foreign task id 404s instead of
     // being editable cross-org (the admin client bypasses RLS). Superadmins act
     // platform-wide and have no membership/location, so they skip the scope.
-    let taskQuery = admin.from("tasks").select("*").eq("id", taskId)
-    if (!auth.context.isSuperadmin) taskQuery = taskQuery.eq("location_id", auth.context.membership?.location_id)
-    const { data: original, error: readError } = await taskQuery.maybeSingle()
-    if (readError) throw new Error(readError.message)
-    if (!original) return jsonError("Task not found.", 404)
-    if (!auth.context.isManager && original.assigned_to_membership_id !== auth.context.membership?.id) return jsonError("You cannot update this task.", 403)
+    let taskQuery = admin.from("tasks").select("*").eq("id", taskId);
+    if (!auth.context.isSuperadmin)
+      taskQuery = taskQuery.eq("location_id", auth.context.membership?.location_id);
+    const { data: original, error: readError } = await taskQuery.maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!original) return jsonError("Task not found.", 404);
+    if (
+      !auth.context.isManager &&
+      original.assigned_to_membership_id !== auth.context.membership?.id
+    )
+      return jsonError("You cannot update this task.", 403);
 
     if (req.method === "DELETE") {
-      if (!auth.context.isManager) return jsonError("Only managers can archive tasks.", 403)
-      const { data, error } = await admin.from("tasks").update({ archived_at: new Date().toISOString(), archived_by_membership_id: auth.context.membership?.id }).eq("id", taskId).select("*").single()
-      if (error) throw new Error(error.message)
-      await audit(auth.context, { action: "task.archived", targetType: "task", targetId: data.id, before: original, after: data })
-      return NextResponse.json({ task: serializeTask(data) })
+      if (!auth.context.isManager) return jsonError("Only managers can archive tasks.", 403);
+      const { data, error } = await admin
+        .from("tasks")
+        .update({
+          archived_at: new Date().toISOString(),
+          archived_by_membership_id: auth.context.membership?.id,
+        })
+        .eq("id", taskId)
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await audit(auth.context, {
+        action: "task.archived",
+        targetType: "task",
+        targetId: data.id,
+        before: original,
+        after: data,
+      });
+      return NextResponse.json({ task: serializeTask(data) });
     }
 
-    const body = await req.json()
-    const patch: AnyRecord = {}
-    if (body.title !== undefined && auth.context.isManager) patch.title = normalizedText(body.title)
-    if (body.description !== undefined && auth.context.isManager) patch.description = normalizedText(body.description) || null
-    if (body.priority !== undefined && auth.context.isManager) patch.priority = normalizedText(body.priority)
-    if (body.deadline !== undefined && auth.context.isManager) patch.deadline = normalizedText(body.deadline) || null
-    if ((body.assignedToMembershipId !== undefined || body.assignedToName !== undefined || body.assignedTo !== undefined) && auth.context.isManager) patch.assigned_to_membership_id = await resolveAssigneeMembershipId(auth.context.membership?.location_id, body)
-    if (body.status !== undefined) patch.status = normalizeTaskStatus(body.status)
+    const body = await req.json();
+    const patch: AnyRecord = {};
+    if (body.title !== undefined && auth.context.isManager)
+      patch.title = normalizedText(body.title);
+    if (body.description !== undefined && auth.context.isManager)
+      patch.description = normalizedText(body.description) || null;
+    if (body.priority !== undefined && auth.context.isManager)
+      patch.priority = normalizedText(body.priority);
+    if (body.deadline !== undefined && auth.context.isManager)
+      patch.deadline = normalizedText(body.deadline) || null;
+    if (
+      (body.assignedToMembershipId !== undefined ||
+        body.assignedToName !== undefined ||
+        body.assignedTo !== undefined) &&
+      auth.context.isManager
+    )
+      patch.assigned_to_membership_id = await resolveAssigneeMembershipId(
+        auth.context.membership?.location_id,
+        body,
+      );
+    if (body.status !== undefined) patch.status = normalizeTaskStatus(body.status);
 
-    const { data, error } = await admin.from("tasks").update(patch).eq("id", taskId).select("*").single()
-    if (error) throw new Error(error.message)
-    await audit(auth.context, { action: "task.updated", targetType: "task", targetId: data.id, before: original, after: data })
-    const members = await getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
-    const map = new Map<string, AnyRecord>(members.map((m: AnyRecord) => [m.id, m]))
-    return NextResponse.json({ task: serializeTask(data, map.get(data.assigned_to_membership_id), map.get(data.assigned_by_membership_id)) })
+    const { data, error } = await admin
+      .from("tasks")
+      .update(patch)
+      .eq("id", taskId)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await audit(auth.context, {
+      action: "task.updated",
+      targetType: "task",
+      targetId: data.id,
+      before: original,
+      after: data,
+    });
+    const members = await getMembershipsForLocation(auth.context.membership?.location_id, [
+      "active",
+      "deactivated",
+    ]);
+    const map = new Map<string, AnyRecord>(members.map((m: AnyRecord) => [m.id, m]));
+    return NextResponse.json({
+      task: serializeTask(
+        data,
+        map.get(data.assigned_to_membership_id),
+        map.get(data.assigned_by_membership_id),
+      ),
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to update task."), 500)
+    return jsonError(safeMessage(error, "Failed to update task."), 500);
   }
 }
 
@@ -1669,92 +2376,137 @@ export function serializeMeeting(row: AnyRecord) {
     cancelledAt: row.cancelled_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-  }
+  };
 }
 
 export async function handleMeetings(req: NextRequest) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     if (req.method === "GET") {
-      const { data, error } = await admin.from("meetings").select("*").eq("location_id", auth.context.membership?.location_id).order("meeting_date", { ascending: false }).limit(250)
-      if (error) throw new Error(error.message)
-      return NextResponse.json({ meetings: (data ?? []).map(serializeMeeting) })
+      const { data, error } = await admin
+        .from("meetings")
+        .select("*")
+        .eq("location_id", auth.context.membership?.location_id)
+        .order("meeting_date", { ascending: false })
+        .limit(250);
+      if (error) throw new Error(error.message);
+      return NextResponse.json({ meetings: (data ?? []).map(serializeMeeting) });
     }
 
-    if (!auth.context.isManager) return jsonError("Only managers can create meetings.", 403)
-    const body = await req.json()
-    const title = normalizedText(body.title)
-    const meetingDate = normalizedText(body.date ?? body.meetingDate)
-    const startTime = normalizedText(body.startTime)
-    const endTime = normalizedText(body.endTime)
-    if (!title || !meetingDate || !startTime || !endTime) return jsonError("Title, date, start time, and end time are required.")
+    if (!auth.context.isManager) return jsonError("Only managers can create meetings.", 403);
+    const body = await req.json();
+    const title = normalizedText(body.title);
+    const meetingDate = normalizedText(body.date ?? body.meetingDate);
+    const startTime = normalizedText(body.startTime);
+    const endTime = normalizedText(body.endTime);
+    if (!title || !meetingDate || !startTime || !endTime)
+      return jsonError("Title, date, start time, and end time are required.");
 
-    const { data, error } = await admin.from("meetings").insert({
-      organization_id: auth.context.membership?.organization_id,
-      location_id: auth.context.membership?.location_id,
-      created_by_membership_id: auth.context.membership?.id,
-      title,
-      meeting_date: meetingDate,
-      start_time: startTime,
-      end_time: endTime,
-      description: normalizedText(body.description) || null,
-      meeting_link: normalizedText(body.meetingLink) || null,
-      status: "scheduled",
-    }).select("*").single()
-    if (error) throw new Error(error.message)
-    await audit(auth.context, { action: "meeting.created", targetType: "meeting", targetId: data.id, after: data })
-    return NextResponse.json({ meeting: serializeMeeting(data) }, { status: 201 })
+    const { data, error } = await admin
+      .from("meetings")
+      .insert({
+        organization_id: auth.context.membership?.organization_id,
+        location_id: auth.context.membership?.location_id,
+        created_by_membership_id: auth.context.membership?.id,
+        title,
+        meeting_date: meetingDate,
+        start_time: startTime,
+        end_time: endTime,
+        description: normalizedText(body.description) || null,
+        meeting_link: normalizedText(body.meetingLink) || null,
+        status: "scheduled",
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await audit(auth.context, {
+      action: "meeting.created",
+      targetType: "meeting",
+      targetId: data.id,
+      after: data,
+    });
+    return NextResponse.json({ meeting: serializeMeeting(data) }, { status: 201 });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process meeting."), 500)
+    return jsonError(safeMessage(error, "Failed to process meeting."), 500);
   }
 }
 
 export async function handleMeetingById(req: Request, meetingId: string) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     // Tenant-scope the lookup (admin client bypasses RLS); superadmins skip it.
-    let meetingQuery = admin.from("meetings").select("*").eq("id", meetingId)
-    if (!auth.context.isSuperadmin) meetingQuery = meetingQuery.eq("location_id", auth.context.membership?.location_id)
-    const { data: original, error: readError } = await meetingQuery.maybeSingle()
-    if (readError) throw new Error(readError.message)
-    if (!original) return jsonError("Meeting not found.", 404)
+    let meetingQuery = admin.from("meetings").select("*").eq("id", meetingId);
+    if (!auth.context.isSuperadmin)
+      meetingQuery = meetingQuery.eq("location_id", auth.context.membership?.location_id);
+    const { data: original, error: readError } = await meetingQuery.maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!original) return jsonError("Meeting not found.", 404);
 
     if (req.method === "DELETE") {
-      const { data, error } = await admin.from("meetings").update({ status: "cancelled", cancelled_at: new Date().toISOString(), cancelled_by_membership_id: auth.context.membership?.id, cancellation_note: "Cancelled by manager." }).eq("id", meetingId).select("*").single()
-      if (error) throw new Error(error.message)
-      await audit(auth.context, { action: "meeting.cancelled", targetType: "meeting", targetId: data.id, before: original, after: data })
-      return NextResponse.json({ meeting: serializeMeeting(data) })
+      const { data, error } = await admin
+        .from("meetings")
+        .update({
+          status: "cancelled",
+          cancelled_at: new Date().toISOString(),
+          cancelled_by_membership_id: auth.context.membership?.id,
+          cancellation_note: "Cancelled by manager.",
+        })
+        .eq("id", meetingId)
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await audit(auth.context, {
+        action: "meeting.cancelled",
+        targetType: "meeting",
+        targetId: data.id,
+        before: original,
+        after: data,
+      });
+      return NextResponse.json({ meeting: serializeMeeting(data) });
     }
 
-    const body = await req.json()
-    const patch: AnyRecord = {}
+    const body = await req.json();
+    const patch: AnyRecord = {};
     if (body.title !== undefined) {
-      const title = normalizedText(body.title)
-      if (!title) return jsonError("Meeting title cannot be empty.")
-      patch.title = title
+      const title = normalizedText(body.title);
+      if (!title) return jsonError("Meeting title cannot be empty.");
+      patch.title = title;
     }
     if (body.date !== undefined || body.meetingDate !== undefined) {
-      const meetingDate = normalizedText(body.date ?? body.meetingDate)
-      if (!meetingDate) return jsonError("Meeting date cannot be empty.")
-      patch.meeting_date = meetingDate
+      const meetingDate = normalizedText(body.date ?? body.meetingDate);
+      if (!meetingDate) return jsonError("Meeting date cannot be empty.");
+      patch.meeting_date = meetingDate;
     }
-    if (body.startTime !== undefined) patch.start_time = normalizedText(body.startTime)
-    if (body.endTime !== undefined) patch.end_time = normalizedText(body.endTime)
-    if (body.description !== undefined) patch.description = normalizedText(body.description) || null
-    if (body.meetingLink !== undefined) patch.meeting_link = normalizedText(body.meetingLink) || null
+    if (body.startTime !== undefined) patch.start_time = normalizedText(body.startTime);
+    if (body.endTime !== undefined) patch.end_time = normalizedText(body.endTime);
+    if (body.description !== undefined)
+      patch.description = normalizedText(body.description) || null;
+    if (body.meetingLink !== undefined)
+      patch.meeting_link = normalizedText(body.meetingLink) || null;
 
-    const { data, error } = await admin.from("meetings").update(patch).eq("id", meetingId).select("*").single()
-    if (error) throw new Error(error.message)
-    await audit(auth.context, { action: "meeting.updated", targetType: "meeting", targetId: data.id, before: original, after: data })
-    return NextResponse.json({ meeting: serializeMeeting(data) })
+    const { data, error } = await admin
+      .from("meetings")
+      .update(patch)
+      .eq("id", meetingId)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await audit(auth.context, {
+      action: "meeting.updated",
+      targetType: "meeting",
+      targetId: data.id,
+      before: original,
+      after: data,
+    });
+    return NextResponse.json({ meeting: serializeMeeting(data) });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to update meeting."), 500)
+    return jsonError(safeMessage(error, "Failed to update meeting."), 500);
   }
 }
 
@@ -1772,107 +2524,162 @@ export function serializeAnnouncement(row: AnyRecord) {
     archivedAt: row.archived_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-  }
+  };
 }
 
 export async function handleNotices(req: NextRequest) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     if (req.method === "GET") {
-      let query = admin.from("announcements").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
-      if (!auth.context.isManager) query = query.is("archived_at", null)
-      const { data, error } = await query
-      if (error) throw new Error(error.message)
+      let query = admin
+        .from("announcements")
+        .select("*")
+        .eq("location_id", auth.context.membership?.location_id)
+        .order("created_at", { ascending: false })
+        .limit(250);
+      if (!auth.context.isManager) query = query.is("archived_at", null);
+      const { data, error } = await query;
+      if (error) throw new Error(error.message);
       // Enforce department targeting on read: a "department" notice only reaches members of
       // that department (managers see everything). Filter in JS to avoid PostgREST .or() injection.
-      let rows = (data ?? []) as AnyRecord[]
+      let rows = (data ?? []) as AnyRecord[];
       if (!auth.context.isManager) {
-        const dept = normalizedText(auth.context.membership?.department)
-        rows = rows.filter((row) => row.audience !== "department" || (dept && normalizedText(row.department) === dept))
+        const dept = normalizedText(auth.context.membership?.department);
+        rows = rows.filter(
+          (row) =>
+            row.audience !== "department" || (dept && normalizedText(row.department) === dept),
+        );
       }
-      return NextResponse.json({ notices: rows.map(serializeAnnouncement), announcements: rows.map(serializeAnnouncement) })
+      return NextResponse.json({
+        notices: rows.map(serializeAnnouncement),
+        announcements: rows.map(serializeAnnouncement),
+      });
     }
 
-    if (!auth.context.isManager) return jsonError("Only managers can create announcements.", 403)
-    const body = await req.json()
-    const title = normalizedText(body.title)
-    const content = normalizedText(body.content)
-    const audience = normalizedText(body.audience) || "all"
-    if (!title || !content) return jsonError("Title and content are required.")
+    if (!auth.context.isManager) return jsonError("Only managers can create announcements.", 403);
+    const body = await req.json();
+    const title = normalizedText(body.title);
+    const content = normalizedText(body.content);
+    const audience = normalizedText(body.audience) || "all";
+    if (!title || !content) return jsonError("Title and content are required.");
 
-    const { data, error } = await admin.from("announcements").insert({
-      organization_id: auth.context.membership?.organization_id,
-      location_id: auth.context.membership?.location_id,
-      created_by_membership_id: auth.context.membership?.id,
-      title,
-      content,
-      audience,
-      department: audience === "department" ? normalizedText(body.department) : null,
-      is_pinned: Boolean(body.isPinned),
-      expires_at: normalizedText(body.expiresAt) || null,
-    }).select("*").single()
-    if (error) throw new Error(error.message)
-    await audit(auth.context, { action: "announcement.created", targetType: "announcement", targetId: data.id, after: data })
-    return NextResponse.json({ notice: serializeAnnouncement(data), announcement: serializeAnnouncement(data) }, { status: 201 })
+    const { data, error } = await admin
+      .from("announcements")
+      .insert({
+        organization_id: auth.context.membership?.organization_id,
+        location_id: auth.context.membership?.location_id,
+        created_by_membership_id: auth.context.membership?.id,
+        title,
+        content,
+        audience,
+        department: audience === "department" ? normalizedText(body.department) : null,
+        is_pinned: Boolean(body.isPinned),
+        expires_at: normalizedText(body.expiresAt) || null,
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await audit(auth.context, {
+      action: "announcement.created",
+      targetType: "announcement",
+      targetId: data.id,
+      after: data,
+    });
+    return NextResponse.json(
+      { notice: serializeAnnouncement(data), announcement: serializeAnnouncement(data) },
+      { status: 201 },
+    );
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process announcement."), 500)
+    return jsonError(safeMessage(error, "Failed to process announcement."), 500);
   }
 }
 
 export async function handleNoticeById(req: Request, noticeId: string) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     // Tenant-scope the lookup (admin client bypasses RLS); superadmins skip it.
-    let noticeQuery = admin.from("announcements").select("*").eq("id", noticeId)
-    if (!auth.context.isSuperadmin) noticeQuery = noticeQuery.eq("location_id", auth.context.membership?.location_id)
-    const { data: original, error: readError } = await noticeQuery.maybeSingle()
-    if (readError) throw new Error(readError.message)
-    if (!original) return jsonError("Announcement not found.", 404)
+    let noticeQuery = admin.from("announcements").select("*").eq("id", noticeId);
+    if (!auth.context.isSuperadmin)
+      noticeQuery = noticeQuery.eq("location_id", auth.context.membership?.location_id);
+    const { data: original, error: readError } = await noticeQuery.maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!original) return jsonError("Announcement not found.", 404);
 
     if (req.method === "DELETE") {
-      const { data, error } = await admin.from("announcements").update({ archived_at: new Date().toISOString(), archived_by_membership_id: auth.context.membership?.id }).eq("id", noticeId).select("*").single()
-      if (error) throw new Error(error.message)
-      await audit(auth.context, { action: "announcement.archived", targetType: "announcement", targetId: data.id, before: original, after: data })
-      return NextResponse.json({ notice: serializeAnnouncement(data), announcement: serializeAnnouncement(data) })
+      const { data, error } = await admin
+        .from("announcements")
+        .update({
+          archived_at: new Date().toISOString(),
+          archived_by_membership_id: auth.context.membership?.id,
+        })
+        .eq("id", noticeId)
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await audit(auth.context, {
+        action: "announcement.archived",
+        targetType: "announcement",
+        targetId: data.id,
+        before: original,
+        after: data,
+      });
+      return NextResponse.json({
+        notice: serializeAnnouncement(data),
+        announcement: serializeAnnouncement(data),
+      });
     }
 
-    const body = await req.json()
-    const patch: AnyRecord = {}
+    const body = await req.json();
+    const patch: AnyRecord = {};
     if (body.title !== undefined) {
-      const title = normalizedText(body.title)
-      if (!title) return jsonError("Announcement title cannot be empty.")
-      patch.title = title
+      const title = normalizedText(body.title);
+      if (!title) return jsonError("Announcement title cannot be empty.");
+      patch.title = title;
     }
     if (body.content !== undefined) {
-      const content = normalizedText(body.content)
-      if (!content) return jsonError("Announcement content cannot be empty.")
-      patch.content = content
+      const content = normalizedText(body.content);
+      if (!content) return jsonError("Announcement content cannot be empty.");
+      patch.content = content;
     }
-    if (body.audience !== undefined) patch.audience = normalizedText(body.audience)
-    if (body.department !== undefined) patch.department = normalizedText(body.department) || null
-    if (body.isPinned !== undefined) patch.is_pinned = Boolean(body.isPinned)
-    if (body.expiresAt !== undefined) patch.expires_at = normalizedText(body.expiresAt) || null
+    if (body.audience !== undefined) patch.audience = normalizedText(body.audience);
+    if (body.department !== undefined) patch.department = normalizedText(body.department) || null;
+    if (body.isPinned !== undefined) patch.is_pinned = Boolean(body.isPinned);
+    if (body.expiresAt !== undefined) patch.expires_at = normalizedText(body.expiresAt) || null;
     if (body.archived === true) {
-      patch.archived_at = new Date().toISOString()
-      patch.archived_by_membership_id = auth.context.membership?.id
+      patch.archived_at = new Date().toISOString();
+      patch.archived_by_membership_id = auth.context.membership?.id;
     }
 
-    const { data, error } = await admin.from("announcements").update(patch).eq("id", noticeId).select("*").single()
-    if (error) throw new Error(error.message)
-    await audit(auth.context, { action: "announcement.updated", targetType: "announcement", targetId: data.id, before: original, after: data })
-    return NextResponse.json({ notice: serializeAnnouncement(data), announcement: serializeAnnouncement(data) })
+    const { data, error } = await admin
+      .from("announcements")
+      .update(patch)
+      .eq("id", noticeId)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await audit(auth.context, {
+      action: "announcement.updated",
+      targetType: "announcement",
+      targetId: data.id,
+      before: original,
+      after: data,
+    });
+    return NextResponse.json({
+      notice: serializeAnnouncement(data),
+      announcement: serializeAnnouncement(data),
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to update announcement."), 500)
+    return jsonError(safeMessage(error, "Failed to update announcement."), 500);
   }
 }
 
-export const handleAnnouncements = handleNotices
+export const handleAnnouncements = handleNotices;
 
 function complaintUiCategory(value: unknown) {
   const category = normalizedText(value);
@@ -1887,7 +2694,9 @@ function complaintUiCategory(value: unknown) {
 }
 
 export function serializeComplaint(row: AnyRecord, reporter?: AnyRecord | null) {
-  const reporterName = row.is_anonymous ? "Anonymous" : reporter?.name ?? reporter?.full_name ?? "Workspace user";
+  const reporterName = row.is_anonymous
+    ? "Anonymous"
+    : (reporter?.name ?? reporter?.full_name ?? "Workspace user");
   return {
     id: row.id,
     _id: row.id,
@@ -1903,173 +2712,297 @@ export function serializeComplaint(row: AnyRecord, reporter?: AnyRecord | null) 
     createdAt: row.created_at ?? new Date().toISOString(),
     updatedAt: row.updated_at ?? row.created_at ?? new Date().toISOString(),
     resolutionNote: row.resolution_note ?? null,
-  }
+  };
 }
 
 export async function handleComplaints(req: Request) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     if (req.method === "GET") {
-      let query = admin.from("complaints").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
-      if (!auth.context.isManager) query = query.eq("created_by_membership_id", auth.context.membership?.id)
-      const { data, error } = await query
-      if (error) throw new Error(error.message)
-      const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"])
-      const map = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
-      return NextResponse.json({ complaints: (data ?? []).map((row: AnyRecord) => serializeComplaint(row, map.get(row.created_by_membership_id))) })
+      let query = admin
+        .from("complaints")
+        .select("*")
+        .eq("location_id", auth.context.membership?.location_id)
+        .order("created_at", { ascending: false })
+        .limit(250);
+      if (!auth.context.isManager)
+        query = query.eq("created_by_membership_id", auth.context.membership?.id);
+      const { data, error } = await query;
+      if (error) throw new Error(error.message);
+      const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, [
+        "active",
+        "deactivated",
+      ]);
+      const map = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
+      return NextResponse.json({
+        complaints: (data ?? []).map((row: AnyRecord) =>
+          serializeComplaint(row, map.get(row.created_by_membership_id)),
+        ),
+      });
     }
 
     if (req.method === "POST") {
-      const body = await req.json()
-      const title = normalizedText(body.title)
-      const description = normalizedText(body.description)
-      if (!title || !description) return jsonError("Title and description are required.")
+      const body = await req.json();
+      const title = normalizedText(body.title);
+      const description = normalizedText(body.description);
+      if (!title || !description) return jsonError("Title and description are required.");
 
-      const { data, error } = await admin.from("complaints").insert({
-        organization_id: auth.context.membership?.organization_id,
-        location_id: auth.context.membership?.location_id,
-        created_by_membership_id: auth.context.membership?.id,
-        title,
-        description,
-        category: normalizeComplaintCategory(body.category),
-        is_anonymous: Boolean(body.isAnonymous),
-        status: "new",
-      }).select("*").single()
-      if (error) throw new Error(error.message)
-      await notifyMembers(auth.context, await managerMembershipIds(auth.context.membership?.location_id), { title: "New complaint", message: "A complaint needs review.", sourceType: "complaint", sourceId: data.id, href: "/inbox" })
-      return NextResponse.json({ complaint: serializeComplaint(data, serializeMembership(auth.context.membership, auth.context.appUser)) }, { status: 201 })
+      const { data, error } = await admin
+        .from("complaints")
+        .insert({
+          organization_id: auth.context.membership?.organization_id,
+          location_id: auth.context.membership?.location_id,
+          created_by_membership_id: auth.context.membership?.id,
+          title,
+          description,
+          category: normalizeComplaintCategory(body.category),
+          is_anonymous: Boolean(body.isAnonymous),
+          status: "new",
+        })
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await notifyMembers(
+        auth.context,
+        await managerMembershipIds(auth.context.membership?.location_id),
+        {
+          title: "New complaint",
+          message: "A complaint needs review.",
+          sourceType: "complaint",
+          sourceId: data.id,
+          href: "/inbox",
+        },
+      );
+      return NextResponse.json(
+        {
+          complaint: serializeComplaint(
+            data,
+            serializeMembership(auth.context.membership, auth.context.appUser),
+          ),
+        },
+        { status: 201 },
+      );
     }
 
     if (req.method === "PATCH") {
-      if (!auth.context.isManager) return jsonError("Only managers can review complaints.", 403)
-      const body = await req.json()
-      const complaintId = normalizedText(body.complaintId ?? body.id)
-      const status = normalizedText(body.status)
-      if (!complaintId || !["reviewing", "resolved"].includes(status)) return jsonError("Complaint id and valid status are required.")
+      if (!auth.context.isManager) return jsonError("Only managers can review complaints.", 403);
+      const body = await req.json();
+      const complaintId = normalizedText(body.complaintId ?? body.id);
+      const status = normalizedText(body.status);
+      if (!complaintId || !["reviewing", "resolved"].includes(status))
+        return jsonError("Complaint id and valid status are required.");
       // Tenant-scope: admin client bypasses RLS, so confirm the complaint belongs to the
       // reviewer's location before mutating (superadmins act platform-wide).
-      let scopeQuery = admin.from("complaints").select("id").eq("id", complaintId)
-      if (!auth.context.isSuperadmin) scopeQuery = scopeQuery.eq("location_id", auth.context.membership?.location_id)
-      const { data: scoped, error: scopeError } = await scopeQuery.maybeSingle()
-      if (scopeError) throw new Error(scopeError.message)
-      if (!scoped) return jsonError("Complaint not found.", 404)
-      const patch: AnyRecord = { status, reviewed_by_membership_id: auth.context.membership?.id, reviewed_at: new Date().toISOString() }
+      let scopeQuery = admin.from("complaints").select("id").eq("id", complaintId);
+      if (!auth.context.isSuperadmin)
+        scopeQuery = scopeQuery.eq("location_id", auth.context.membership?.location_id);
+      const { data: scoped, error: scopeError } = await scopeQuery.maybeSingle();
+      if (scopeError) throw new Error(scopeError.message);
+      if (!scoped) return jsonError("Complaint not found.", 404);
+      const patch: AnyRecord = {
+        status,
+        reviewed_by_membership_id: auth.context.membership?.id,
+        reviewed_at: new Date().toISOString(),
+      };
       if (status === "resolved") {
-        patch.resolved_at = new Date().toISOString()
-        patch.resolution_note = normalizedText(body.resolutionNote ?? body.note) || null
+        patch.resolved_at = new Date().toISOString();
+        patch.resolution_note = normalizedText(body.resolutionNote ?? body.note) || null;
       }
-      const { data, error } = await admin.from("complaints").update(patch).eq("id", complaintId).select("*").single()
-      if (error) throw new Error(error.message)
-      await audit(auth.context, { action: "complaint.updated", targetType: "complaint", targetId: data.id, after: data })
-      await markSourceNotificationsRead("complaint", data.id)
-      return NextResponse.json({ complaint: serializeComplaint(data) })
+      const { data, error } = await admin
+        .from("complaints")
+        .update(patch)
+        .eq("id", complaintId)
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await audit(auth.context, {
+        action: "complaint.updated",
+        targetType: "complaint",
+        targetId: data.id,
+        after: data,
+      });
+      await markSourceNotificationsRead("complaint", data.id);
+      return NextResponse.json({ complaint: serializeComplaint(data) });
     }
 
-    return jsonError("Unsupported method.", 405)
+    return jsonError("Unsupported method.", 405);
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process complaint."), 500)
+    return jsonError(safeMessage(error, "Failed to process complaint."), 500);
   }
 }
 
 export function serializeHoliday(row: AnyRecord) {
-  return { id: row.id, _id: row.id, date: row.holiday_date, title: row.title, note: row.note ?? "", isActive: row.is_active, createdAt: row.created_at }
+  return {
+    id: row.id,
+    _id: row.id,
+    date: row.holiday_date,
+    title: row.title,
+    note: row.note ?? "",
+    isActive: row.is_active,
+    createdAt: row.created_at,
+  };
 }
 
 export function serializeHolidayRequest(row: AnyRecord) {
-  return { id: row.id, _id: row.id, action: row.action, status: row.status, date: row.requested_date, title: row.requested_title, note: row.requested_note ?? "", holidayId: row.holiday_id, createdAt: row.created_at }
+  return {
+    id: row.id,
+    _id: row.id,
+    action: row.action,
+    status: row.status,
+    date: row.requested_date,
+    title: row.requested_title,
+    note: row.requested_note ?? "",
+    holidayId: row.holiday_id,
+    createdAt: row.created_at,
+  };
 }
 
 export async function handleOfficeHolidays(req: NextRequest) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     if (req.method === "GET") {
       const { data, error } = await admin
         .from("office_holidays")
         .select("*")
         .eq("location_id", auth.context.membership?.location_id)
         .eq("is_active", true)
-        .order("holiday_date", { ascending: true })
-      if (error) throw new Error(error.message)
-      return NextResponse.json({ holidays: (data ?? []).map(serializeHoliday) })
+        .order("holiday_date", { ascending: true });
+      if (error) throw new Error(error.message);
+      return NextResponse.json({ holidays: (data ?? []).map(serializeHoliday) });
     }
 
-    if (!auth.context.isManager) return jsonError("Only managers can create holiday requests.", 403)
-    const body = await req.json()
-    const date = normalizedText(body.date ?? body.holidayDate)
-    const title = normalizedText(body.title)
-    if (!date || !title) return jsonError("Holiday date and title are required.")
+    if (!auth.context.isManager)
+      return jsonError("Only managers can create holiday requests.", 403);
+    const body = await req.json();
+    const date = normalizedText(body.date ?? body.holidayDate);
+    const title = normalizedText(body.title);
+    if (!date || !title) return jsonError("Holiday date and title are required.");
 
     if (isOwner(auth.context)) {
-      const { data, error } = await admin.from("office_holidays").insert({
-        organization_id: auth.context.membership?.organization_id,
-        location_id: auth.context.membership?.location_id,
-        holiday_date: date,
-        title,
-        note: normalizedText(body.note) || null,
-        created_by_membership_id: auth.context.membership?.id,
-        approved_by_membership_id: auth.context.membership?.id,
-        approved_at: new Date().toISOString(),
-        is_active: true,
-      }).select("*").single()
-      if (error) throw new Error(error.message)
-      await audit(auth.context, { action: "holiday.created", targetType: "office_holiday", targetId: data.id, after: data })
-      return NextResponse.json({ holiday: serializeHoliday(data) }, { status: 201 })
+      const { data, error } = await admin
+        .from("office_holidays")
+        .insert({
+          organization_id: auth.context.membership?.organization_id,
+          location_id: auth.context.membership?.location_id,
+          holiday_date: date,
+          title,
+          note: normalizedText(body.note) || null,
+          created_by_membership_id: auth.context.membership?.id,
+          approved_by_membership_id: auth.context.membership?.id,
+          approved_at: new Date().toISOString(),
+          is_active: true,
+        })
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await audit(auth.context, {
+        action: "holiday.created",
+        targetType: "office_holiday",
+        targetId: data.id,
+        after: data,
+      });
+      return NextResponse.json({ holiday: serializeHoliday(data) }, { status: 201 });
     }
 
-    const { data, error } = await admin.from("holiday_change_requests").insert({
-      organization_id: auth.context.membership?.organization_id,
-      location_id: auth.context.membership?.location_id,
-      action: "create",
-      requested_date: date,
-      requested_title: title,
-      requested_note: normalizedText(body.note) || null,
-      requested_by_membership_id: auth.context.membership?.id,
-      status: "pending",
-    }).select("*").single()
-    if (error) throw new Error(error.message)
-    await notifyMembers(auth.context, await ownerMembershipIds(auth.context.membership?.location_id), { title: "Holiday change request", message: "A holiday request needs owner review.", sourceType: "holiday_change_request", sourceId: data.id, href: "/inbox" })
-    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 })
+    const { data, error } = await admin
+      .from("holiday_change_requests")
+      .insert({
+        organization_id: auth.context.membership?.organization_id,
+        location_id: auth.context.membership?.location_id,
+        action: "create",
+        requested_date: date,
+        requested_title: title,
+        requested_note: normalizedText(body.note) || null,
+        requested_by_membership_id: auth.context.membership?.id,
+        status: "pending",
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await notifyMembers(
+      auth.context,
+      await ownerMembershipIds(auth.context.membership?.location_id),
+      {
+        title: "Holiday change request",
+        message: "A holiday request needs owner review.",
+        sourceType: "holiday_change_request",
+        sourceId: data.id,
+        href: "/inbox",
+      },
+    );
+    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process holiday."), 500)
+    return jsonError(safeMessage(error, "Failed to process holiday."), 500);
   }
 }
 
 export async function handleHolidayById(req: Request, holidayId: string) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     // Tenant-scope the lookup (admin client bypasses RLS); superadmins skip it.
-    let holidayQuery = admin.from("office_holidays").select("*").eq("id", holidayId)
-    if (!auth.context.isSuperadmin) holidayQuery = holidayQuery.eq("location_id", auth.context.membership?.location_id)
-    const { data: original, error: readError } = await holidayQuery.maybeSingle()
-    if (readError) throw new Error(readError.message)
-    if (!original) return jsonError("Holiday not found.", 404)
+    let holidayQuery = admin.from("office_holidays").select("*").eq("id", holidayId);
+    if (!auth.context.isSuperadmin)
+      holidayQuery = holidayQuery.eq("location_id", auth.context.membership?.location_id);
+    const { data: original, error: readError } = await holidayQuery.maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!original) return jsonError("Holiday not found.", 404);
 
     if (isOwner(auth.context)) {
       if (req.method === "DELETE") {
-        const { data, error } = await admin.from("office_holidays").update({ is_active: false, removed_by_membership_id: auth.context.membership?.id, removed_at: new Date().toISOString() }).eq("id", holidayId).select("*").single()
-        if (error) throw new Error(error.message)
-        await audit(auth.context, { action: "holiday.removed", targetType: "office_holiday", targetId: data.id, before: original, after: data })
-        return NextResponse.json({ holiday: serializeHoliday(data) })
+        const { data, error } = await admin
+          .from("office_holidays")
+          .update({
+            is_active: false,
+            removed_by_membership_id: auth.context.membership?.id,
+            removed_at: new Date().toISOString(),
+          })
+          .eq("id", holidayId)
+          .select("*")
+          .single();
+        if (error) throw new Error(error.message);
+        await audit(auth.context, {
+          action: "holiday.removed",
+          targetType: "office_holiday",
+          targetId: data.id,
+          before: original,
+          after: data,
+        });
+        return NextResponse.json({ holiday: serializeHoliday(data) });
       }
-      const body = await req.json()
-      const patch = { holiday_date: normalizedText(body.date ?? body.holidayDate) || original.holiday_date, title: normalizedText(body.title) || original.title, note: normalizedText(body.note) || null }
-      const { data, error } = await admin.from("office_holidays").update(patch).eq("id", holidayId).select("*").single()
-      if (error) throw new Error(error.message)
-      await audit(auth.context, { action: "holiday.updated", targetType: "office_holiday", targetId: data.id, before: original, after: data })
-      return NextResponse.json({ holiday: serializeHoliday(data) })
+      const body = await req.json();
+      const patch = {
+        holiday_date: normalizedText(body.date ?? body.holidayDate) || original.holiday_date,
+        title: normalizedText(body.title) || original.title,
+        note: normalizedText(body.note) || null,
+      };
+      const { data, error } = await admin
+        .from("office_holidays")
+        .update(patch)
+        .eq("id", holidayId)
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      await audit(auth.context, {
+        action: "holiday.updated",
+        targetType: "office_holiday",
+        targetId: data.id,
+        before: original,
+        after: data,
+      });
+      return NextResponse.json({ holiday: serializeHoliday(data) });
     }
 
-    const body = req.method === "DELETE" ? {} : await req.json()
-    const action = req.method === "DELETE" ? "remove" : "edit"
+    const body = req.method === "DELETE" ? {} : await req.json();
+    const action = req.method === "DELETE" ? "remove" : "edit";
     const requestPayload: AnyRecord = {
       organization_id: original.organization_id,
       location_id: original.location_id,
@@ -2080,165 +3013,291 @@ export async function handleHolidayById(req: Request, holidayId: string) {
       requested_note: original.note,
       requested_by_membership_id: auth.context.membership?.id,
       status: "pending",
-    }
+    };
     if (action === "edit") {
-      requestPayload.requested_date = normalizedText(body.date ?? body.holidayDate) || original.holiday_date
-      requestPayload.requested_title = normalizedText(body.title) || original.title
-      requestPayload.requested_note = normalizedText(body.note) || original.note
+      requestPayload.requested_date =
+        normalizedText(body.date ?? body.holidayDate) || original.holiday_date;
+      requestPayload.requested_title = normalizedText(body.title) || original.title;
+      requestPayload.requested_note = normalizedText(body.note) || original.note;
     }
-    const { data, error } = await admin.from("holiday_change_requests").insert(requestPayload).select("*").single()
-    if (error) throw new Error(error.message)
-    await notifyMembers(auth.context, await ownerMembershipIds(auth.context.membership?.location_id), { title: "Holiday change request", message: "A holiday request needs owner review.", sourceType: "holiday_change_request", sourceId: data.id, href: "/inbox" })
-    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 })
+    const { data, error } = await admin
+      .from("holiday_change_requests")
+      .insert(requestPayload)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await notifyMembers(
+      auth.context,
+      await ownerMembershipIds(auth.context.membership?.location_id),
+      {
+        title: "Holiday change request",
+        message: "A holiday request needs owner review.",
+        sourceType: "holiday_change_request",
+        sourceId: data.id,
+        href: "/inbox",
+      },
+    );
+    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to update holiday."), 500)
+    return jsonError(safeMessage(error, "Failed to update holiday."), 500);
   }
 }
 
 export async function handleHolidayRequests() {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    let query = db().from("holiday_change_requests").select("*").eq("location_id", auth.context.membership?.location_id).order("created_at", { ascending: false }).limit(250)
-    if (!isOwner(auth.context)) query = query.eq("requested_by_membership_id", auth.context.membership?.id)
-    const { data, error } = await query
-    if (error) throw new Error(error.message)
-    return NextResponse.json({ holidayRequests: (data ?? []).map(serializeHolidayRequest) })
+    let query = db()
+      .from("holiday_change_requests")
+      .select("*")
+      .eq("location_id", auth.context.membership?.location_id)
+      .order("created_at", { ascending: false })
+      .limit(250);
+    if (!isOwner(auth.context))
+      query = query.eq("requested_by_membership_id", auth.context.membership?.id);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return NextResponse.json({ holidayRequests: (data ?? []).map(serializeHolidayRequest) });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load holiday requests."), 500)
+    return jsonError(safeMessage(error, "Failed to load holiday requests."), 500);
   }
 }
 
 export async function handleHolidayRequestAction(req: Request, requestId: string) {
-  const auth = await requireOwnerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireOwnerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const decision = normalizedText(body.action) === "reject" ? "rejected" : "approved"
-    const admin = db()
+    const body = await req.json().catch(() => ({}));
+    const decision = normalizedText(body.action) === "reject" ? "rejected" : "approved";
+    const admin = db();
     // Tenant-scope so an owner can only act on their own org's requests (admin
     // client bypasses RLS); superadmins act platform-wide and skip the scope.
-    let requestQuery = admin.from("holiday_change_requests").select("*").eq("id", requestId)
-    if (!auth.context.isSuperadmin) requestQuery = requestQuery.eq("location_id", auth.context.membership?.location_id)
-    const { data: request, error: readError } = await requestQuery.maybeSingle()
-    if (readError) throw new Error(readError.message)
-    if (!request) return jsonError("Holiday request not found.", 404)
+    let requestQuery = admin.from("holiday_change_requests").select("*").eq("id", requestId);
+    if (!auth.context.isSuperadmin)
+      requestQuery = requestQuery.eq("location_id", auth.context.membership?.location_id);
+    const { data: request, error: readError } = await requestQuery.maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!request) return jsonError("Holiday request not found.", 404);
     // Fast terminal-state guard (clear error before doing any work).
-    if (request.status !== "pending") return jsonError("This holiday request has already been reviewed.", 409)
+    if (request.status !== "pending")
+      return jsonError("This holiday request has already been reviewed.", 409);
 
     // Atomically claim the request (CAS on status=pending) BEFORE the side effect, so two
     // concurrent double-click submits can't both insert the holiday — only the winner
     // matches a row here; the loser gets 0 rows and stops.
-    const patch: AnyRecord = { status: decision, reviewed_by_membership_id: auth.context.membership?.id, reviewed_at: new Date().toISOString() }
-    if (decision === "rejected") patch.rejection_note = normalizedText(body.rejectionNote ?? body.note) || "Rejected by owner."
-    const { data, error } = await admin.from("holiday_change_requests").update(patch).eq("id", requestId).eq("status", "pending").select("*").maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!data) return jsonError("This holiday request has already been reviewed.", 409)
+    const patch: AnyRecord = {
+      status: decision,
+      reviewed_by_membership_id: auth.context.membership?.id,
+      reviewed_at: new Date().toISOString(),
+    };
+    if (decision === "rejected")
+      patch.rejection_note =
+        normalizedText(body.rejectionNote ?? body.note) || "Rejected by owner.";
+    const { data, error } = await admin
+      .from("holiday_change_requests")
+      .update(patch)
+      .eq("id", requestId)
+      .eq("status", "pending")
+      .select("*")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return jsonError("This holiday request has already been reviewed.", 409);
 
     if (decision === "approved") {
       if (request.action === "create") {
-        await admin.from("office_holidays").insert({ organization_id: request.organization_id, location_id: request.location_id, holiday_date: request.requested_date, title: request.requested_title, note: request.requested_note, created_by_membership_id: request.requested_by_membership_id, approved_by_membership_id: auth.context.membership?.id, approved_at: new Date().toISOString(), is_active: true })
+        await admin
+          .from("office_holidays")
+          .insert({
+            organization_id: request.organization_id,
+            location_id: request.location_id,
+            holiday_date: request.requested_date,
+            title: request.requested_title,
+            note: request.requested_note,
+            created_by_membership_id: request.requested_by_membership_id,
+            approved_by_membership_id: auth.context.membership?.id,
+            approved_at: new Date().toISOString(),
+            is_active: true,
+          });
       }
       if (request.action === "edit" && request.holiday_id) {
-        await admin.from("office_holidays").update({ holiday_date: request.requested_date, title: request.requested_title, note: request.requested_note, approved_by_membership_id: auth.context.membership?.id, approved_at: new Date().toISOString() }).eq("id", request.holiday_id)
+        await admin
+          .from("office_holidays")
+          .update({
+            holiday_date: request.requested_date,
+            title: request.requested_title,
+            note: request.requested_note,
+            approved_by_membership_id: auth.context.membership?.id,
+            approved_at: new Date().toISOString(),
+          })
+          .eq("id", request.holiday_id);
       }
       if (request.action === "remove" && request.holiday_id) {
-        await admin.from("office_holidays").update({ is_active: false, removed_by_membership_id: auth.context.membership?.id, removed_at: new Date().toISOString() }).eq("id", request.holiday_id)
+        await admin
+          .from("office_holidays")
+          .update({
+            is_active: false,
+            removed_by_membership_id: auth.context.membership?.id,
+            removed_at: new Date().toISOString(),
+          })
+          .eq("id", request.holiday_id);
       }
     }
 
-    await audit(auth.context, { action: `holiday_request.${decision}`, targetType: "holiday_change_request", targetId: data.id, before: request, after: data })
-    await markSourceNotificationsRead("holiday_change_request", data.id)
-    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) })
+    await audit(auth.context, {
+      action: `holiday_request.${decision}`,
+      targetType: "holiday_change_request",
+      targetId: data.id,
+      before: request,
+      after: data,
+    });
+    await markSourceNotificationsRead("holiday_change_request", data.id);
+    return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to review holiday request."), 500)
+    return jsonError(safeMessage(error, "Failed to review holiday request."), 500);
   }
 }
 
 function officeNetworkPolicyPinnedNotification(context: DomainContext) {
-  if (!isOwner(context)) return null
-  if (!context.location || context.location.office_network_checkin_enabled) return null
-  const now = new Date().toISOString()
+  if (!isOwner(context)) return null;
+  if (!context.location || context.location.office_network_checkin_enabled) return null;
+  const now = new Date().toISOString();
   return {
     id: "office-network-protection-off",
     title: "Office network protection is off",
-    message: "Employees can currently check in from any internet connection. Turn on office network protection to restrict office check-ins to approved office networks.",
+    message:
+      "Employees can currently check in from any internet connection. Turn on office network protection to restrict office check-ins to approved office networks.",
     href: "/settings?tab=office-network",
     sourceType: "office_network_policy",
     sourceId: context.location.id ?? null,
     createdAt: now,
     status: "read",
-  }
+  };
 }
 
 export async function handleNotifications(req: Request) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     if (req.method === "PATCH") {
-      const body = await req.json().catch(() => ({}))
+      const body = await req.json().catch(() => ({}));
       if (body.markAllRead === true) {
         const { error } = await admin
           .from("notifications")
           .update({ read_at: new Date().toISOString() })
           .eq("recipient_membership_id", auth.context.membership?.id)
-          .is("read_at", null)
-        if (error) throw new Error(error.message)
+          .is("read_at", null);
+        if (error) throw new Error(error.message);
       }
     }
-    const { data, error } = await admin.from("notifications").select("*").eq("recipient_membership_id", auth.context.membership?.id).order("created_at", { ascending: false }).limit(100)
-    if (error) throw new Error(error.message)
-    const pinned = officeNetworkPolicyPinnedNotification(auth.context)
-    const notifications = (data ?? []).map(serializeNotification)
-    return NextResponse.json({ notifications: pinned ? [pinned, ...notifications] : notifications, unreadCount: (data ?? []).filter((row: AnyRecord) => !row.read_at).length })
+    const { data, error } = await admin
+      .from("notifications")
+      .select("*")
+      .eq("recipient_membership_id", auth.context.membership?.id)
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (error) throw new Error(error.message);
+    const pinned = officeNetworkPolicyPinnedNotification(auth.context);
+    const notifications = (data ?? []).map(serializeNotification);
+    return NextResponse.json({
+      notifications: pinned ? [pinned, ...notifications] : notifications,
+      unreadCount: (data ?? []).filter((row: AnyRecord) => !row.read_at).length,
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load notifications."), 500)
+    return jsonError(safeMessage(error, "Failed to load notifications."), 500);
   }
 }
 
 export async function handleNotificationById(_req: Request, notificationId: string) {
-  const auth = await requireActiveContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireActiveContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const { data, error } = await db().from("notifications").update({ read_at: new Date().toISOString() }).eq("id", notificationId).eq("recipient_membership_id", auth.context.membership?.id).select("*").maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!data) return jsonError("Notification not found.", 404)
-    return NextResponse.json({ notification: serializeNotification(data) })
+    const { data, error } = await db()
+      .from("notifications")
+      .update({ read_at: new Date().toISOString() })
+      .eq("id", notificationId)
+      .eq("recipient_membership_id", auth.context.membership?.id)
+      .select("*")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return jsonError("Notification not found.", 404);
+    return NextResponse.json({ notification: serializeNotification(data) });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to update notification."), 500)
+    return jsonError(safeMessage(error, "Failed to update notification."), 500);
   }
 }
 
 export async function handleInbox() {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const locationId = auth.context.membership?.location_id
-    const admin = db()
+    const locationId = auth.context.membership?.location_id;
+    const admin = db();
     const holidayPromise = isOwner(auth.context)
-      ? admin.from("holiday_change_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50)
-      : Promise.resolve({ data: [], error: null })
+      ? admin
+          .from("holiday_change_requests")
+          .select("*")
+          .eq("location_id", locationId)
+          .eq("status", "pending")
+          .limit(50)
+      : Promise.resolve({ data: [], error: null });
 
-    const [memberships, remote, late, missing, leaves, halves, holidays, complaints] = await Promise.all([
-      admin.from("memberships").select("*").eq("location_id", locationId).eq("status", "pending").order("created_at", { ascending: false }).limit(50),
-      admin.from("attendance_records").select("*").eq("location_id", locationId).eq("remote_approval_status", "pending").limit(50),
-      admin.from("attendance_records").select("*").eq("location_id", locationId).eq("late_review_status", "pending").limit(50),
-      admin.from("attendance_records").select("*").eq("location_id", locationId).eq("missing_checkout_status", "pending").limit(50),
-      admin.from("leave_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50),
-      admin.from("half_day_requests").select("*").eq("location_id", locationId).eq("status", "pending").limit(50),
-      holidayPromise,
-      admin.from("complaints").select("*").eq("location_id", locationId).in("status", ["new", "reviewing"]).limit(50),
-    ])
+    const [memberships, remote, late, missing, leaves, halves, holidays, complaints] =
+      await Promise.all([
+        admin
+          .from("memberships")
+          .select("*")
+          .eq("location_id", locationId)
+          .eq("status", "pending")
+          .order("created_at", { ascending: false })
+          .limit(50),
+        admin
+          .from("attendance_records")
+          .select("*")
+          .eq("location_id", locationId)
+          .eq("remote_approval_status", "pending")
+          .limit(50),
+        admin
+          .from("attendance_records")
+          .select("*")
+          .eq("location_id", locationId)
+          .eq("late_review_status", "pending")
+          .limit(50),
+        admin
+          .from("attendance_records")
+          .select("*")
+          .eq("location_id", locationId)
+          .eq("missing_checkout_status", "pending")
+          .limit(50),
+        admin
+          .from("leave_requests")
+          .select("*")
+          .eq("location_id", locationId)
+          .eq("status", "pending")
+          .limit(50),
+        admin
+          .from("half_day_requests")
+          .select("*")
+          .eq("location_id", locationId)
+          .eq("status", "pending")
+          .limit(50),
+        holidayPromise,
+        admin
+          .from("complaints")
+          .select("*")
+          .eq("location_id", locationId)
+          .in("status", ["new", "reviewing"])
+          .limit(50),
+      ]);
 
-    const queryResults = [memberships, remote, late, missing, leaves, halves, holidays, complaints]
-    const failed = queryResults.find((result) => result.error)
-    if (failed?.error) throw new Error(failed.error.message)
+    const queryResults = [memberships, remote, late, missing, leaves, halves, holidays, complaints];
+    const failed = queryResults.find((result) => result.error);
+    if (failed?.error) throw new Error(failed.error.message);
 
     const membershipIds = arrayUnique([
       ...(remote.data ?? []).map((r: AnyRecord) => r.membership_id),
@@ -2249,196 +3308,380 @@ export async function handleInbox() {
       ...(holidays.data ?? []).map((r: AnyRecord) => r.requested_by_membership_id),
       ...(complaints.data ?? []).map((r: AnyRecord) => r.created_by_membership_id),
       ...(memberships.data ?? []).map((m: AnyRecord) => m.id),
-    ])
+    ]);
     const rawMembers = membershipIds.length
       ? await admin.from("memberships").select("*").in("id", membershipIds)
-      : { data: [], error: null }
-    if (rawMembers.error) throw new Error(rawMembers.error.message)
-    const users = await getAppUsersById([...(rawMembers.data ?? []), ...(memberships.data ?? [])].map((m: AnyRecord) => m.user_id))
+      : { data: [], error: null };
+    if (rawMembers.error) throw new Error(rawMembers.error.message);
+    const users = await getAppUsersById(
+      [...(rawMembers.data ?? []), ...(memberships.data ?? [])].map((m: AnyRecord) => m.user_id),
+    );
     const memberMap = new Map<string, AnyRecord>(
-      (rawMembers.data ?? []).map((m: AnyRecord) => [m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord]),
-    )
-    for (const m of memberships.data ?? []) memberMap.set(m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord)
+      (rawMembers.data ?? []).map((m: AnyRecord) => [
+        m.id,
+        serializeMembership(m, users.get(m.user_id)) as AnyRecord,
+      ]),
+    );
+    for (const m of memberships.data ?? [])
+      memberMap.set(m.id, serializeMembership(m, users.get(m.user_id)) as AnyRecord);
     const memberSummary = (membershipId: string | null | undefined) => {
-      const member = memberMap.get(membershipId ?? "")
-      if (!member) return undefined
-      return { name: member.name, employeeId: member.employeeId, department: member.department, designation: member.designation, email: member.email, address: member.address, bloodGroup: member.bloodGroup }
-    }
+      const member = memberMap.get(membershipId ?? "");
+      if (!member) return undefined;
+      return {
+        name: member.name,
+        employeeId: member.employeeId,
+        department: member.department,
+        designation: member.designation,
+        email: member.email,
+        address: member.address,
+        bloodGroup: member.bloodGroup,
+      };
+    };
 
     const items = [
-      ...(memberships.data ?? []).map((m: AnyRecord) => ({ id: m.id, sourceType: "membership", title: "Join request", description: `${users.get(m.user_id)?.full_name ?? "A user"} wants to join as ${m.designation ?? "employee"}.`, status: m.status, createdAt: m.created_at, actions: ["approve", "reject"], member: memberSummary(m.id) })),
-      ...(remote.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_remote", title: "Remote check-in needs review", description: r.remote_reason ?? "Remote attendance needs approval.", status: r.remote_approval_status, createdAt: r.created_at, actions: ["approve_remote", "reject_remote"], member: memberSummary(r.membership_id) })),
-      ...(late.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_late", title: "Late check-in needs review", description: r.late_reason ?? "Late attendance needs review.", status: r.late_review_status, createdAt: r.created_at, actions: ["excuse_late", "keep_late"], member: memberSummary(r.membership_id) })),
-      ...(missing.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "attendance_missing_checkout", title: "Missing checkout needs review", description: "Missing checkout needs review.", status: r.missing_checkout_status, createdAt: r.created_at, actions: ["review_missing_checkout"], member: memberSummary(r.membership_id) })),
-      ...(leaves.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "leave_request", title: "Leave request", description: r.reason, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"], member: memberSummary(r.requester_membership_id) })),
-      ...(halves.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "half_day_request", title: "Half-day request", description: r.reason, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"], member: memberSummary(r.requester_membership_id) })),
-      ...(holidays.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "holiday_change_request", title: "Holiday change request", description: `${r.action ?? "change"}: ${r.requested_title ?? "Office holiday"}`, status: r.status, createdAt: r.created_at, actions: ["approve", "reject"], member: memberSummary(r.requested_by_membership_id) })),
-      ...(complaints.data ?? []).map((r: AnyRecord) => ({ id: r.id, sourceType: "complaint", title: r.title, description: r.description, status: r.status, createdAt: r.created_at, actions: ["review", "resolve"], member: r.is_anonymous ? undefined : memberSummary(r.created_by_membership_id) })),
-    ].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      ...(memberships.data ?? []).map((m: AnyRecord) => ({
+        id: m.id,
+        sourceType: "membership",
+        title: "Join request",
+        description: `${users.get(m.user_id)?.full_name ?? "A user"} wants to join as ${m.designation ?? "employee"}.`,
+        status: m.status,
+        createdAt: m.created_at,
+        actions: ["approve", "reject"],
+        member: memberSummary(m.id),
+      })),
+      ...(remote.data ?? []).map((r: AnyRecord) => ({
+        id: r.id,
+        sourceType: "attendance_remote",
+        title: "Remote check-in needs review",
+        description: r.remote_reason ?? "Remote attendance needs approval.",
+        status: r.remote_approval_status,
+        createdAt: r.created_at,
+        actions: ["approve_remote", "reject_remote"],
+        member: memberSummary(r.membership_id),
+      })),
+      ...(late.data ?? []).map((r: AnyRecord) => ({
+        id: r.id,
+        sourceType: "attendance_late",
+        title: "Late check-in needs review",
+        description: r.late_reason ?? "Late attendance needs review.",
+        status: r.late_review_status,
+        createdAt: r.created_at,
+        actions: ["excuse_late", "keep_late"],
+        member: memberSummary(r.membership_id),
+      })),
+      ...(missing.data ?? []).map((r: AnyRecord) => ({
+        id: r.id,
+        sourceType: "attendance_missing_checkout",
+        title: "Missing checkout needs review",
+        description: "Missing checkout needs review.",
+        status: r.missing_checkout_status,
+        createdAt: r.created_at,
+        actions: ["review_missing_checkout"],
+        member: memberSummary(r.membership_id),
+      })),
+      ...(leaves.data ?? []).map((r: AnyRecord) => ({
+        id: r.id,
+        sourceType: "leave_request",
+        title: "Leave request",
+        description: r.reason,
+        status: r.status,
+        createdAt: r.created_at,
+        actions: ["approve", "reject"],
+        member: memberSummary(r.requester_membership_id),
+      })),
+      ...(halves.data ?? []).map((r: AnyRecord) => ({
+        id: r.id,
+        sourceType: "half_day_request",
+        title: "Half-day request",
+        description: r.reason,
+        status: r.status,
+        createdAt: r.created_at,
+        actions: ["approve", "reject"],
+        member: memberSummary(r.requester_membership_id),
+      })),
+      ...(holidays.data ?? []).map((r: AnyRecord) => ({
+        id: r.id,
+        sourceType: "holiday_change_request",
+        title: "Holiday change request",
+        description: `${r.action ?? "change"}: ${r.requested_title ?? "Office holiday"}`,
+        status: r.status,
+        createdAt: r.created_at,
+        actions: ["approve", "reject"],
+        member: memberSummary(r.requested_by_membership_id),
+      })),
+      ...(complaints.data ?? []).map((r: AnyRecord) => ({
+        id: r.id,
+        sourceType: "complaint",
+        title: r.title,
+        description: r.description,
+        status: r.status,
+        createdAt: r.created_at,
+        actions: ["review", "resolve"],
+        member: r.is_anonymous ? undefined : memberSummary(r.created_by_membership_id),
+      })),
+    ].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 
     return NextResponse.json({
       items,
-      needsDecision: items.filter((item) => ["membership", "leave_request", "half_day_request", "holiday_change_request"].includes(item.sourceType)),
+      needsDecision: items.filter((item) =>
+        ["membership", "leave_request", "half_day_request", "holiday_change_request"].includes(
+          item.sourceType,
+        ),
+      ),
       needsReview: items.filter((item) => item.sourceType === "complaint"),
       dailyExceptions: items.filter((item) => item.sourceType.startsWith("attendance_")),
-    })
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load inbox."), 500)
+    return jsonError(safeMessage(error, "Failed to load inbox."), 500);
   }
 }
 
 export async function handleInboxSummary() {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const locationId = auth.context.membership?.location_id
-    const admin = db()
+    const locationId = auth.context.membership?.location_id;
+    const admin = db();
     // Count-only (head:true) queries — the badge needs a number, not the fully
     // hydrated inbox rows, so this avoids the member/user joins handleInbox does.
     const holidayPromise = isOwner(auth.context)
-      ? admin.from("holiday_change_requests").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("status", "pending")
-      : Promise.resolve({ count: 0, error: null })
+      ? admin
+          .from("holiday_change_requests")
+          .select("id", { count: "exact", head: true })
+          .eq("location_id", locationId)
+          .eq("status", "pending")
+      : Promise.resolve({ count: 0, error: null });
 
     const results = await Promise.all([
-      admin.from("memberships").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("status", "pending"),
-      admin.from("attendance_records").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("remote_approval_status", "pending"),
-      admin.from("attendance_records").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("late_review_status", "pending"),
-      admin.from("attendance_records").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("missing_checkout_status", "pending"),
-      admin.from("leave_requests").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("status", "pending"),
-      admin.from("half_day_requests").select("id", { count: "exact", head: true }).eq("location_id", locationId).eq("status", "pending"),
+      admin
+        .from("memberships")
+        .select("id", { count: "exact", head: true })
+        .eq("location_id", locationId)
+        .eq("status", "pending"),
+      admin
+        .from("attendance_records")
+        .select("id", { count: "exact", head: true })
+        .eq("location_id", locationId)
+        .eq("remote_approval_status", "pending"),
+      admin
+        .from("attendance_records")
+        .select("id", { count: "exact", head: true })
+        .eq("location_id", locationId)
+        .eq("late_review_status", "pending"),
+      admin
+        .from("attendance_records")
+        .select("id", { count: "exact", head: true })
+        .eq("location_id", locationId)
+        .eq("missing_checkout_status", "pending"),
+      admin
+        .from("leave_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("location_id", locationId)
+        .eq("status", "pending"),
+      admin
+        .from("half_day_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("location_id", locationId)
+        .eq("status", "pending"),
       holidayPromise,
-      admin.from("complaints").select("id", { count: "exact", head: true }).eq("location_id", locationId).in("status", ["new", "reviewing"]),
-    ])
+      admin
+        .from("complaints")
+        .select("id", { count: "exact", head: true })
+        .eq("location_id", locationId)
+        .in("status", ["new", "reviewing"]),
+    ]);
 
-    const failed = results.find((result: AnyRecord) => result.error)
-    if (failed?.error) throw new Error(failed.error.message)
-    const total = results.reduce((sum: number, result: AnyRecord) => sum + (result.count ?? 0), 0)
-    return NextResponse.json({ unseenCount: total, total })
+    const failed = results.find((result: AnyRecord) => result.error);
+    if (failed?.error) throw new Error(failed.error.message);
+    const total = results.reduce((sum: number, result: AnyRecord) => sum + (result.count ?? 0), 0);
+    return NextResponse.json({ unseenCount: total, total });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load inbox summary."), 500)
+    return jsonError(safeMessage(error, "Failed to load inbox summary."), 500);
   }
 }
 
 export async function handleAuditLog() {
-  const auth = await requireOwnerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireOwnerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const { data, error } = await db().from("audit_logs").select("*").eq("organization_id", auth.context.membership?.organization_id).order("created_at", { ascending: false }).limit(250)
-    if (error) throw new Error(error.message)
-    return NextResponse.json({ logs: (data ?? []).map((row: AnyRecord) => ({ id: row.id, action: row.action, targetType: row.target_type, targetId: row.target_id, note: row.reason ?? "", createdAt: row.created_at, before: row.before_payload, after: row.after_payload })) })
+    const { data, error } = await db()
+      .from("audit_logs")
+      .select("*")
+      .eq("organization_id", auth.context.membership?.organization_id)
+      .order("created_at", { ascending: false })
+      .limit(250);
+    if (error) throw new Error(error.message);
+    return NextResponse.json({
+      logs: (data ?? []).map((row: AnyRecord) => ({
+        id: row.id,
+        action: row.action,
+        targetType: row.target_type,
+        targetId: row.target_id,
+        note: row.reason ?? "",
+        createdAt: row.created_at,
+        before: row.before_payload,
+        after: row.after_payload,
+      })),
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load audit log."), 500)
+    return jsonError(safeMessage(error, "Failed to load audit log."), 500);
   }
 }
 
 export async function handleLocations() {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
-  return NextResponse.json({ locations: auth.context.location ? [serializeLocation(auth.context.location, auth.context.organization)] : [] })
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
+  return NextResponse.json({
+    locations: auth.context.location
+      ? [serializeLocation(auth.context.location, auth.context.organization)]
+      : [],
+  });
 }
 
 export async function handleOrganizations() {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth.response
-  return NextResponse.json({ organizations: auth.context.organization ? [{ id: auth.context.organization.id, name: auth.context.organization.name, billingEmail: auth.context.organization.billing_email }] : [] })
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return auth.response;
+  return NextResponse.json({
+    organizations: auth.context.organization
+      ? [
+          {
+            id: auth.context.organization.id,
+            name: auth.context.organization.name,
+            billingEmail: auth.context.organization.billing_email,
+          },
+        ]
+      : [],
+  });
 }
 
 export async function handleManagers() {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const { data, error } = await db().from("memberships").select("*").eq("location_id", auth.context.membership?.location_id).eq("role", "manager").in("status", ["active", "pending", "deactivated"]).order("created_at", { ascending: true })
-    if (error) throw new Error(error.message)
-    const users = await getAppUsersById((data ?? []).map((m: AnyRecord) => m.user_id))
-    return NextResponse.json({ managers: (data ?? []).map((m: AnyRecord) => serializeMembership(m, users.get(m.user_id))) })
+    const { data, error } = await db()
+      .from("memberships")
+      .select("*")
+      .eq("location_id", auth.context.membership?.location_id)
+      .eq("role", "manager")
+      .in("status", ["active", "pending", "deactivated"])
+      .order("created_at", { ascending: true });
+    if (error) throw new Error(error.message);
+    const users = await getAppUsersById((data ?? []).map((m: AnyRecord) => m.user_id));
+    return NextResponse.json({
+      managers: (data ?? []).map((m: AnyRecord) => serializeMembership(m, users.get(m.user_id))),
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load managers."), 500)
+    return jsonError(safeMessage(error, "Failed to load managers."), 500);
   }
 }
 
 export async function handleProfile(req: Request) {
-  const auth = await requireContext({ allowPending: true })
-  if (!auth.ok) return auth.response
-  if (!auth.context.appUser) return jsonError("Complete your profile before editing it.", 403)
+  const auth = await requireContext({ allowPending: true });
+  if (!auth.ok) return auth.response;
+  if (!auth.context.appUser) return jsonError("Complete your profile before editing it.", 403);
 
   try {
-    const body = await req.json()
-    const userPatch: AnyRecord = {}
-    const membershipPatch: AnyRecord = {}
+    const body = await req.json();
+    const userPatch: AnyRecord = {};
+    const membershipPatch: AnyRecord = {};
 
     if (body.fullName !== undefined || body.name !== undefined) {
-      const fullName = normalizedText(body.fullName ?? body.name)
-      if (!fullName) return jsonError("Full name cannot be empty.", 400)
-      userPatch.full_name = fullName
+      const fullName = normalizedText(body.fullName ?? body.name);
+      if (!fullName) return jsonError("Full name cannot be empty.", 400);
+      userPatch.full_name = fullName;
     }
     if (body.phone !== undefined) {
-      const phone = normalizedText(body.phone)
-      if (!phone) return jsonError("Phone number cannot be empty.", 400)
-      userPatch.phone = phone
+      const phone = normalizedText(body.phone);
+      if (!phone) return jsonError("Phone number cannot be empty.", 400);
+      userPatch.phone = phone;
     }
-    if (body.address !== undefined) membershipPatch.address = normalizedText(body.address) || null
+    if (body.address !== undefined) membershipPatch.address = normalizedText(body.address) || null;
     if (body.bloodGroup !== undefined || body.blood_group !== undefined) {
-      const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group)
-      if (bloodGroup === null) return jsonError("Select a valid blood group.")
-      membershipPatch.blood_group = bloodGroup || null
+      const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group);
+      if (bloodGroup === null) return jsonError("Select a valid blood group.");
+      membershipPatch.blood_group = bloodGroup || null;
     }
 
-    const admin = db()
-    let user = auth.context.appUser
-    let membership = auth.context.membership
+    const admin = db();
+    let user = auth.context.appUser;
+    let membership = auth.context.membership;
 
     if (Object.keys(userPatch).length > 0) {
-      const { data, error } = await admin.from("app_users").update(userPatch).eq("id", auth.context.appUser.id).select("*").single()
-      if (error) throw new Error(error.message)
-      user = data
+      const { data, error } = await admin
+        .from("app_users")
+        .update(userPatch)
+        .eq("id", auth.context.appUser.id)
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      user = data;
     }
 
     if (Object.keys(membershipPatch).length > 0) {
-      if (!auth.context.membership?.id) return jsonError("Join an organization before updating employee details.", 403)
+      if (!auth.context.membership?.id)
+        return jsonError("Join an organization before updating employee details.", 403);
       const { data, error } = await admin
         .from("memberships")
         .update(membershipPatch)
         .eq("id", auth.context.membership.id)
         .eq("user_id", auth.context.appUser.id)
         .select("*")
-        .single()
-      if (error) throw new Error(error.message)
-      membership = data
-      await audit({ ...auth.context, membership }, { action: "profile.employee_details_updated", targetType: "membership", targetId: membership.id, after: membershipPatch })
+        .single();
+      if (error) throw new Error(error.message);
+      membership = data;
+      await audit(
+        { ...auth.context, membership },
+        {
+          action: "profile.employee_details_updated",
+          targetType: "membership",
+          targetId: membership.id,
+          after: membershipPatch,
+        },
+      );
     }
 
-    clearUserRecordsCache()
-    return NextResponse.json({ user, membership: serializeMembership(membership, user) })
+    clearUserRecordsCache();
+    return NextResponse.json({ user, membership: serializeMembership(membership, user) });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to update profile."), 500)
+    return jsonError(safeMessage(error, "Failed to update profile."), 500);
   }
 }
 
 function paginateRows<T>(rows: T[], page: number, pageSize: number) {
-  const totalItems = rows.length
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
-  const safePage = Math.min(Math.max(1, page), totalPages)
-  const start = (safePage - 1) * pageSize
-  return { page: safePage, pageSize, totalItems, totalPages, data: rows.slice(start, start + pageSize) }
+  const totalItems = rows.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const start = (safePage - 1) * pageSize;
+  return {
+    page: safePage,
+    pageSize,
+    totalItems,
+    totalPages,
+    data: rows.slice(start, start + pageSize),
+  };
 }
 
 export async function handleMasterchart(req: NextRequest) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const url = getUrl(req)
-    const status = url.searchParams.get("status")
-    const page = positivePage(url.searchParams.get("page"), 1)
-    const pageSize = positivePage(url.searchParams.get("pageSize"), 20)
-    const search = normalizedText(url.searchParams.get("search")).toLowerCase()
-    const department = normalizedText(url.searchParams.get("department"))
-    const designation = normalizedText(url.searchParams.get("designation"))
-    const statuses = status && status !== "all" ? [status] : ["active", "pending", "rejected", "deactivated"]
-    const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, statuses)
+    const url = getUrl(req);
+    const status = url.searchParams.get("status");
+    const page = positivePage(url.searchParams.get("page"), 1);
+    const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
+    const search = normalizedText(url.searchParams.get("search")).toLowerCase();
+    const department = normalizedText(url.searchParams.get("department"));
+    const designation = normalizedText(url.searchParams.get("designation"));
+    const statuses =
+      status && status !== "all" ? [status] : ["active", "pending", "rejected", "deactivated"];
+    const memberships = await getMembershipsForLocation(
+      auth.context.membership?.location_id,
+      statuses,
+    );
 
     let rows = memberships.map((m: AnyRecord) => ({
       userId: m.appUserId,
@@ -2455,70 +3698,120 @@ export async function handleMasterchart(req: NextRequest) {
       role: m.role,
       status: m.status,
       isSupermanager: m.isOwner,
-    }))
+    }));
 
-    if (search) rows = rows.filter((row) => [row.name, row.email, row.employeeId, row.department, row.designation, row.address, row.bloodGroup].some((value) => String(value ?? "").toLowerCase().includes(search)))
-    if (department && department !== "all") rows = rows.filter((row) => row.department === department)
-    if (designation && designation !== "all") rows = rows.filter((row) => row.designation === designation)
+    if (search)
+      rows = rows.filter((row) =>
+        [
+          row.name,
+          row.email,
+          row.employeeId,
+          row.department,
+          row.designation,
+          row.address,
+          row.bloodGroup,
+        ].some((value) =>
+          String(value ?? "")
+            .toLowerCase()
+            .includes(search),
+        ),
+      );
+    if (department && department !== "all")
+      rows = rows.filter((row) => row.department === department);
+    if (designation && designation !== "all")
+      rows = rows.filter((row) => row.designation === designation);
 
-    const paginated = paginateRows(rows, page, pageSize)
+    const paginated = paginateRows(rows, page, pageSize);
     return NextResponse.json({
       data: paginated.data,
       employees: paginated.data,
-      filters: { departments: arrayUnique(rows.map((row) => row.department)), designations: arrayUnique(rows.map((row) => row.designation)) },
-      pagination: { page: paginated.page, pageSize: paginated.pageSize, totalItems: paginated.totalItems, totalPages: paginated.totalPages },
+      filters: {
+        departments: arrayUnique(rows.map((row) => row.department)),
+        designations: arrayUnique(rows.map((row) => row.designation)),
+      },
+      pagination: {
+        page: paginated.page,
+        pageSize: paginated.pageSize,
+        totalItems: paginated.totalItems,
+        totalPages: paginated.totalPages,
+      },
       summary: { totalEmployees: memberships.length, filteredEmployees: rows.length },
-    })
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load employees."), 500)
+    return jsonError(safeMessage(error, "Failed to load employees."), 500);
   }
 }
 
 export async function handleEmployeeProfile(userId: string) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
+    const admin = db();
     // A non-UUID id previously skipped the id filter and returned an arbitrary member; reject it.
-    if (!isUuid(userId)) return jsonError("Employee not found.", 404)
-    const query = admin.from("memberships").select("*").eq("location_id", auth.context.membership?.location_id).or(`id.eq.${userId},user_id.eq.${userId}`)
-    const { data: member, error } = await query.limit(1).maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!member) return jsonError("Employee not found.", 404)
+    if (!isUuid(userId)) return jsonError("Employee not found.", 404);
+    const query = admin
+      .from("memberships")
+      .select("*")
+      .eq("location_id", auth.context.membership?.location_id)
+      .or(`id.eq.${userId},user_id.eq.${userId}`);
+    const { data: member, error } = await query.limit(1).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!member) return jsonError("Employee not found.", 404);
 
-    const users = await getAppUsersById([member.user_id])
-    const appUser = users.get(member.user_id)
-    const serializedEmployee = serializeMembership(member, appUser) as AnyRecord
+    const users = await getAppUsersById([member.user_id]);
+    const appUser = users.get(member.user_id);
+    const serializedEmployee = serializeMembership(member, appUser) as AnyRecord;
 
     const [attendanceResult, tasksResult, complaintsResult, meetingsResult] = await Promise.all([
-      admin.from("attendance_records").select("*").eq("membership_id", member.id).order("attendance_date", { ascending: false }).limit(90),
-      admin.from("tasks").select("*").eq("assigned_to_membership_id", member.id).order("created_at", { ascending: false }).limit(100),
-      admin.from("complaints").select("*").eq("created_by_membership_id", member.id).eq("is_anonymous", false).order("created_at", { ascending: false }).limit(100),
-      admin.from("meetings").select("*").eq("location_id", member.location_id).order("meeting_date", { ascending: false }).limit(50),
-    ])
+      admin
+        .from("attendance_records")
+        .select("*")
+        .eq("membership_id", member.id)
+        .order("attendance_date", { ascending: false })
+        .limit(90),
+      admin
+        .from("tasks")
+        .select("*")
+        .eq("assigned_to_membership_id", member.id)
+        .order("created_at", { ascending: false })
+        .limit(100),
+      admin
+        .from("complaints")
+        .select("*")
+        .eq("created_by_membership_id", member.id)
+        .eq("is_anonymous", false)
+        .order("created_at", { ascending: false })
+        .limit(100),
+      admin
+        .from("meetings")
+        .select("*")
+        .eq("location_id", member.location_id)
+        .order("meeting_date", { ascending: false })
+        .limit(50),
+    ]);
 
-    if (attendanceResult.error) throw new Error(attendanceResult.error.message)
-    if (tasksResult.error) throw new Error(tasksResult.error.message)
-    if (complaintsResult.error) throw new Error(complaintsResult.error.message)
-    if (meetingsResult.error) throw new Error(meetingsResult.error.message)
+    if (attendanceResult.error) throw new Error(attendanceResult.error.message);
+    if (tasksResult.error) throw new Error(tasksResult.error.message);
+    if (complaintsResult.error) throw new Error(complaintsResult.error.message);
+    if (meetingsResult.error) throw new Error(meetingsResult.error.message);
 
-    const attendanceRows = (attendanceResult.data ?? []) as AnyRecord[]
-    const taskRows = (tasksResult.data ?? []) as AnyRecord[]
-    const complaintRows = (complaintsResult.data ?? []) as AnyRecord[]
-    const meetingRows = (meetingsResult.data ?? []) as AnyRecord[]
+    const attendanceRows = (attendanceResult.data ?? []) as AnyRecord[];
+    const taskRows = (tasksResult.data ?? []) as AnyRecord[];
+    const complaintRows = (complaintsResult.data ?? []) as AnyRecord[];
+    const meetingRows = (meetingsResult.data ?? []) as AnyRecord[];
 
     const toMinutes = (startValue: unknown, endValue: unknown) => {
-      if (!startValue || !endValue) return null
-      const start = new Date(String(startValue)).getTime()
-      const end = new Date(String(endValue)).getTime()
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
-      return Math.floor((end - start) / 60000)
-    }
+      if (!startValue || !endValue) return null;
+      const start = new Date(String(startValue)).getTime();
+      const end = new Date(String(endValue)).getTime();
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+      return Math.floor((end - start) / 60000);
+    };
 
     const attendanceRecords = attendanceRows.map((row) => {
-      const serialized = serializeAttendance(row, appUser, member) as AnyRecord
-      const trackedMinutes = toMinutes(row.check_in_at, row.check_out_at)
+      const serialized = serializeAttendance(row, appUser, member) as AnyRecord;
+      const trackedMinutes = toMinutes(row.check_in_at, row.check_out_at);
       return {
         attendanceId: row.id,
         date: row.attendance_date,
@@ -2527,12 +3820,15 @@ export async function handleEmployeeProfile(userId: string) {
         checkOut: row.check_out_at ?? null,
         note: row.remote_reason ?? row.late_reason ?? null,
         managerApproved: Boolean(serialized.managerApproved),
-        approvalRequired: row.remote_approval_status === "pending" || row.late_review_status === "pending" || row.missing_checkout_status === "pending",
+        approvalRequired:
+          row.remote_approval_status === "pending" ||
+          row.late_review_status === "pending" ||
+          row.missing_checkout_status === "pending",
         isEarlyLeave: false,
         earlyLeaveReason: null,
         trackedMinutes,
-      }
-    })
+      };
+    });
 
     const attendanceCounts = {
       present: 0,
@@ -2540,11 +3836,11 @@ export async function handleEmployeeProfile(userId: string) {
       remote: 0,
       on_leave: 0,
       absent: 0,
-    }
+    };
 
     for (const row of attendanceRecords) {
       if (row.status in attendanceCounts) {
-        attendanceCounts[row.status as keyof typeof attendanceCounts] += 1
+        attendanceCounts[row.status as keyof typeof attendanceCounts] += 1;
       }
     }
 
@@ -2556,21 +3852,26 @@ export async function handleEmployeeProfile(userId: string) {
         checkIn: row.checkIn,
         checkOut: row.checkOut,
         totalMinutes: row.trackedMinutes ?? 0,
-      }))
+      }));
 
-    const totalMinutes = workingHistory.reduce((sum, row) => sum + row.totalMinutes, 0)
-    const completedDays = workingHistory.length
+    const totalMinutes = workingHistory.reduce((sum, row) => sum + row.totalMinutes, 0);
+    const completedDays = workingHistory.length;
 
-    const joinedAt = member.joining_date || member.approved_at || member.created_at
-    const joinedMs = joinedAt ? new Date(String(joinedAt)).getTime() : NaN
-    const nowMs = Date.now()
-    const totalTenureDays = Number.isFinite(joinedMs) && nowMs > joinedMs ? Math.floor((nowMs - joinedMs) / 86400000) : 0
-    const monthsSinceJoined = Math.floor(totalTenureDays / 30)
-    const daysSinceJoined = totalTenureDays % 30
+    const joinedAt = member.joining_date || member.approved_at || member.created_at;
+    const joinedMs = joinedAt ? new Date(String(joinedAt)).getTime() : NaN;
+    const nowMs = Date.now();
+    const totalTenureDays =
+      Number.isFinite(joinedMs) && nowMs > joinedMs ? Math.floor((nowMs - joinedMs) / 86400000) : 0;
+    const monthsSinceJoined = Math.floor(totalTenureDays / 30);
+    const daysSinceJoined = totalTenureDays % 30;
 
-    const taskRecords = taskRows.map((row) => serializeTask(row, serializedEmployee, auth.context.membership) as AnyRecord)
-    const complaintRecords = complaintRows.map((row) => serializeComplaint(row, appUser) as AnyRecord)
-    const meetingRecords = meetingRows.map((row) => serializeMeeting(row) as AnyRecord)
+    const taskRecords = taskRows.map(
+      (row) => serializeTask(row, serializedEmployee, auth.context.membership) as AnyRecord,
+    );
+    const complaintRecords = complaintRows.map(
+      (row) => serializeComplaint(row, appUser) as AnyRecord,
+    );
+    const meetingRecords = meetingRows.map((row) => serializeMeeting(row) as AnyRecord);
 
     const employee = {
       userId: serializedEmployee.userId ?? member.user_id,
@@ -2587,7 +3888,7 @@ export async function handleEmployeeProfile(userId: string) {
       address: serializedEmployee.address || null,
       bloodGroup: serializedEmployee.bloodGroup || null,
       joiningDate: serializedEmployee.joiningDate || null,
-    }
+    };
 
     return NextResponse.json({
       employee,
@@ -2605,7 +3906,8 @@ export async function handleEmployeeProfile(userId: string) {
       },
       workingHours: {
         totalMinutes,
-        averageMinutesPerCompletedDay: completedDays > 0 ? Math.round(totalMinutes / completedDays) : 0,
+        averageMinutesPerCompletedDay:
+          completedDays > 0 ? Math.round(totalMinutes / completedDays) : 0,
         completedDays,
         mostRecentCheckIn: attendanceRecords.find((row) => row.checkIn)?.checkIn ?? null,
         mostRecentCheckOut: attendanceRecords.find((row) => row.checkOut)?.checkOut ?? null,
@@ -2630,34 +3932,42 @@ export async function handleEmployeeProfile(userId: string) {
         records: meetingRecords,
       },
       permissions: { canEditCompanyDetails: true, canChangeAuthority: isOwner(auth.context) },
-    })
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load employee profile."), 500)
+    return jsonError(safeMessage(error, "Failed to load employee profile."), 500);
   }
 }
 
 export async function handleDailyTracker(req: NextRequest) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const url = getUrl(req)
-    const selectedDate = url.searchParams.get("date") ?? todayKey()
-    const page = positivePage(url.searchParams.get("page"), 1)
-    const pageSize = positivePage(url.searchParams.get("pageSize"), 20)
-    const search = normalizedText(url.searchParams.get("search")).toLowerCase()
-    const selectedStatus = normalizedText(url.searchParams.get("status"))
-    const department = normalizedText(url.searchParams.get("department"))
-    const designation = normalizedText(url.searchParams.get("designation"))
+    const url = getUrl(req);
+    const selectedDate = url.searchParams.get("date") ?? todayKey();
+    const page = positivePage(url.searchParams.get("page"), 1);
+    const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
+    const search = normalizedText(url.searchParams.get("search")).toLowerCase();
+    const selectedStatus = normalizedText(url.searchParams.get("status"));
+    const department = normalizedText(url.searchParams.get("department"));
+    const designation = normalizedText(url.searchParams.get("designation"));
 
-    const members = (await getMembershipsForLocation(auth.context.membership?.location_id, ["active"])).filter((m: AnyRecord) => !m.isOwner)
-    const { data: attendance, error } = await db().from("attendance_records").select("*").eq("location_id", auth.context.membership?.location_id).eq("attendance_date", selectedDate)
-    if (error) throw new Error(error.message)
-    const aMap = new Map<string, AnyRecord>(((attendance ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]))
+    const members = (
+      await getMembershipsForLocation(auth.context.membership?.location_id, ["active"])
+    ).filter((m: AnyRecord) => !m.isOwner);
+    const { data: attendance, error } = await db()
+      .from("attendance_records")
+      .select("*")
+      .eq("location_id", auth.context.membership?.location_id)
+      .eq("attendance_date", selectedDate);
+    if (error) throw new Error(error.message);
+    const aMap = new Map<string, AnyRecord>(
+      ((attendance ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]),
+    );
 
     let rows = members.map((m: AnyRecord) => {
-      const record = aMap.get(m.id)
-      const status = record ? attendanceUiStatus(record) : "absent"
+      const record = aMap.get(m.id);
+      const status = record ? attendanceUiStatus(record) : "absent";
       return {
         userId: m.appUserId,
         membershipId: m.id,
@@ -2669,28 +3979,40 @@ export async function handleDailyTracker(req: NextRequest) {
         checkIn: record?.check_in_at ?? null,
         checkOut: record?.check_out_at ?? null,
         status,
-        managerApproved: !["pending", "rejected"].includes(record?.remote_approval_status ?? "not_required"),
+        managerApproved: !["pending", "rejected"].includes(
+          record?.remote_approval_status ?? "not_required",
+        ),
         approvalRequired: ["pending"].includes(record?.remote_approval_status ?? "not_required"),
         note: record?.remote_reason ?? record?.late_reason ?? null,
         remoteApprovalStatus: record?.remote_approval_status ?? null,
         lateExcuseStatus: record?.late_review_status ?? null,
-      }
-    })
+      };
+    });
 
-    if (search) rows = rows.filter((row) => [row.name, row.employeeId, row.department, row.designation, row.status].some((value) => String(value ?? "").toLowerCase().includes(search)))
-    if (selectedStatus && selectedStatus !== "all") rows = rows.filter((row) => row.status === selectedStatus)
-    if (department && department !== "all") rows = rows.filter((row) => row.department === department)
-    if (designation && designation !== "all") rows = rows.filter((row) => row.designation === designation)
+    if (search)
+      rows = rows.filter((row) =>
+        [row.name, row.employeeId, row.department, row.designation, row.status].some((value) =>
+          String(value ?? "")
+            .toLowerCase()
+            .includes(search),
+        ),
+      );
+    if (selectedStatus && selectedStatus !== "all")
+      rows = rows.filter((row) => row.status === selectedStatus);
+    if (department && department !== "all")
+      rows = rows.filter((row) => row.department === department);
+    if (designation && designation !== "all")
+      rows = rows.filter((row) => row.designation === designation);
 
-    const paginated = paginateRows(rows, page, pageSize)
+    const paginated = paginateRows(rows, page, pageSize);
     const statusCounts = rows.reduce<Record<string, number>>((acc, row) => {
-      acc[row.status] = (acc[row.status] ?? 0) + 1
-      return acc
-    }, {})
-    const activeSessionCount = rows.filter((row) => row.checkIn && !row.checkOut).length
-    const pendingApprovalCount = rows.filter((row) => row.approvalRequired).length
-    const checkedInCount = rows.filter((row) => row.status !== "absent").length
-    const today = todayKey()
+      acc[row.status] = (acc[row.status] ?? 0) + 1;
+      return acc;
+    }, {});
+    const activeSessionCount = rows.filter((row) => row.checkIn && !row.checkOut).length;
+    const pendingApprovalCount = rows.filter((row) => row.approvalRequired).length;
+    const checkedInCount = rows.filter((row) => row.status !== "absent").length;
+    const today = todayKey();
 
     return NextResponse.json({
       data: paginated.data,
@@ -2726,30 +4048,29 @@ export async function handleDailyTracker(req: NextRequest) {
         activeSessionCount,
         statusCounts,
       },
-    })
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load daily tracker."), 500)
+    return jsonError(safeMessage(error, "Failed to load daily tracker."), 500);
   }
 }
 
-
 type DayCorrectionPayload = {
-  membershipId: string
-  workDate: string
-  correctionDate?: string
-  dayStatus: string
-  expectedWorkFraction: number
-  workedFraction: number
-  absenceFraction: number
-  approvedLeaveFraction?: number
-  halfDayFraction?: number
-  trackedMinutes?: number
-  expectedMinutes?: number
-  reason: string
-}
+  membershipId: string;
+  workDate: string;
+  correctionDate?: string;
+  dayStatus: string;
+  expectedWorkFraction: number;
+  workedFraction: number;
+  absenceFraction: number;
+  approvedLeaveFraction?: number;
+  halfDayFraction?: number;
+  trackedMinutes?: number;
+  expectedMinutes?: number;
+  reason: string;
+};
 
 function performanceDayPayload(row: AnyRecord) {
-  const detail = row.detail ?? {}
+  const detail = row.detail ?? {};
   return {
     membershipId: row.membership_id,
     organizationId: row.organization_id,
@@ -2784,87 +4105,126 @@ function performanceDayPayload(row: AnyRecord) {
     isCorrected: Boolean(row.is_corrected),
     detail,
     firstDayGrace: Boolean(detail?.first_day_grace || detail?.is_first_active_workday),
-  }
+  };
 }
 
 export async function handlePerformanceDaily(req: NextRequest) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const url = getUrl(req)
-    const membershipId = normalizedText(url.searchParams.get("membershipId"))
-    const startDate = normalizedText(url.searchParams.get("startDate"))
-    const endDate = normalizedText(url.searchParams.get("endDate"))
-    if (!isUuid(membershipId)) return jsonError("A valid membership ID is required.", 400)
-    if (!startDate || !endDate) return jsonError("Start date and end date are required.", 400)
+    const url = getUrl(req);
+    const membershipId = normalizedText(url.searchParams.get("membershipId"));
+    const startDate = normalizedText(url.searchParams.get("startDate"));
+    const endDate = normalizedText(url.searchParams.get("endDate"));
+    if (!isUuid(membershipId)) return jsonError("A valid membership ID is required.", 400);
+    if (!startDate || !endDate) return jsonError("Start date and end date are required.", 400);
 
-    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees"
+    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
     const { data, error } = await db().rpc("get_member_day_status", {
       p_location_id: auth.context.membership?.location_id,
       p_start_date: startDate,
       p_end_date: endDate,
       p_segment: segment,
-    })
-    if (error) throw new Error(error.message)
+    });
+    if (error) throw new Error(error.message);
 
     const rows = ((data ?? []) as AnyRecord[])
       .filter((row) => row.membership_id === membershipId)
-      .map(performanceDayPayload)
+      .map(performanceDayPayload);
 
-    if (rows.length === 0) return jsonError("No daily performance rows were found for this member in the selected range.", 404)
+    if (rows.length === 0)
+      return jsonError(
+        "No daily performance rows were found for this member in the selected range.",
+        404,
+      );
 
     return NextResponse.json({
       rows,
-      permissions: { canCorrectRecords: Boolean(auth.context.isOwner || auth.context.isSuperadmin) },
-    })
+      permissions: {
+        canCorrectRecords: Boolean(auth.context.isOwner || auth.context.isSuperadmin),
+      },
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load daily performance rows."), 500)
+    return jsonError(safeMessage(error, "Failed to load daily performance rows."), 500);
   }
 }
 
 export async function handlePerformanceCorrection(req: NextRequest) {
-  const auth = await requireOwnerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireOwnerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const body = await req.json().catch(() => ({})) as Partial<DayCorrectionPayload>
-    const membershipId = normalizedText(body.membershipId)
+    const body = (await req.json().catch(() => ({}))) as Partial<DayCorrectionPayload>;
+    const membershipId = normalizedText(body.membershipId);
     // The client sends `workDate`; keep `correctionDate` as a fallback for older payloads.
-    const correctionDate = normalizedText(body.workDate ?? body.correctionDate)
-    const reason = normalizedText(body.reason)
-    const dayStatus = normalizedText(body.dayStatus)
+    const correctionDate = normalizedText(body.workDate ?? body.correctionDate);
+    const reason = normalizedText(body.reason);
+    const dayStatus = normalizedText(body.dayStatus);
 
-    if (!isUuid(membershipId)) return jsonError("A valid membership ID is required.", 400)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(correctionDate)) return jsonError("A valid correction date is required.", 400)
-    if (!reason) return jsonError("Correction reason is required.", 400)
-    if (!dayStatus) return jsonError("Corrected status is required.", 400)
-    if (correctionDate >= todayKey()) return jsonError("Official corrections are allowed only for past days.", 400)
+    if (!isUuid(membershipId)) return jsonError("A valid membership ID is required.", 400);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(correctionDate))
+      return jsonError("A valid correction date is required.", 400);
+    if (!reason) return jsonError("Correction reason is required.", 400);
+    if (!dayStatus) return jsonError("Corrected status is required.", 400);
+    if (correctionDate >= todayKey())
+      return jsonError("Official corrections are allowed only for past days.", 400);
 
     const { data: dailyRows, error: dailyError } = await db().rpc("get_member_day_status", {
       p_location_id: auth.context.membership?.location_id,
       p_start_date: correctionDate,
       p_end_date: correctionDate,
       p_segment: "all",
-    })
-    if (dailyError) throw new Error(dailyError.message)
+    });
+    if (dailyError) throw new Error(dailyError.message);
 
-    const sourceRow = ((dailyRows ?? []) as AnyRecord[]).find((row) => row.membership_id === membershipId)
-    if (!sourceRow) return jsonError("The selected member day could not be found.", 404)
-    if (sourceRow.correction_id) return jsonError("This daily record already has an official correction.", 409)
+    const sourceRow = ((dailyRows ?? []) as AnyRecord[]).find(
+      (row) => row.membership_id === membershipId,
+    );
+    if (!sourceRow) return jsonError("The selected member day could not be found.", 404);
+    if (sourceRow.correction_id)
+      return jsonError("This daily record already has an official correction.", 409);
 
-    const expectedWorkFraction = numberValue(body.expectedWorkFraction, numberValue(sourceRow.expected_work_fraction))
-    const workedFraction = numberValue(body.workedFraction, numberValue(sourceRow.worked_fraction))
-    const absenceFraction = numberValue(body.absenceFraction, Math.max(0, expectedWorkFraction - workedFraction))
-    const approvedLeaveFraction = numberValue(body.approvedLeaveFraction, numberValue(sourceRow.approved_leave_fraction))
-    const halfDayFraction = numberValue(body.halfDayFraction, numberValue(sourceRow.half_day_fraction))
-    const expectedMinutes = Number.isFinite(Number(body.expectedMinutes)) ? Number(body.expectedMinutes) : Number(sourceRow.expected_minutes ?? 0)
-    const trackedMinutes = Number.isFinite(Number(body.trackedMinutes)) ? Number(body.trackedMinutes) : Number(sourceRow.tracked_minutes ?? 0)
+    const expectedWorkFraction = numberValue(
+      body.expectedWorkFraction,
+      numberValue(sourceRow.expected_work_fraction),
+    );
+    const workedFraction = numberValue(body.workedFraction, numberValue(sourceRow.worked_fraction));
+    const absenceFraction = numberValue(
+      body.absenceFraction,
+      Math.max(0, expectedWorkFraction - workedFraction),
+    );
+    const approvedLeaveFraction = numberValue(
+      body.approvedLeaveFraction,
+      numberValue(sourceRow.approved_leave_fraction),
+    );
+    const halfDayFraction = numberValue(
+      body.halfDayFraction,
+      numberValue(sourceRow.half_day_fraction),
+    );
+    const expectedMinutes = Number.isFinite(Number(body.expectedMinutes))
+      ? Number(body.expectedMinutes)
+      : Number(sourceRow.expected_minutes ?? 0);
+    const trackedMinutes = Number.isFinite(Number(body.trackedMinutes))
+      ? Number(body.trackedMinutes)
+      : Number(sourceRow.tracked_minutes ?? 0);
 
-    if ([expectedWorkFraction, workedFraction, absenceFraction, approvedLeaveFraction, halfDayFraction].some((value) => value < 0 || value > 1)) {
-      return jsonError("Work, absence, leave, and half-day fractions must be between 0 and 1.", 400)
+    if (
+      [
+        expectedWorkFraction,
+        workedFraction,
+        absenceFraction,
+        approvedLeaveFraction,
+        halfDayFraction,
+      ].some((value) => value < 0 || value > 1)
+    ) {
+      return jsonError(
+        "Work, absence, leave, and half-day fractions must be between 0 and 1.",
+        400,
+      );
     }
-    if (trackedMinutes < 0 || expectedMinutes < 0) return jsonError("Tracked and expected minutes cannot be negative.", 400)
+    if (trackedMinutes < 0 || expectedMinutes < 0)
+      return jsonError("Tracked and expected minutes cannot be negative.", 400);
 
     const beforePayload = {
       day_status: sourceRow.day_status,
@@ -2876,7 +4236,7 @@ export async function handlePerformanceCorrection(req: NextRequest) {
       half_day_fraction: numberValue(sourceRow.half_day_fraction),
       tracked_minutes: Number(sourceRow.tracked_minutes ?? 0),
       expected_minutes: Number(sourceRow.expected_minutes ?? 0),
-    }
+    };
     const afterPayload = {
       day_status: dayStatus,
       expected_work_fraction: expectedWorkFraction,
@@ -2886,7 +4246,7 @@ export async function handlePerformanceCorrection(req: NextRequest) {
       half_day_fraction: halfDayFraction,
       tracked_minutes: trackedMinutes,
       expected_minutes: expectedMinutes,
-    }
+    };
 
     const { data: correction, error: insertError } = await db()
       .from("record_corrections")
@@ -2904,82 +4264,106 @@ export async function handlePerformanceCorrection(req: NextRequest) {
         created_by_membership_id: auth.context.membership?.id,
       })
       .select("*")
-      .single()
+      .single();
 
     if (insertError) {
       if (isUniqueConstraintError(insertError, "record_corrections_one_per_member_date_scope")) {
-        return jsonError("This daily record already has an official correction.", 409)
+        return jsonError("This daily record already has an official correction.", 409);
       }
-      throw new Error(insertError.message)
+      throw new Error(insertError.message);
     }
 
-    await db().from("audit_logs").insert({
-      organization_id: sourceRow.organization_id,
-      location_id: sourceRow.location_id,
-      actor_membership_id: auth.context.membership?.id ?? null,
-      actor_user_id: auth.context.appUser?.id ?? null,
-      action: "performance_record.corrected",
-      target_type: "record_correction",
-      target_id: correction.id,
-      before_payload: beforePayload,
-      after_payload: afterPayload,
-      reason,
-    })
+    await db()
+      .from("audit_logs")
+      .insert({
+        organization_id: sourceRow.organization_id,
+        location_id: sourceRow.location_id,
+        actor_membership_id: auth.context.membership?.id ?? null,
+        actor_user_id: auth.context.appUser?.id ?? null,
+        action: "performance_record.corrected",
+        target_type: "record_correction",
+        target_id: correction.id,
+        before_payload: beforePayload,
+        after_payload: afterPayload,
+        reason,
+      });
 
     const { data: updatedRows } = await db().rpc("get_member_day_status", {
       p_location_id: sourceRow.location_id,
       p_start_date: correctionDate,
       p_end_date: correctionDate,
       p_segment: "all",
-    })
-    const updatedDay = ((updatedRows ?? []) as AnyRecord[]).find((row) => row.membership_id === membershipId)
+    });
+    const updatedDay = ((updatedRows ?? []) as AnyRecord[]).find(
+      (row) => row.membership_id === membershipId,
+    );
 
-    return NextResponse.json({ correction, day: updatedDay ? performanceDayPayload(updatedDay) : null })
+    return NextResponse.json({
+      correction,
+      day: updatedDay ? performanceDayPayload(updatedDay) : null,
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to create official correction."), 500)
+    return jsonError(safeMessage(error, "Failed to create official correction."), 500);
   }
 }
 
 export async function handlePerformanceIndex(req: NextRequest) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const url = getUrl(req)
-    const startDate = url.searchParams.get("startDate") ?? url.searchParams.get("start") ?? todayKey(new Date(Date.now() - 30 * 86400000))
-    const endDate = url.searchParams.get("endDate") ?? url.searchParams.get("end") ?? todayKey()
-    const page = positivePage(url.searchParams.get("page"), 1)
-    const pageSize = positivePage(url.searchParams.get("pageSize"), 20)
-    const rankingMetric = (url.searchParams.get("rankingMetric") ?? "performanceIndex") as "performanceIndex" | "attendancePercentage" | "productivityIndex"
-    const search = normalizedText(url.searchParams.get("search")).toLowerCase()
-    const department = normalizedText(url.searchParams.get("department"))
-    const designation = normalizedText(url.searchParams.get("designation"))
-    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees"
+    const url = getUrl(req);
+    const startDate =
+      url.searchParams.get("startDate") ??
+      url.searchParams.get("start") ??
+      todayKey(new Date(Date.now() - 30 * 86400000));
+    const endDate = url.searchParams.get("endDate") ?? url.searchParams.get("end") ?? todayKey();
+    const page = positivePage(url.searchParams.get("page"), 1);
+    const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
+    const rankingMetric = (url.searchParams.get("rankingMetric") ?? "performanceIndex") as
+      | "performanceIndex"
+      | "attendancePercentage"
+      | "productivityIndex";
+    const search = normalizedText(url.searchParams.get("search")).toLowerCase();
+    const department = normalizedText(url.searchParams.get("department"));
+    const designation = normalizedText(url.searchParams.get("designation"));
+    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
 
-    const locationId = auth.context.membership?.location_id
-    const { data, error } = await db().rpc("get_performance_index", { p_location_id: locationId, p_start_date: startDate, p_end_date: endDate, p_segment: segment })
-    if (error) throw new Error(error.message)
-
-    const { data: dailyStatusData, error: dailyStatusError } = await db().rpc("get_member_day_status", {
+    const locationId = auth.context.membership?.location_id;
+    const { data, error } = await db().rpc("get_performance_index", {
       p_location_id: locationId,
       p_start_date: startDate,
       p_end_date: endDate,
       p_segment: segment,
-    })
-    if (dailyStatusError) throw new Error(dailyStatusError.message)
+    });
+    if (error) throw new Error(error.message);
 
-    const dailyAgg = new Map<string, {
-      workedDays: number
-      absenceDays: number
-      actualNoShowDays: number
-      creditedPresenceDays: number
-      remotePendingDays: number
-      remoteRejectedDays: number
-      missingCheckoutDays: number
-    }>()
+    const { data: dailyStatusData, error: dailyStatusError } = await db().rpc(
+      "get_member_day_status",
+      {
+        p_location_id: locationId,
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_segment: segment,
+      },
+    );
+    if (dailyStatusError) throw new Error(dailyStatusError.message);
+
+    const dailyAgg = new Map<
+      string,
+      {
+        workedDays: number;
+        absenceDays: number;
+        actualNoShowDays: number;
+        creditedPresenceDays: number;
+        remotePendingDays: number;
+        remoteRejectedDays: number;
+        missingCheckoutDays: number;
+      }
+    >();
 
     for (const daily of (dailyStatusData ?? []) as AnyRecord[]) {
-      if (!daily.membership_id || daily.day_status === "not_active") continue
+      if (!daily.membership_id || daily.day_status === "not_active") continue;
       const current = dailyAgg.get(daily.membership_id) ?? {
         workedDays: 0,
         absenceDays: 0,
@@ -2988,37 +4372,39 @@ export async function handlePerformanceIndex(req: NextRequest) {
         remotePendingDays: 0,
         remoteRejectedDays: 0,
         missingCheckoutDays: 0,
-      }
-      const workedFraction = Number(daily.worked_fraction ?? 0)
-      const absenceFraction = Number(daily.absence_fraction ?? 0)
-      current.workedDays += workedFraction
-      current.absenceDays += absenceFraction
-      if (workedFraction > 0) current.creditedPresenceDays += workedFraction
-      if (daily.day_status === "absent") current.actualNoShowDays += 1
-      if (daily.day_status === "remote_pending") current.remotePendingDays += 1
-      if (daily.day_status === "remote_rejected") current.remoteRejectedDays += 1
-      if (daily.day_status === "missing_checkout" || daily.missing_checkout_status === "pending") current.missingCheckoutDays += 1
-      dailyAgg.set(daily.membership_id, current)
+      };
+      const workedFraction = Number(daily.worked_fraction ?? 0);
+      const absenceFraction = Number(daily.absence_fraction ?? 0);
+      current.workedDays += workedFraction;
+      current.absenceDays += absenceFraction;
+      if (workedFraction > 0) current.creditedPresenceDays += workedFraction;
+      if (daily.day_status === "absent") current.actualNoShowDays += 1;
+      if (daily.day_status === "remote_pending") current.remotePendingDays += 1;
+      if (daily.day_status === "remote_rejected") current.remoteRejectedDays += 1;
+      if (daily.day_status === "missing_checkout" || daily.missing_checkout_status === "pending")
+        current.missingCheckoutDays += 1;
+      dailyAgg.set(daily.membership_id, current);
     }
 
-    const rawRows = (data ?? []) as AnyRecord[]
-    const memberships = await getMembershipsForLocation(locationId, ["active", "deactivated"])
-    const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]))
+    const rawRows = (data ?? []) as AnyRecord[];
+    const memberships = await getMembershipsForLocation(locationId, ["active", "deactivated"]);
+    const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
 
     let rows = rawRows.map((row) => {
-      const member = mMap.get(row.membership_id)
-      const expectedDays = Number(row.expected_days ?? 0)
-      const approvedLeaves = Number(row.approved_leave_days ?? 0)
-      const effectiveExpectedDays = Math.max(expectedDays - approvedLeaves, 0)
-      const daily = dailyAgg.get(row.membership_id)
-      const workedDays = Number(row.worked_days ?? 0)
-      const absenceDays = Number((daily?.absenceDays ?? Number(row.absent_days ?? 0)).toFixed(2))
-      const trackedHours = Number(row.tracked_minutes ?? 0) / 60
-      const expectedHours = Number(row.expected_minutes ?? 0) / 60
-      const attendanceScore = Number(row.attendance_points ?? row.attendance_score ?? 0)
-      const noShowDays = Number(daily?.actualNoShowDays ?? row.no_show_days ?? 0)
-      const attendancePercentage = expectedDays > 0 ? Number(((workedDays / expectedDays) * 100).toFixed(2)) : 0
-      const productivityIndex = Number(row.work_time_score ?? 0)
+      const member = mMap.get(row.membership_id);
+      const expectedDays = Number(row.expected_days ?? 0);
+      const approvedLeaves = Number(row.approved_leave_days ?? 0);
+      const effectiveExpectedDays = Math.max(expectedDays - approvedLeaves, 0);
+      const daily = dailyAgg.get(row.membership_id);
+      const workedDays = Number(row.worked_days ?? 0);
+      const absenceDays = Number((daily?.absenceDays ?? Number(row.absent_days ?? 0)).toFixed(2));
+      const trackedHours = Number(row.tracked_minutes ?? 0) / 60;
+      const expectedHours = Number(row.expected_minutes ?? 0) / 60;
+      const attendanceScore = Number(row.attendance_points ?? row.attendance_score ?? 0);
+      const noShowDays = Number(daily?.actualNoShowDays ?? row.no_show_days ?? 0);
+      const attendancePercentage =
+        expectedDays > 0 ? Number(((workedDays / expectedDays) * 100).toFixed(2)) : 0;
+      const productivityIndex = Number(row.work_time_score ?? 0);
       return {
         userId: member?.appUserId ?? row.membership_id,
         membershipId: row.membership_id,
@@ -3038,28 +4424,45 @@ export async function handlePerformanceIndex(req: NextRequest) {
         paidLeaveCount: approvedLeaves,
         sickLeaveCount: 0,
         casualLeaveCount: 0,
-        unpaidLeaveCount: Number((daily?.remoteRejectedDays ?? 0) + (daily?.remotePendingDays ?? 0)),
+        unpaidLeaveCount: Number(
+          (daily?.remoteRejectedDays ?? 0) + (daily?.remotePendingDays ?? 0),
+        ),
         approvedLeaves,
         totalWorkingHours: Number(trackedHours.toFixed(2)),
         attendanceScore,
         attendancePercentage,
         productivityIndex,
         performanceIndex: Number(((attendancePercentage + productivityIndex) / 2).toFixed(2)),
-      }
-    })
+      };
+    });
 
-    if (search) rows = rows.filter((row) => [row.name, row.employeeId, row.department, row.designation].some((value) => String(value ?? "").toLowerCase().includes(search)))
-    if (department && department !== "all") rows = rows.filter((row) => row.department === department)
-    if (designation && designation !== "all") rows = rows.filter((row) => row.designation === designation)
+    if (search)
+      rows = rows.filter((row) =>
+        [row.name, row.employeeId, row.department, row.designation].some((value) =>
+          String(value ?? "")
+            .toLowerCase()
+            .includes(search),
+        ),
+      );
+    if (department && department !== "all")
+      rows = rows.filter((row) => row.department === department);
+    if (designation && designation !== "all")
+      rows = rows.filter((row) => row.designation === designation);
 
     rows.sort((a, b) => {
-      const key = rankingMetric === "attendancePercentage" ? "attendancePercentage" : rankingMetric === "productivityIndex" ? "productivityIndex" : "performanceIndex"
-      return Number(b[key]) - Number(a[key]) || a.name.localeCompare(b.name)
-    })
+      const key =
+        rankingMetric === "attendancePercentage"
+          ? "attendancePercentage"
+          : rankingMetric === "productivityIndex"
+            ? "productivityIndex"
+            : "performanceIndex";
+      return Number(b[key]) - Number(a[key]) || a.name.localeCompare(b.name);
+    });
 
-    const paginated = paginateRows(rows, page, pageSize)
-    const avg = (key: keyof typeof rows[number]) => rows.length ? rows.reduce((sum, row) => sum + Number(row[key] ?? 0), 0) / rows.length : 0
-    const top = rows[0]
+    const paginated = paginateRows(rows, page, pageSize);
+    const avg = (key: keyof (typeof rows)[number]) =>
+      rows.length ? rows.reduce((sum, row) => sum + Number(row[key] ?? 0), 0) / rows.length : 0;
+    const top = rows[0];
 
     return NextResponse.json({
       data: paginated.data,
@@ -3075,7 +4478,12 @@ export async function handlePerformanceIndex(req: NextRequest) {
         rankingMetric,
         generatedAt: new Date().toISOString(),
       },
-      pagination: { page: paginated.page, pageSize: paginated.pageSize, totalItems: paginated.totalItems, totalPages: paginated.totalPages },
+      pagination: {
+        page: paginated.page,
+        pageSize: paginated.pageSize,
+        totalItems: paginated.totalItems,
+        totalPages: paginated.totalPages,
+      },
       permissions: {
         canCorrectRecords: Boolean(auth.context.isOwner || auth.context.isSuperadmin),
       },
@@ -3085,22 +4493,24 @@ export async function handlePerformanceIndex(req: NextRequest) {
         averageAttendancePercentage: Number(avg("attendancePercentage").toFixed(2)),
         averageProductivityIndex: Number(avg("productivityIndex").toFixed(2)),
         averagePerformanceIndex: Number(avg("performanceIndex").toFixed(2)),
-        topPerformer: top ? { name: top.name, employeeId: top.employeeId, performanceIndex: top.performanceIndex } : null,
+        topPerformer: top
+          ? { name: top.name, employeeId: top.employeeId, performanceIndex: top.performanceIndex }
+          : null,
       },
-    })
+    });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load performance index."), 500)
+    return jsonError(safeMessage(error, "Failed to load performance index."), 500);
   }
 }
 
 function normalizeEodMode(row: AnyRecord | null) {
-  return row?.is_locked || row?.locked_at ? "locked" : "live"
+  return row?.is_locked || row?.locked_at ? "locked" : "live";
 }
 
 function eodPayload(row: AnyRecord | null) {
-  const currentSnapshot = row?.current_snapshot ?? row?.snapshot ?? {}
-  const lockedSnapshot = row?.snapshot ?? currentSnapshot
-  const isLocked = Boolean(row?.is_locked || row?.locked_at)
+  const currentSnapshot = row?.current_snapshot ?? row?.snapshot ?? {};
+  const lockedSnapshot = row?.snapshot ?? currentSnapshot;
+  const isLocked = Boolean(row?.is_locked || row?.locked_at);
 
   return {
     mode: normalizeEodMode(row),
@@ -3118,32 +4528,39 @@ function eodPayload(row: AnyRecord | null) {
       post_lock_corrections: row?.post_lock_corrections ?? [],
       manager_note: row?.manager_note ?? "",
     },
-  }
+  };
 }
 
 export async function handleEodSummary(req: NextRequest) {
-  const auth = await requireManagerContext()
-  if (!auth.ok) return auth.response
+  const auth = await requireManagerContext();
+  if (!auth.ok) return auth.response;
 
   try {
-    const admin = db()
-    const url = getUrl(req)
+    const admin = db();
+    const url = getUrl(req);
 
     if (req.method === "POST") {
-      const body = await req.json().catch(() => ({}))
-      const date = normalizedText(body.date) || todayKey()
-      const { data, error } = await admin.rpc("upsert_eod_manager_note", { p_location_id: auth.context.membership?.location_id, p_summary_date: date, p_manager_note: normalizedText(body.managerNote) })
-      if (error) throw new Error(error.message)
-      const row = Array.isArray(data) ? data[0] : data
-      return NextResponse.json(eodPayload(row ?? null))
+      const body = await req.json().catch(() => ({}));
+      const date = normalizedText(body.date) || todayKey();
+      const { data, error } = await admin.rpc("upsert_eod_manager_note", {
+        p_location_id: auth.context.membership?.location_id,
+        p_summary_date: date,
+        p_manager_note: normalizedText(body.managerNote),
+      });
+      if (error) throw new Error(error.message);
+      const row = Array.isArray(data) ? data[0] : data;
+      return NextResponse.json(eodPayload(row ?? null));
     }
 
-    const date = url.searchParams.get("date") ?? todayKey()
-    const { data, error } = await admin.rpc("get_eod_summary", { p_location_id: auth.context.membership?.location_id, p_summary_date: date })
-    if (error) throw new Error(error.message)
-    const row = Array.isArray(data) ? data[0] : data
-    return NextResponse.json(eodPayload(row ?? null))
+    const date = url.searchParams.get("date") ?? todayKey();
+    const { data, error } = await admin.rpc("get_eod_summary", {
+      p_location_id: auth.context.membership?.location_id,
+      p_summary_date: date,
+    });
+    if (error) throw new Error(error.message);
+    const row = Array.isArray(data) ? data[0] : data;
+    return NextResponse.json(eodPayload(row ?? null));
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process EOD summary."), 500)
+    return jsonError(safeMessage(error, "Failed to process EOD summary."), 500);
   }
 }

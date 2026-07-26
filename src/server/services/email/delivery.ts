@@ -1,8 +1,8 @@
-import { createSupabaseAdminClient } from "@/lib/supabase/admin"
-import { sendTransactionalEmail } from "@/server/services/email/zeptomail"
-import type { EmailTemplate } from "@/server/services/email/templates"
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { EmailTemplate } from "@/server/services/email/templates";
+import { sendTransactionalEmail } from "@/server/services/email/zeptomail";
 
-type AnyRecord = Record<string, any>
+type AnyRecord = Record<string, any>;
 
 export type EmailEventType =
   | "signup_otp"
@@ -12,53 +12,55 @@ export type EmailEventType =
   | "subscription_reactivated"
   | "subscription_ends_in_3_days"
   | "subscription_ends_today"
-  | "subscription_shutdown"
+  | "subscription_shutdown";
 
 type EmailEventInput = {
-  eventType: EmailEventType
-  recipientEmail: string
-  recipientName?: string | null
-  template: EmailTemplate
-  idempotencyKey: string
-  organizationId?: string | null
-  userId?: string | null
-  transactionId?: string | null
-  subscriptionId?: string | null
-}
+  eventType: EmailEventType;
+  recipientEmail: string;
+  recipientName?: string | null;
+  template: EmailTemplate;
+  idempotencyKey: string;
+  organizationId?: string | null;
+  userId?: string | null;
+  transactionId?: string | null;
+  subscriptionId?: string | null;
+};
 
 function db() {
-  return createSupabaseAdminClient() as any
+  return createSupabaseAdminClient() as any;
 }
 
 function serializeError(error: unknown) {
-  if (error instanceof Error) return error.message
-  if (typeof error === "string") return error
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
   if (error && typeof error === "object") {
-    const record = error as AnyRecord
-    const message = record.message ?? record.error ?? record.error_message ?? record.errorMessage
-    if (typeof message === "string" && message.trim()) return message
+    const record = error as AnyRecord;
+    const message = record.message ?? record.error ?? record.error_message ?? record.errorMessage;
+    if (typeof message === "string" && message.trim()) return message;
     try {
-      return JSON.stringify(error)
+      return JSON.stringify(error);
     } catch {
-      return "Email delivery failed."
+      return "Email delivery failed.";
     }
   }
-  return "Email delivery failed."
+  return "Email delivery failed.";
 }
 
 function serializeErrorPayload(error: unknown) {
-  if (!error || typeof error !== "object") return null
+  if (!error || typeof error !== "object") return null;
   try {
-    return JSON.parse(JSON.stringify(error))
+    return JSON.parse(JSON.stringify(error));
   } catch {
-    return { error: serializeError(error) }
+    return { error: serializeError(error) };
   }
 }
 
 function isUniqueConstraintError(error: unknown) {
-  const record = error as AnyRecord | null
-  const message = typeof record?.message === "string" ? record.message : ""
-  return record?.code === "23505" || message.includes("duplicate key value violates unique constraint")
+  const record = error as AnyRecord | null;
+  const message = typeof record?.message === "string" ? record.message : "";
+  return (
+    record?.code === "23505" || message.includes("duplicate key value violates unique constraint")
+  );
 }
 
 async function existingEvent(idempotencyKey: string) {
@@ -66,17 +68,17 @@ async function existingEvent(idempotencyKey: string) {
     .from("email_events")
     .select("*")
     .eq("idempotency_key", idempotencyKey)
-    .maybeSingle()
+    .maybeSingle();
 
-  if (error) throw new Error(error.message)
-  return data
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 export async function sendEmailEvent(input: EmailEventInput) {
-  const existing = await existingEvent(input.idempotencyKey)
-  if (existing?.status === "sent") return { status: "skipped" as const, event: existing }
+  const existing = await existingEvent(input.idempotencyKey);
+  if (existing?.status === "sent") return { status: "skipped" as const, event: existing };
 
-  let event = existing
+  let event = existing;
   if (!event) {
     const { data, error } = await db()
       .from("email_events")
@@ -93,22 +95,22 @@ export async function sendEmailEvent(input: EmailEventInput) {
         subscription_id: input.subscriptionId ?? null,
       })
       .select("*")
-      .single()
+      .single();
 
     if (error) {
       if (isUniqueConstraintError(error)) {
-        const duplicate = await existingEvent(input.idempotencyKey)
-        if (duplicate?.status === "sent") return { status: "skipped" as const, event: duplicate }
-        event = duplicate
+        const duplicate = await existingEvent(input.idempotencyKey);
+        if (duplicate?.status === "sent") return { status: "skipped" as const, event: duplicate };
+        event = duplicate;
       } else {
-        throw new Error(error.message)
+        throw new Error(error.message);
       }
     } else {
-      event = data
+      event = data;
     }
   }
 
-  if (!event?.id) throw new Error("Could not create email event.")
+  if (!event?.id) throw new Error("Could not create email event.");
 
   try {
     const providerResponse = await sendTransactionalEmail({
@@ -116,7 +118,7 @@ export async function sendEmailEvent(input: EmailEventInput) {
       subject: input.template.subject,
       html: input.template.html,
       text: input.template.text,
-    })
+    });
 
     const { data, error } = await db()
       .from("email_events")
@@ -129,12 +131,12 @@ export async function sendEmailEvent(input: EmailEventInput) {
       })
       .eq("id", event.id)
       .select("*")
-      .single()
+      .single();
 
-    if (error) throw new Error(error.message)
-    return { status: "sent" as const, event: data }
+    if (error) throw new Error(error.message);
+    return { status: "sent" as const, event: data };
   } catch (error) {
-    const message = serializeError(error)
+    const message = serializeError(error);
     await db()
       .from("email_events")
       .update({
@@ -143,8 +145,8 @@ export async function sendEmailEvent(input: EmailEventInput) {
         provider_response: serializeErrorPayload(error),
         updated_at: new Date().toISOString(),
       })
-      .eq("id", event.id)
+      .eq("id", event.id);
 
-    throw new Error(message)
+    throw new Error(message);
   }
 }

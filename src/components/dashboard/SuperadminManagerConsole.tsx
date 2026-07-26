@@ -1,12 +1,12 @@
 // src/components/dashboard/SuperadminManagerConsole.tsx
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
 import { Activity, Building2, CreditCard, RefreshCw, UsersRound } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 import { PageContainer, PageHeader, SectionCard, StatCard } from "@/components/app/ui";
-import { Button } from "@/components/ui/button";
 import { getJson } from "@/components/dashboard/superadmin/org-types";
+import { Button } from "@/components/ui/button";
 
 export type SuperadminConsoleSection = "overview";
 
@@ -19,7 +19,9 @@ export default function SuperadminManagerConsole({}: { section?: SuperadminConso
     setLoading(true);
     setErrorText("");
     try {
-      const overviewData = await getJson<{ metrics: Record<string, number> }>("/api/superadmin/overview");
+      const overviewData = await getJson<{ metrics: Record<string, number> }>(
+        "/api/superadmin/overview",
+      );
       setOverview(overviewData.metrics ?? {});
     } catch (error) {
       setErrorText(error instanceof Error ? error.message : "Failed to load superadmin console.");
@@ -54,9 +56,24 @@ export default function SuperadminManagerConsole({}: { section?: SuperadminConso
 
       <div className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <StatCard label="Organizations" value={String(overview.organizations ?? 0)} icon={Building2} tone="brand" />
-          <StatCard label="Active subs" value={String(overview.subscriptionsActive ?? 0)} icon={CreditCard} tone="success" />
-          <StatCard label="Grace / expired" value={`${overview.subscriptionsGrace ?? 0} / ${overview.subscriptionsExpired ?? 0}`} icon={Activity} tone="amber" />
+          <StatCard
+            label="Organizations"
+            value={String(overview.organizations ?? 0)}
+            icon={Building2}
+            tone="brand"
+          />
+          <StatCard
+            label="Active subs"
+            value={String(overview.subscriptionsActive ?? 0)}
+            icon={CreditCard}
+            tone="success"
+          />
+          <StatCard
+            label="Grace / expired"
+            value={`${overview.subscriptionsGrace ?? 0} / ${overview.subscriptionsExpired ?? 0}`}
+            icon={Activity}
+            tone="amber"
+          />
         </div>
         <SectionCard
           title="Organization directory"
@@ -71,7 +88,8 @@ export default function SuperadminManagerConsole({}: { section?: SuperadminConso
           }
         >
           <p className="text-sm text-[var(--color-muted-foreground)]">
-            Billing overrides, audit history, and platform status live on each organization&apos;s detail page.
+            Billing overrides, audit history, and platform status live on each organization&apos;s
+            detail page.
           </p>
         </SectionCard>
       </div>

@@ -14,9 +14,9 @@
  * progress is read from native scroll so the bar still tracks.
  */
 
-import { useEffect } from "react";
-import Lenis from "lenis";
 import { motion, motionValue, useReducedMotion, useSpring } from "framer-motion";
+import Lenis from "lenis";
+import { useEffect } from "react";
 
 export const scrollProgress = motionValue(0);
 export const scrollVelocity = motionValue(0);
@@ -59,7 +59,7 @@ export function ScrollEngine() {
 
     const lenis = new Lenis({
       duration: 1.05,
-      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      easing: (t) => Math.min(1, 1.001 - 2 ** (-10 * t)),
     });
 
     const onScroll = (e: { progress: number; velocity: number }) => {

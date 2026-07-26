@@ -1,230 +1,290 @@
-import { NextResponse, type NextRequest } from "next/server"
-import { cookies } from "next/headers"
-import { createHmac } from "crypto"
-import { createSupabaseAdminClient } from "@/lib/supabase/admin"
-import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows"
-import { normalizedText, isUuid, safeEqual, createPurgeToken, validatePurgeToken, hashPurgeToken } from "./purge-token"
-import { after } from "next/server"
-import { cleanupAuthUsers } from "./purge-auth-cleanup"
-import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron"
-import { purgePlatformStatusError } from "./purge-organization-rules"
-import { clearUserRecordsCache } from "./user-records"
+import { createHmac } from "crypto";
+import { cookies } from "next/headers";
+import { after, type NextRequest, NextResponse } from "next/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows";
+import { cleanupAuthUsers } from "./purge-auth-cleanup";
+import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron";
+import { purgePlatformStatusError } from "./purge-organization-rules";
+import {
+  createPurgeToken,
+  hashPurgeToken,
+  isUuid,
+  normalizedText,
+  safeEqual,
+  validatePurgeToken,
+} from "./purge-token";
+import { clearUserRecordsCache } from "./user-records";
 
-type AnyRecord = Record<string, any>
+type AnyRecord = Record<string, any>;
 
-const GRACE_PERIOD_DAYS = 3
-const GRACE_PERIOD_MS = GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000
-const SUPERADMIN_LOGIN_ID = "office-ledger-official.org"
-const SUPERADMIN_LOGIN_PASSWORD = process.env.SUPERADMIN_LOGIN_PASSWORD ?? ""
-const SUPERADMIN_ACCESS_COOKIE = "office_ledger_superadmin_access"
-const SUPERADMIN_ACCESS_TTL_SECONDS = 8 * 60 * 60
+const GRACE_PERIOD_DAYS = 3;
+const GRACE_PERIOD_MS = GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
+const SUPERADMIN_LOGIN_ID = "office-ledger-official.org";
+const SUPERADMIN_LOGIN_PASSWORD = process.env.SUPERADMIN_LOGIN_PASSWORD ?? "";
+const SUPERADMIN_ACCESS_COOKIE = "office_ledger_superadmin_access";
+const SUPERADMIN_ACCESS_TTL_SECONDS = 8 * 60 * 60;
 
 function db() {
-  return createSupabaseAdminClient() as any
+  return createSupabaseAdminClient() as any;
 }
 
 function jsonError(message: string, status = 400) {
-  return NextResponse.json({ error: message }, { status })
+  return NextResponse.json({ error: message }, { status });
 }
 
 function positivePage(value: string | null, fallback: number) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
 function superadminAccessKey() {
-  return process.env.SUPERADMIN_ACCESS_KEY?.trim() ?? ""
+  return process.env.SUPERADMIN_ACCESS_KEY?.trim() ?? "";
 }
 
 function superadminPrincipal() {
-  return SUPERADMIN_LOGIN_ID
+  return SUPERADMIN_LOGIN_ID;
 }
 
 function signAccessCookie(principal: string, expiresAt: number) {
-  return createHmac("sha256", superadminAccessKey()).update(`${principal}.${expiresAt}`).digest("hex")
+  return createHmac("sha256", superadminAccessKey())
+    .update(`${principal}.${expiresAt}`)
+    .digest("hex");
 }
 
 async function hasSuperadminAccessCookie() {
-  const key = superadminAccessKey()
-  if (!key) return false
-  const cookieStore = await cookies()
-  const value = cookieStore.get(SUPERADMIN_ACCESS_COOKIE)?.value ?? ""
-  const [expiresRaw, signature] = value.split(".")
-  const expiresAt = Number(expiresRaw)
-  if (!Number.isFinite(expiresAt) || !signature || expiresAt <= Date.now()) return false
-  return safeEqual(signature, signAccessCookie(superadminPrincipal(), expiresAt))
+  const key = superadminAccessKey();
+  if (!key) return false;
+  const cookieStore = await cookies();
+  const value = cookieStore.get(SUPERADMIN_ACCESS_COOKIE)?.value ?? "";
+  const [expiresRaw, signature] = value.split(".");
+  const expiresAt = Number(expiresRaw);
+  if (!Number.isFinite(expiresAt) || !signature || expiresAt <= Date.now()) return false;
+  return safeEqual(signature, signAccessCookie(superadminPrincipal(), expiresAt));
 }
 
 async function setSuperadminAccessCookie() {
-  const expiresAt = Date.now() + SUPERADMIN_ACCESS_TTL_SECONDS * 1000
-  const cookieStore = await cookies()
-  cookieStore.set(SUPERADMIN_ACCESS_COOKIE, `${expiresAt}.${signAccessCookie(superadminPrincipal(), expiresAt)}`, {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SUPERADMIN_ACCESS_TTL_SECONDS,
-  })
+  const expiresAt = Date.now() + SUPERADMIN_ACCESS_TTL_SECONDS * 1000;
+  const cookieStore = await cookies();
+  cookieStore.set(
+    SUPERADMIN_ACCESS_COOKIE,
+    `${expiresAt}.${signAccessCookie(superadminPrincipal(), expiresAt)}`,
+    {
+      httpOnly: true,
+      sameSite: "strict",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: SUPERADMIN_ACCESS_TTL_SECONDS,
+    },
+  );
 }
 
 async function clearSuperadminAccessCookie() {
-  const cookieStore = await cookies()
-  cookieStore.delete(SUPERADMIN_ACCESS_COOKIE)
+  const cookieStore = await cookies();
+  cookieStore.delete(SUPERADMIN_ACCESS_COOKIE);
 }
 
 function subscriptionAccess(row: AnyRecord | null, now = new Date()) {
-  const status = row?.status ?? "inactive"
-  const periodEnd = row?.current_period_end ? new Date(row.current_period_end) : null
-  const periodEndTime = periodEnd?.getTime() ?? NaN
-  const hasValidPeriodEnd = Number.isFinite(periodEndTime)
-  const graceEndsAt = hasValidPeriodEnd ? new Date(periodEndTime + GRACE_PERIOD_MS) : null
-  const graceEndsTime = graceEndsAt?.getTime() ?? NaN
-  const paidActive = status === "active" && hasValidPeriodEnd && periodEndTime > now.getTime()
-  const inGrace = status === "active" && hasValidPeriodEnd && periodEndTime <= now.getTime() && graceEndsTime > now.getTime()
+  const status = row?.status ?? "inactive";
+  const periodEnd = row?.current_period_end ? new Date(row.current_period_end) : null;
+  const periodEndTime = periodEnd?.getTime() ?? NaN;
+  const hasValidPeriodEnd = Number.isFinite(periodEndTime);
+  const graceEndsAt = hasValidPeriodEnd ? new Date(periodEndTime + GRACE_PERIOD_MS) : null;
+  const graceEndsTime = graceEndsAt?.getTime() ?? NaN;
+  const paidActive = status === "active" && hasValidPeriodEnd && periodEndTime > now.getTime();
+  const inGrace =
+    status === "active" &&
+    hasValidPeriodEnd &&
+    periodEndTime <= now.getTime() &&
+    graceEndsTime > now.getTime();
 
   return {
     storedStatus: status,
-    effectiveStatus: paidActive ? "active" : inGrace ? "grace" : status === "active" ? "expired" : status,
+    effectiveStatus: paidActive
+      ? "active"
+      : inGrace
+        ? "grace"
+        : status === "active"
+          ? "expired"
+          : status,
     isActive: paidActive || inGrace,
     inGrace,
     graceEndsAt: graceEndsAt?.toISOString() ?? null,
-  }
+  };
 }
 
 async function superadminContext() {
-  if (!superadminAccessKey()) return { ok: false as const, status: 500, error: "SUPERADMIN_ACCESS_KEY is not configured." }
-  const hasAccess = await hasSuperadminAccessCookie()
-  if (!hasAccess) return { ok: false as const, status: 403, error: "Superadmin access authentication is required." }
+  if (!superadminAccessKey())
+    return { ok: false as const, status: 500, error: "SUPERADMIN_ACCESS_KEY is not configured." };
+  const hasAccess = await hasSuperadminAccessCookie();
+  if (!hasAccess)
+    return {
+      ok: false as const,
+      status: 403,
+      error: "Superadmin access authentication is required.",
+    };
   return {
     ok: true as const,
     context: {
       appUser: null as { id: string } | null,
       authUser: { id: superadminPrincipal(), email: SUPERADMIN_LOGIN_ID },
     },
-  }
+  };
 }
 
 export async function handleSuperadminAccess(req: NextRequest) {
   if (!superadminAccessKey()) {
-    return jsonError("SUPERADMIN_ACCESS_KEY is not configured.", 500)
+    return jsonError("SUPERADMIN_ACCESS_KEY is not configured.", 500);
   }
   // Fail closed if the login password is unset — otherwise the password factor
   // degenerates to "password === ''" and login collapses onto the access key alone.
   if (!SUPERADMIN_LOGIN_PASSWORD) {
-    return jsonError("Superadmin login is not configured.", 500)
+    return jsonError("Superadmin login is not configured.", 500);
   }
 
   if (req.method === "GET") {
-    const authenticated = await hasSuperadminAccessCookie()
-    return NextResponse.json({ authenticated, ttlSeconds: SUPERADMIN_ACCESS_TTL_SECONDS })
+    const authenticated = await hasSuperadminAccessCookie();
+    return NextResponse.json({ authenticated, ttlSeconds: SUPERADMIN_ACCESS_TTL_SECONDS });
   }
 
   if (req.method === "DELETE") {
-    await clearSuperadminAccessCookie()
-    return NextResponse.json({ authenticated: false })
+    await clearSuperadminAccessCookie();
+    return NextResponse.json({ authenticated: false });
   }
 
-  const body = await req.json().catch(() => ({}))
-  const officialMail = normalizedText(body.officialMail)
-  const password = normalizedText(body.password)
-  const accessKey = normalizedText(body.accessKey)
-  if (!safeEqual(officialMail, SUPERADMIN_LOGIN_ID) || !safeEqual(password, SUPERADMIN_LOGIN_PASSWORD)) {
-    return jsonError("Invalid superadmin login credentials.", 401)
+  const body = await req.json().catch(() => ({}));
+  const officialMail = normalizedText(body.officialMail);
+  const password = normalizedText(body.password);
+  const accessKey = normalizedText(body.accessKey);
+  if (
+    !safeEqual(officialMail, SUPERADMIN_LOGIN_ID) ||
+    !safeEqual(password, SUPERADMIN_LOGIN_PASSWORD)
+  ) {
+    return jsonError("Invalid superadmin login credentials.", 401);
   }
   if (!accessKey || !safeEqual(accessKey, superadminAccessKey())) {
-    return jsonError("Invalid superadmin access key.", 401)
+    return jsonError("Invalid superadmin access key.", 401);
   }
 
-  await setSuperadminAccessCookie()
-  return NextResponse.json({ authenticated: true, ttlSeconds: SUPERADMIN_ACCESS_TTL_SECONDS })
+  await setSuperadminAccessCookie();
+  return NextResponse.json({ authenticated: true, ttlSeconds: SUPERADMIN_ACCESS_TTL_SECONDS });
 }
 
 async function writePlatformAudit(input: {
-  actorUserId?: string | null
-  organizationId?: string | null
-  action: string
-  targetType: string
-  targetId?: string | null
-  reason: string
-  before?: AnyRecord | null
-  after?: AnyRecord | null
+  actorUserId?: string | null;
+  organizationId?: string | null;
+  action: string;
+  targetType: string;
+  targetId?: string | null;
+  reason: string;
+  before?: AnyRecord | null;
+  after?: AnyRecord | null;
 }) {
-  await db().from("audit_logs").insert({
-    organization_id: input.organizationId ?? null,
-    location_id: null,
-    actor_membership_id: null,
-    actor_user_id: input.actorUserId ?? null,
-    action: input.action,
-    target_type: input.targetType,
-    target_id: isUuid(input.targetId) ? input.targetId : null,
-    before_payload: input.before ?? null,
-    after_payload: input.after ?? null,
-    reason: input.reason,
-  })
+  await db()
+    .from("audit_logs")
+    .insert({
+      organization_id: input.organizationId ?? null,
+      location_id: null,
+      actor_membership_id: null,
+      actor_user_id: input.actorUserId ?? null,
+      action: input.action,
+      target_type: input.targetType,
+      target_id: isUuid(input.targetId) ? input.targetId : null,
+      before_payload: input.before ?? null,
+      after_payload: input.after ?? null,
+      reason: input.reason,
+    });
 }
 
 async function getOrgOwners(organizationIds: string[]) {
-  if (organizationIds.length === 0) return new Map<string, AnyRecord>()
+  if (organizationIds.length === 0) return new Map<string, AnyRecord>();
   const { data: owners, error } = await db()
     .from("memberships")
     .select("*")
     .in("organization_id", organizationIds)
     .eq("is_owner", true)
-    .order("created_at", { ascending: true })
-  if (error) throw new Error(error.message)
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(error.message);
 
-  const userIds = Array.from(new Set((owners ?? []).map((row: AnyRecord) => row.user_id).filter(Boolean)))
+  const userIds = Array.from(
+    new Set((owners ?? []).map((row: AnyRecord) => row.user_id).filter(Boolean)),
+  );
   const { data: users, error: usersError } = userIds.length
     ? await db().from("app_users").select("*").in("id", userIds)
-    : { data: [], error: null }
-  if (usersError) throw new Error(usersError.message)
+    : { data: [], error: null };
+  if (usersError) throw new Error(usersError.message);
 
-  const usersById = new Map((users ?? []).map((user: AnyRecord) => [user.id, user]))
-  const byOrg = new Map<string, AnyRecord>()
+  const usersById = new Map((users ?? []).map((user: AnyRecord) => [user.id, user]));
+  const byOrg = new Map<string, AnyRecord>();
   for (const owner of owners ?? []) {
-    if (!byOrg.has(owner.organization_id)) byOrg.set(owner.organization_id, { membership: owner, user: usersById.get(owner.user_id) ?? null })
+    if (!byOrg.has(owner.organization_id))
+      byOrg.set(owner.organization_id, {
+        membership: owner,
+        user: usersById.get(owner.user_id) ?? null,
+      });
   }
-  return byOrg
+  return byOrg;
 }
 
 async function trySendSubscriptionCancellationEmail(input: {
-  organization: AnyRecord
-  subscription: AnyRecord
-  recipientUser?: AnyRecord | null
+  organization: AnyRecord;
+  subscription: AnyRecord;
+  recipientUser?: AnyRecord | null;
 }) {
   try {
-    await sendSubscriptionCancelledEmail(input)
+    await sendSubscriptionCancelledEmail(input);
   } catch (error) {
-    await db().from("payment_events").insert({
-      organization_id: input.organization.id,
-      transaction_id: input.subscription.latest_transaction_id ?? null,
-      event_type: "email.subscription_cancelled_failed",
-      payload: { error: error instanceof Error ? error.message : "Subscription cancellation email failed." },
-    })
+    await db()
+      .from("payment_events")
+      .insert({
+        organization_id: input.organization.id,
+        transaction_id: input.subscription.latest_transaction_id ?? null,
+        event_type: "email.subscription_cancelled_failed",
+        payload: {
+          error: error instanceof Error ? error.message : "Subscription cancellation email failed.",
+        },
+      });
   }
 }
 
 async function countByOrg(table: string, organizationIds: string[]) {
-  const result = new Map<string, number>()
-  organizationIds.forEach((id) => result.set(id, 0))
-  if (organizationIds.length === 0) return result
+  const result = new Map<string, number>();
+  organizationIds.forEach((id) => result.set(id, 0));
+  if (organizationIds.length === 0) return result;
 
-  const { data, error } = await db().from(table).select("organization_id").in("organization_id", organizationIds)
-  if (error) throw new Error(error.message)
-  for (const row of data ?? []) result.set(row.organization_id, (result.get(row.organization_id) ?? 0) + 1)
-  return result
+  const { data, error } = await db()
+    .from(table)
+    .select("organization_id")
+    .in("organization_id", organizationIds);
+  if (error) throw new Error(error.message);
+  for (const row of data ?? [])
+    result.set(row.organization_id, (result.get(row.organization_id) ?? 0) + 1);
+  return result;
 }
 
 async function subscriptionsByOrg(organizationIds: string[]): Promise<Map<string, AnyRecord>> {
-  if (organizationIds.length === 0) return new Map<string, AnyRecord>()
-  const { data, error } = await db().from("organization_subscriptions").select("*, billing_plans(*)").in("organization_id", organizationIds)
-  if (error) throw new Error(error.message)
-  return new Map<string, AnyRecord>((data ?? []).map((row: AnyRecord) => [row.organization_id, row]))
+  if (organizationIds.length === 0) return new Map<string, AnyRecord>();
+  const { data, error } = await db()
+    .from("organization_subscriptions")
+    .select("*, billing_plans(*)")
+    .in("organization_id", organizationIds);
+  if (error) throw new Error(error.message);
+  return new Map<string, AnyRecord>(
+    (data ?? []).map((row: AnyRecord) => [row.organization_id, row]),
+  );
 }
 
-function serializeOrganization(row: AnyRecord, input: { owner?: AnyRecord | null; subscription?: AnyRecord | null; memberCount?: number; locationCount?: number }) {
-  const access = subscriptionAccess(input.subscription ?? null)
-  const ownerUser = input.owner?.user
+function serializeOrganization(
+  row: AnyRecord,
+  input: {
+    owner?: AnyRecord | null;
+    subscription?: AnyRecord | null;
+    memberCount?: number;
+    locationCount?: number;
+  },
+) {
+  const access = subscriptionAccess(input.subscription ?? null);
+  const ownerUser = input.owner?.user;
   return {
     id: row.id,
     name: row.name,
@@ -236,35 +296,54 @@ function serializeOrganization(row: AnyRecord, input: { owner?: AnyRecord | null
     internalNote: row.internal_note ?? "",
     isActive: row.is_active,
     createdAt: row.created_at,
-    owner: ownerUser ? { id: ownerUser.id, name: ownerUser.full_name, email: ownerUser.email, phone: ownerUser.phone } : null,
+    owner: ownerUser
+      ? {
+          id: ownerUser.id,
+          name: ownerUser.full_name,
+          email: ownerUser.email,
+          phone: ownerUser.phone,
+        }
+      : null,
     memberCount: input.memberCount ?? 0,
     locationCount: input.locationCount ?? 0,
-    subscription: input.subscription ? {
-      id: input.subscription.id,
-      status: input.subscription.status,
-      effectiveStatus: access.effectiveStatus,
-      isActive: access.isActive,
-      inGrace: access.inGrace,
-      currentPeriodStart: input.subscription.current_period_start,
-      currentPeriodEnd: input.subscription.current_period_end,
-      graceEndsAt: access.graceEndsAt,
-      plan: input.subscription.billing_plans ? {
-        id: input.subscription.billing_plans.id,
-        name: input.subscription.billing_plans.name,
-        code: input.subscription.billing_plans.code,
-        amount: Number(input.subscription.billing_plans.amount ?? 0),
-        currency: input.subscription.billing_plans.currency,
-      } : null,
-    } : { status: "inactive", effectiveStatus: "inactive", isActive: false, inGrace: false, currentPeriodEnd: null, graceEndsAt: null, plan: null },
-  }
+    subscription: input.subscription
+      ? {
+          id: input.subscription.id,
+          status: input.subscription.status,
+          effectiveStatus: access.effectiveStatus,
+          isActive: access.isActive,
+          inGrace: access.inGrace,
+          currentPeriodStart: input.subscription.current_period_start,
+          currentPeriodEnd: input.subscription.current_period_end,
+          graceEndsAt: access.graceEndsAt,
+          plan: input.subscription.billing_plans
+            ? {
+                id: input.subscription.billing_plans.id,
+                name: input.subscription.billing_plans.name,
+                code: input.subscription.billing_plans.code,
+                amount: Number(input.subscription.billing_plans.amount ?? 0),
+                currency: input.subscription.billing_plans.currency,
+              }
+            : null,
+        }
+      : {
+          status: "inactive",
+          effectiveStatus: "inactive",
+          isActive: false,
+          inGrace: false,
+          currentPeriodEnd: null,
+          graceEndsAt: null,
+          plan: null,
+        },
+  };
 }
 
 export async function handleSuperadminOverview() {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
 
   try {
-    const admin = db()
+    const admin = db();
     // Opportunistic self-heal: retry any auth-user deletions that failed during a prior org
     // purge (the purge itself is synchronous — this is only a retry net). Runs AFTER the
     // response via after(), so it never slows the dashboard and still completes on Vercel
@@ -273,131 +352,170 @@ export async function handleSuperadminOverview() {
     // for a scheduled purge-cleanup cron on any host.
     after(() =>
       runPurgeAuthCleanupSweep(admin, { maxOrgs: 5 }).catch((error) => {
-        console.error("[superadmin] opportunistic purge cleanup failed", error)
+        console.error("[superadmin] opportunistic purge cleanup failed", error);
       }),
-    )
-    const [
-      orgs,
-      users,
-      activeSubscriptions,
-      failedPayments,
-      supportNotes,
-    ] = await Promise.all([
+    );
+    const [orgs, users, activeSubscriptions, failedPayments, supportNotes] = await Promise.all([
       admin.from("organizations").select("id, platform_status, created_at"),
       admin.from("app_users").select("id, system_role, created_at"),
       admin.from("organization_subscriptions").select("*"),
       admin.from("payment_transactions").select("id").in("status", ["failed", "mismatched"]),
       admin.from("organization_support_notes").select("id"),
-    ])
+    ]);
     for (const result of [orgs, users, activeSubscriptions, failedPayments, supportNotes]) {
-      if (result.error) throw new Error(result.error.message)
+      if (result.error) throw new Error(result.error.message);
     }
 
-    const subscriptionRows = activeSubscriptions.data ?? []
-    const effectiveCounts = subscriptionRows.reduce((acc: Record<string, number>, row: AnyRecord) => {
-      const status = subscriptionAccess(row).effectiveStatus
-      acc[status] = (acc[status] ?? 0) + 1
-      return acc
-    }, {})
+    const subscriptionRows = activeSubscriptions.data ?? [];
+    const effectiveCounts = subscriptionRows.reduce(
+      (acc: Record<string, number>, row: AnyRecord) => {
+        const status = subscriptionAccess(row).effectiveStatus;
+        acc[status] = (acc[status] ?? 0) + 1;
+        return acc;
+      },
+      {},
+    );
 
     return NextResponse.json({
       metrics: {
         organizations: orgs.data?.length ?? 0,
-        suspendedOrganizations: (orgs.data ?? []).filter((row: AnyRecord) => row.platform_status === "suspended").length,
+        suspendedOrganizations: (orgs.data ?? []).filter(
+          (row: AnyRecord) => row.platform_status === "suspended",
+        ).length,
         users: users.data?.length ?? 0,
-        superadmins: (users.data ?? []).filter((row: AnyRecord) => row.system_role === "superadmin").length,
+        superadmins: (users.data ?? []).filter((row: AnyRecord) => row.system_role === "superadmin")
+          .length,
         subscriptionsActive: effectiveCounts.active ?? 0,
         subscriptionsGrace: effectiveCounts.grace ?? 0,
         subscriptionsExpired: effectiveCounts.expired ?? 0,
         failedPayments: failedPayments.data?.length ?? 0,
         supportNotes: supportNotes.data?.length ?? 0,
       },
-    })
+    });
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load superadmin overview.", 500)
+    return jsonError(
+      error instanceof Error ? error.message : "Failed to load superadmin overview.",
+      500,
+    );
   }
 }
 
 export async function handleSuperadminOrganizations(req: NextRequest) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
 
   try {
-    const url = new URL(req.url)
-    const search = normalizedText(url.searchParams.get("search"))
-    const platformStatus = normalizedText(url.searchParams.get("platformStatus"))
-    const billingStatus = normalizedText(url.searchParams.get("billingStatus"))
-    const page = positivePage(url.searchParams.get("page"), 1)
-    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 20), 100)
-    const from = (page - 1) * pageSize
-    const to = from + pageSize - 1
-    const hasBillingFilter = Boolean(billingStatus && billingStatus !== "all")
+    const url = new URL(req.url);
+    const search = normalizedText(url.searchParams.get("search"));
+    const platformStatus = normalizedText(url.searchParams.get("platformStatus"));
+    const billingStatus = normalizedText(url.searchParams.get("billingStatus"));
+    const page = positivePage(url.searchParams.get("page"), 1);
+    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 20), 100);
+    const from = (page - 1) * pageSize;
+    const to = from + pageSize - 1;
+    const hasBillingFilter = Boolean(billingStatus && billingStatus !== "all");
 
-    let query = db().from("organizations").select("*", { count: "exact" }).order("created_at", { ascending: false })
+    let query = db()
+      .from("organizations")
+      .select("*", { count: "exact" })
+      .order("created_at", { ascending: false });
     if (search) {
       // Strip PostgREST filter-grouping chars so a comma/paren in the term can't break .or() parsing (or inject filter syntax).
-      const safeSearch = search.replace(/[(),]/g, " ").trim()
-      if (safeSearch) query = query.or(`name.ilike.%${safeSearch}%,billing_email.ilike.%${safeSearch}%`)
+      const safeSearch = search.replace(/[(),]/g, " ").trim();
+      if (safeSearch)
+        query = query.or(`name.ilike.%${safeSearch}%,billing_email.ilike.%${safeSearch}%`);
     }
-    if (platformStatus && platformStatus !== "all") query = query.eq("platform_status", platformStatus)
+    if (platformStatus && platformStatus !== "all")
+      query = query.eq("platform_status", platformStatus);
 
     // billingStatus is a computed field (effectiveStatus), so it must be applied AFTER
     // serialization. When it is active we fetch the full matching set and paginate in JS —
     // SQL .range() would slice before the filter and yield incomplete pages + wrong totals.
-    const { data: rawRows, error, count } = hasBillingFilter ? await query : await query.range(from, to)
-    if (error) throw new Error(error.message)
-    const rows = rawRows ?? []
-    const orgIds = rows.map((row: AnyRecord) => row.id)
+    const {
+      data: rawRows,
+      error,
+      count,
+    } = hasBillingFilter ? await query : await query.range(from, to);
+    if (error) throw new Error(error.message);
+    const rows = rawRows ?? [];
+    const orgIds = rows.map((row: AnyRecord) => row.id);
     const [owners, memberCounts, locationCounts, subscriptionMap] = await Promise.all([
       getOrgOwners(orgIds),
       countByOrg("memberships", orgIds),
       countByOrg("locations", orgIds),
       subscriptionsByOrg(orgIds),
-    ])
+    ]);
 
-    let organizations = rows.map((row: AnyRecord) => serializeOrganization(row, {
-      owner: owners.get(row.id),
-      memberCount: memberCounts.get(row.id),
-      locationCount: locationCounts.get(row.id),
-      subscription: subscriptionMap.get(row.id),
-    }))
+    let organizations = rows.map((row: AnyRecord) =>
+      serializeOrganization(row, {
+        owner: owners.get(row.id),
+        memberCount: memberCounts.get(row.id),
+        locationCount: locationCounts.get(row.id),
+        subscription: subscriptionMap.get(row.id),
+      }),
+    );
 
-    let totalItems = count ?? organizations.length
+    let totalItems = count ?? organizations.length;
     if (hasBillingFilter) {
-      organizations = organizations.filter((org: AnyRecord) => org.subscription.effectiveStatus === billingStatus)
-      totalItems = organizations.length
-      organizations = organizations.slice(from, to + 1)
+      organizations = organizations.filter(
+        (org: AnyRecord) => org.subscription.effectiveStatus === billingStatus,
+      );
+      totalItems = organizations.length;
+      organizations = organizations.slice(from, to + 1);
     }
 
     return NextResponse.json({
       organizations,
-      pagination: { page, pageSize, totalItems, totalPages: Math.max(1, Math.ceil(totalItems / pageSize)) },
-    })
+      pagination: {
+        page,
+        pageSize,
+        totalItems,
+        totalPages: Math.max(1, Math.ceil(totalItems / pageSize)),
+      },
+    });
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load organizations.", 500)
+    return jsonError(error instanceof Error ? error.message : "Failed to load organizations.", 500);
   }
 }
 
-export async function handleSuperadminOrganizationDetail(_req: NextRequest, organizationId: string) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400)
+export async function handleSuperadminOrganizationDetail(
+  _req: NextRequest,
+  organizationId: string,
+) {
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400);
 
   try {
-    const { data: organization, error } = await db().from("organizations").select("*").eq("id", organizationId).maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!organization) return jsonError("Organization not found.", 404)
+    const { data: organization, error } = await db()
+      .from("organizations")
+      .select("*")
+      .eq("id", organizationId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!organization) return jsonError("Organization not found.", 404);
 
-    const [owners, memberCounts, locationCounts, subscriptionMap, notes, auditRows] = await Promise.all([
-      getOrgOwners([organizationId]),
-      countByOrg("memberships", [organizationId]),
-      countByOrg("locations", [organizationId]),
-      subscriptionsByOrg([organizationId]),
-      db().from("organization_support_notes").select("*").eq("organization_id", organizationId).order("created_at", { ascending: false }).limit(20),
-      db().from("audit_logs").select("*").eq("organization_id", organizationId).order("created_at", { ascending: false }).limit(50),
-    ])
-    if (notes.error) throw new Error(notes.error.message)
-    if (auditRows.error) throw new Error(auditRows.error.message)
+    const [owners, memberCounts, locationCounts, subscriptionMap, notes, auditRows] =
+      await Promise.all([
+        getOrgOwners([organizationId]),
+        countByOrg("memberships", [organizationId]),
+        countByOrg("locations", [organizationId]),
+        subscriptionsByOrg([organizationId]),
+        db()
+          .from("organization_support_notes")
+          .select("*")
+          .eq("organization_id", organizationId)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        db()
+          .from("audit_logs")
+          .select("*")
+          .eq("organization_id", organizationId)
+          .order("created_at", { ascending: false })
+          .limit(50),
+      ]);
+    if (notes.error) throw new Error(notes.error.message);
+    if (auditRows.error) throw new Error(auditRows.error.message);
 
     return NextResponse.json({
       organization: serializeOrganization(organization, {
@@ -408,28 +526,32 @@ export async function handleSuperadminOrganizationDetail(_req: NextRequest, orga
       }),
       notes: notes.data ?? [],
       audit: auditRows.data ?? [],
-    })
+    });
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to load organization.", 500)
+    return jsonError(error instanceof Error ? error.message : "Failed to load organization.", 500);
   }
 }
 
 export async function handleSuperadminOrganizationAction(req: NextRequest, organizationId: string) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400)
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400);
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const action = normalizedText(body.action)
-    const reason = normalizedText(body.reason)
-    if (!reason) return jsonError("A reason is required for superadmin actions.", 400)
+    const body = await req.json().catch(() => ({}));
+    const action = normalizedText(body.action);
+    const reason = normalizedText(body.reason);
+    if (!reason) return jsonError("A reason is required for superadmin actions.", 400);
 
-    const { data: before, error: beforeError } = await db().from("organizations").select("*").eq("id", organizationId).maybeSingle()
-    if (beforeError) throw new Error(beforeError.message)
-    if (!before) return jsonError("Organization not found.", 404)
+    const { data: before, error: beforeError } = await db()
+      .from("organizations")
+      .select("*")
+      .eq("id", organizationId)
+      .maybeSingle();
+    if (beforeError) throw new Error(beforeError.message);
+    if (!before) return jsonError("Organization not found.", 404);
 
-    let patch: AnyRecord
+    let patch: AnyRecord;
     if (action === "suspend") {
       patch = {
         platform_status: "suspended",
@@ -437,7 +559,7 @@ export async function handleSuperadminOrganizationAction(req: NextRequest, organ
         suspended_by_user_id: auth.context.appUser?.id ?? null,
         suspension_reason: reason,
         updated_at: new Date().toISOString(),
-      }
+      };
     } else if (action === "reactivate") {
       patch = {
         platform_status: "active",
@@ -445,19 +567,26 @@ export async function handleSuperadminOrganizationAction(req: NextRequest, organ
         suspended_by_user_id: null,
         suspension_reason: null,
         updated_at: new Date().toISOString(),
-      }
+      };
     } else if (action === "update_internal_note") {
       patch = {
         internal_note: normalizedText(body.note) || null,
-        internal_tags: Array.isArray(body.tags) ? body.tags.map((tag: unknown) => normalizedText(tag)).filter(Boolean) : [],
+        internal_tags: Array.isArray(body.tags)
+          ? body.tags.map((tag: unknown) => normalizedText(tag)).filter(Boolean)
+          : [],
         updated_at: new Date().toISOString(),
-      }
+      };
     } else {
-      return jsonError("Unsupported organization action.", 400)
+      return jsonError("Unsupported organization action.", 400);
     }
 
-    const { data: after, error } = await db().from("organizations").update(patch).eq("id", organizationId).select("*").single()
-    if (error) throw new Error(error.message)
+    const { data: after, error } = await db()
+      .from("organizations")
+      .update(patch)
+      .eq("id", organizationId)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
     await writePlatformAudit({
       actorUserId: auth.context.appUser?.id,
       organizationId,
@@ -467,32 +596,41 @@ export async function handleSuperadminOrganizationAction(req: NextRequest, organ
       reason,
       before,
       after,
-    })
+    });
 
-    return NextResponse.json({ organization: after })
+    return NextResponse.json({ organization: after });
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to update organization.", 500)
+    return jsonError(
+      error instanceof Error ? error.message : "Failed to update organization.",
+      500,
+    );
   }
 }
 
 export async function handleSuperadminSupportNotes(req: NextRequest, organizationId: string) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400)
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400);
 
   try {
     if (req.method === "POST") {
-      const body = await req.json().catch(() => ({}))
-      const note = normalizedText(body.note)
-      if (!note) return jsonError("Support note is required.", 400)
-      const tags = Array.isArray(body.tags) ? body.tags.map((tag: unknown) => normalizedText(tag)).filter(Boolean) : []
-      const { data, error } = await db().from("organization_support_notes").insert({
-        organization_id: organizationId,
-        note,
-        tags,
-        created_by_user_id: auth.context.appUser?.id ?? null,
-      }).select("*").single()
-      if (error) throw new Error(error.message)
+      const body = await req.json().catch(() => ({}));
+      const note = normalizedText(body.note);
+      if (!note) return jsonError("Support note is required.", 400);
+      const tags = Array.isArray(body.tags)
+        ? body.tags.map((tag: unknown) => normalizedText(tag)).filter(Boolean)
+        : [];
+      const { data, error } = await db()
+        .from("organization_support_notes")
+        .insert({
+          organization_id: organizationId,
+          note,
+          tags,
+          created_by_user_id: auth.context.appUser?.id ?? null,
+        })
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
       await writePlatformAudit({
         actorUserId: auth.context.appUser?.id,
         organizationId,
@@ -501,45 +639,65 @@ export async function handleSuperadminSupportNotes(req: NextRequest, organizatio
         targetId: data.id,
         reason: "Support note added.",
         after: data,
-      })
-      return NextResponse.json({ note: data }, { status: 201 })
+      });
+      return NextResponse.json({ note: data }, { status: 201 });
     }
 
-    const { data, error } = await db().from("organization_support_notes").select("*").eq("organization_id", organizationId).order("created_at", { ascending: false }).limit(50)
-    if (error) throw new Error(error.message)
-    return NextResponse.json({ notes: data ?? [] })
+    const { data, error } = await db()
+      .from("organization_support_notes")
+      .select("*")
+      .eq("organization_id", organizationId)
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error) throw new Error(error.message);
+    return NextResponse.json({ notes: data ?? [] });
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to process support notes.", 500)
+    return jsonError(
+      error instanceof Error ? error.message : "Failed to process support notes.",
+      500,
+    );
   }
 }
 
 export async function handleSuperadminBillingAction(req: NextRequest) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const organizationId = normalizedText(body.organizationId)
-    const action = normalizedText(body.action)
-    const reason = normalizedText(body.reason)
-    if (!isUuid(organizationId)) return jsonError("Valid organization id is required.", 400)
-    if (!reason) return jsonError("A reason is required for superadmin billing actions.", 400)
+    const body = await req.json().catch(() => ({}));
+    const organizationId = normalizedText(body.organizationId);
+    const action = normalizedText(body.action);
+    const reason = normalizedText(body.reason);
+    if (!isUuid(organizationId)) return jsonError("Valid organization id is required.", 400);
+    if (!reason) return jsonError("A reason is required for superadmin billing actions.", 400);
 
-    const { data: organization, error: orgError } = await db().from("organizations").select("*").eq("id", organizationId).maybeSingle()
-    if (orgError) throw new Error(orgError.message)
-    if (!organization) return jsonError("Organization not found.", 404)
+    const { data: organization, error: orgError } = await db()
+      .from("organizations")
+      .select("*")
+      .eq("id", organizationId)
+      .maybeSingle();
+    if (orgError) throw new Error(orgError.message);
+    if (!organization) return jsonError("Organization not found.", 404);
 
-    const { data: plan, error: planError } = await db().from("billing_plans").select("*").eq("code", "workspace_monthly").maybeSingle()
-    if (planError) throw new Error(planError.message)
-    if (!plan) return jsonError("Default billing plan is not configured.", 500)
+    const { data: plan, error: planError } = await db()
+      .from("billing_plans")
+      .select("*")
+      .eq("code", "workspace_monthly")
+      .maybeSingle();
+    if (planError) throw new Error(planError.message);
+    if (!plan) return jsonError("Default billing plan is not configured.", 500);
 
-    const { data: before } = await db().from("organization_subscriptions").select("*").eq("organization_id", organizationId).maybeSingle()
-    const now = new Date()
-    let payload: AnyRecord
+    const { data: before } = await db()
+      .from("organization_subscriptions")
+      .select("*")
+      .eq("organization_id", organizationId)
+      .maybeSingle();
+    const now = new Date();
+    let payload: AnyRecord;
 
     if (action === "comp_month") {
-      const periodEnd = new Date(now)
-      periodEnd.setMonth(periodEnd.getMonth() + 1)
+      const periodEnd = new Date(now);
+      periodEnd.setMonth(periodEnd.getMonth() + 1);
       payload = {
         organization_id: organizationId,
         plan_id: plan.id,
@@ -548,7 +706,7 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
         current_period_end: periodEnd.toISOString(),
         latest_transaction_id: null,
         updated_at: now.toISOString(),
-      }
+      };
     } else if (action === "cancel") {
       payload = {
         organization_id: organizationId,
@@ -558,7 +716,7 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
         current_period_end: now.toISOString(),
         latest_transaction_id: before?.latest_transaction_id ?? null,
         updated_at: now.toISOString(),
-      }
+      };
     } else if (action === "test_reset") {
       payload = {
         organization_id: organizationId,
@@ -568,13 +726,17 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
         current_period_end: null,
         latest_transaction_id: null,
         updated_at: now.toISOString(),
-      }
+      };
     } else {
-      return jsonError("Unsupported billing action.", 400)
+      return jsonError("Unsupported billing action.", 400);
     }
 
-    const { data: after, error } = await db().from("organization_subscriptions").upsert(payload, { onConflict: "organization_id" }).select("*").single()
-    if (error) throw new Error(error.message)
+    const { data: after, error } = await db()
+      .from("organization_subscriptions")
+      .upsert(payload, { onConflict: "organization_id" })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
     await writePlatformAudit({
       actorUserId: auth.context.appUser?.id,
       organizationId,
@@ -584,87 +746,107 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
       reason,
       before,
       after,
-    })
+    });
     if (action === "cancel" && before?.status !== "cancelled") {
-      const owner = (await getOrgOwners([organizationId])).get(organizationId)
+      const owner = (await getOrgOwners([organizationId])).get(organizationId);
       await trySendSubscriptionCancellationEmail({
         organization,
         subscription: after,
         recipientUser: owner?.user ?? null,
-      })
+      });
     }
 
-    return NextResponse.json({ subscription: after })
+    return NextResponse.json({ subscription: after });
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to update subscription.", 500)
+    return jsonError(
+      error instanceof Error ? error.message : "Failed to update subscription.",
+      500,
+    );
   }
 }
 
-const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function generateInviteCode() {
-  return Array.from({ length: 6 }, () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)]).join("")
+  return Array.from(
+    { length: 6 },
+    () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)],
+  ).join("");
 }
 
 async function uniqueInviteCode() {
-  const admin = db()
+  const admin = db();
   for (let i = 0; i < 12; i += 1) {
-    const code = generateInviteCode()
-    const { data, error } = await admin.from("locations").select("id").ilike("invite_code", code).maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!data) return code
+    const code = generateInviteCode();
+    const { data, error } = await admin
+      .from("locations")
+      .select("id")
+      .ilike("invite_code", code)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return code;
   }
-  return generateInviteCode()
+  return generateInviteCode();
 }
 
 export async function handleSuperadminProvision(req: NextRequest) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const organizationMode = body.organizationMode === "existing" ? "existing" : "new"
-    const organizationId = normalizedText(body.organizationId)
-    const organizationName = normalizedText(body.organizationName)
-    const billingEmail = normalizedText(body.billingEmail).toLowerCase()
-    const managerName = normalizedText(body.managerName)
-    const managerEmail = normalizedText(body.managerEmail).toLowerCase()
-    const managerPassword = typeof body.managerPassword === "string" ? body.managerPassword : ""
-    const managerEmployeeId = normalizedText(body.managerEmployeeId).toUpperCase()
-    const managerPhone = normalizedText(body.managerPhone)
-    const officeName = normalizedText(body.officeName)
-    const officeAddress = normalizedText(body.officeAddress)
-    const officeTimezone = normalizedText(body.officeTimezone) || "Asia/Dhaka"
+    const body = await req.json().catch(() => ({}));
+    const organizationMode = body.organizationMode === "existing" ? "existing" : "new";
+    const organizationId = normalizedText(body.organizationId);
+    const organizationName = normalizedText(body.organizationName);
+    const billingEmail = normalizedText(body.billingEmail).toLowerCase();
+    const managerName = normalizedText(body.managerName);
+    const managerEmail = normalizedText(body.managerEmail).toLowerCase();
+    const managerPassword = typeof body.managerPassword === "string" ? body.managerPassword : "";
+    const managerEmployeeId = normalizedText(body.managerEmployeeId).toUpperCase();
+    const managerPhone = normalizedText(body.managerPhone);
+    const officeName = normalizedText(body.officeName);
+    const officeAddress = normalizedText(body.officeAddress);
+    const officeTimezone = normalizedText(body.officeTimezone) || "Asia/Dhaka";
 
     if (!managerName || !managerEmail || !managerPassword || !managerEmployeeId || !managerPhone) {
-      return jsonError("Manager name, email, password, employee ID, and phone are required.", 400)
+      return jsonError("Manager name, email, password, employee ID, and phone are required.", 400);
     }
-    if (managerPassword.length < 8) return jsonError("Manager password must be at least 8 characters.", 400)
-    if (!officeName || !officeAddress) return jsonError("Office name and address are required.", 400)
+    if (managerPassword.length < 8)
+      return jsonError("Manager password must be at least 8 characters.", 400);
+    if (!officeName || !officeAddress)
+      return jsonError("Office name and address are required.", 400);
     if (organizationMode === "existing") {
-      if (!isUuid(organizationId)) return jsonError("Select a valid organization first.", 400)
+      if (!isUuid(organizationId)) return jsonError("Select a valid organization first.", 400);
     } else if (!organizationName || !billingEmail) {
-      return jsonError("Organization name and billing email are required when creating a new organization.", 400)
+      return jsonError(
+        "Organization name and billing email are required when creating a new organization.",
+        400,
+      );
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingEmail)) {
-      return jsonError("Enter a valid billing email address.", 400)
+      return jsonError("Enter a valid billing email address.", 400);
     }
 
-    const admin = db()
-    let organization: AnyRecord
+    const admin = db();
+    let organization: AnyRecord;
 
     if (organizationMode === "existing") {
-      const { data, error } = await admin.from("organizations").select("*").eq("id", organizationId).maybeSingle()
-      if (error) throw new Error(error.message)
-      if (!data) return jsonError("Organization not found.", 404)
-      organization = data
+      const { data, error } = await admin
+        .from("organizations")
+        .select("*")
+        .eq("id", organizationId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) return jsonError("Organization not found.", 404);
+      organization = data;
     } else {
       const { data: duplicateBilling, error: billingDupError } = await admin
         .from("organizations")
         .select("id")
         .ilike("billing_email", billingEmail)
-        .maybeSingle()
-      if (billingDupError) throw new Error(billingDupError.message)
-      if (duplicateBilling) return jsonError("An organization with this billing email already exists.", 409)
+        .maybeSingle();
+      if (billingDupError) throw new Error(billingDupError.message);
+      if (duplicateBilling)
+        return jsonError("An organization with this billing email already exists.", 409);
 
       const { data, error } = await admin
         .from("organizations")
@@ -675,41 +857,43 @@ export async function handleSuperadminProvision(req: NextRequest) {
           created_by_user_id: null,
         })
         .select("*")
-        .single()
-      if (error) throw new Error(error.message)
-      organization = data
+        .single();
+      if (error) throw new Error(error.message);
+      organization = data;
     }
 
     const { data: existingAppUser, error: existingAppUserError } = await admin
       .from("app_users")
       .select("id")
       .ilike("email", managerEmail)
-      .maybeSingle()
-    if (existingAppUserError) throw new Error(existingAppUserError.message)
-    if (existingAppUser) return jsonError("An account with this manager email already exists.", 409)
+      .maybeSingle();
+    if (existingAppUserError) throw new Error(existingAppUserError.message);
+    if (existingAppUser)
+      return jsonError("An account with this manager email already exists.", 409);
 
     const { data: duplicateEmployee, error: employeeDupError } = await admin
       .from("memberships")
       .select("id")
       .eq("organization_id", organization.id)
       .ilike("employee_id", managerEmployeeId)
-      .maybeSingle()
-    if (employeeDupError) throw new Error(employeeDupError.message)
-    if (duplicateEmployee) return jsonError("A member with this employee ID already exists in the organization.", 409)
+      .maybeSingle();
+    if (employeeDupError) throw new Error(employeeDupError.message);
+    if (duplicateEmployee)
+      return jsonError("A member with this employee ID already exists in the organization.", 409);
 
     const { data: createdAuth, error: createAuthError } = await admin.auth.admin.createUser({
       email: managerEmail,
       password: managerPassword,
       email_confirm: true,
       user_metadata: { full_name: managerName },
-    })
-    if (createAuthError) throw new Error(createAuthError.message)
-    const authUserId = createdAuth.user?.id
-    if (!authUserId) throw new Error("Supabase did not return a manager user id.")
+    });
+    if (createAuthError) throw new Error(createAuthError.message);
+    const authUserId = createdAuth.user?.id;
+    if (!authUserId) throw new Error("Supabase did not return a manager user id.");
 
-    let appUser: AnyRecord | null = null
-    let location: AnyRecord | null = null
-    let membership: AnyRecord | null = null
+    let appUser: AnyRecord | null = null;
+    let location: AnyRecord | null = null;
+    let membership: AnyRecord | null = null;
 
     try {
       const { data: profile, error: profileError } = await admin
@@ -721,12 +905,12 @@ export async function handleSuperadminProvision(req: NextRequest) {
           phone: managerPhone,
         })
         .select("*")
-        .single()
-      if (profileError) throw new Error(profileError.message)
-      if (!profile) throw new Error("Failed to create manager profile.")
-      appUser = profile
+        .single();
+      if (profileError) throw new Error(profileError.message);
+      if (!profile) throw new Error("Failed to create manager profile.");
+      appUser = profile;
 
-      const inviteCode = await uniqueInviteCode()
+      const inviteCode = await uniqueInviteCode();
       const { data: locationRow, error: locationError } = await admin
         .from("locations")
         .insert({
@@ -740,10 +924,10 @@ export async function handleSuperadminProvision(req: NextRequest) {
           is_active: true,
         })
         .select("*")
-        .single()
-      if (locationError) throw new Error(locationError.message)
-      if (!locationRow) throw new Error("Failed to create office location.")
-      location = locationRow
+        .single();
+      if (locationError) throw new Error(locationError.message);
+      if (!locationRow) throw new Error("Failed to create office location.");
+      location = locationRow;
 
       const { data: membershipRow, error: membershipError } = await admin
         .from("memberships")
@@ -759,38 +943,58 @@ export async function handleSuperadminProvision(req: NextRequest) {
           approved_at: new Date().toISOString(),
         })
         .select("*")
-        .single()
-      if (membershipError) throw new Error(membershipError.message)
-      if (!membershipRow) throw new Error("Failed to create manager membership.")
-      membership = membershipRow
+        .single();
+      if (membershipError) throw new Error(membershipError.message);
+      if (!membershipRow) throw new Error("Failed to create manager membership.");
+      membership = membershipRow;
 
       const { error: activeMembershipError } = await admin
         .from("app_users")
         .update({ active_membership_id: membershipRow.id })
-        .eq("id", profile.id)
-      if (activeMembershipError) throw new Error(activeMembershipError.message)
-      clearUserRecordsCache()
+        .eq("id", profile.id);
+      if (activeMembershipError) throw new Error(activeMembershipError.message);
+      clearUserRecordsCache();
     } catch (error) {
       // Supabase builders are thenable but not Promise instances — don't chain .catch().
-      try { await admin.auth.admin.deleteUser(authUserId) } catch { /* best-effort rollback */ }
+      try {
+        await admin.auth.admin.deleteUser(authUserId);
+      } catch {
+        /* best-effort rollback */
+      }
       if (membership?.id) {
-        try { await admin.from("memberships").delete().eq("id", membership.id) } catch { /* best-effort rollback */ }
+        try {
+          await admin.from("memberships").delete().eq("id", membership.id);
+        } catch {
+          /* best-effort rollback */
+        }
       }
       if (location?.id) {
-        try { await admin.from("locations").delete().eq("id", location.id) } catch { /* best-effort rollback */ }
+        try {
+          await admin.from("locations").delete().eq("id", location.id);
+        } catch {
+          /* best-effort rollback */
+        }
       }
       if (appUser?.id) {
-        try { await admin.from("app_users").delete().eq("id", appUser.id) } catch { /* best-effort rollback */ }
+        try {
+          await admin.from("app_users").delete().eq("id", appUser.id);
+        } catch {
+          /* best-effort rollback */
+        }
       }
       if (organizationMode === "new" && organization?.id) {
-        try { await admin.from("organizations").delete().eq("id", organization.id) } catch { /* best-effort rollback */ }
+        try {
+          await admin.from("organizations").delete().eq("id", organization.id);
+        } catch {
+          /* best-effort rollback */
+        }
       }
-      clearUserRecordsCache()
-      throw error
+      clearUserRecordsCache();
+      throw error;
     }
 
     if (!appUser || !location || !membership) {
-      throw new Error("Provisioning completed without required records.")
+      throw new Error("Provisioning completed without required records.");
     }
 
     await writePlatformAudit({
@@ -800,8 +1004,12 @@ export async function handleSuperadminProvision(req: NextRequest) {
       targetType: "organization",
       targetId: organization.id,
       reason: `Provisioned manager ${managerEmail} and office ${officeName}`,
-      after: { organizationId: organization.id, locationId: location.id, managerUserId: appUser.id },
-    })
+      after: {
+        organizationId: organization.id,
+        locationId: location.id,
+        managerUserId: appUser.id,
+      },
+    });
 
     const responseBody = {
       organization: {
@@ -828,93 +1036,99 @@ export async function handleSuperadminProvision(req: NextRequest) {
         organizationId: organization.id,
         managerId: appUser.id,
       },
-    }
+    };
 
-    return NextResponse.json(responseBody, { status: 201 })
+    return NextResponse.json(responseBody, { status: 201 });
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Provisioning failed.", 500)
+    return jsonError(error instanceof Error ? error.message : "Provisioning failed.", 500);
   }
 }
 
 export async function handleSuperadminPurgeConfirm(req: NextRequest, organizationId: string) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400)
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400);
 
   try {
     const { data: org, error } = await db()
       .from("organizations")
       .select("id, name, platform_status")
       .eq("id", organizationId)
-      .maybeSingle()
-    if (error) throw new Error(error.message)
-    if (!org) return jsonError("Organization not found.", 404)
-    const purgeStatusError = purgePlatformStatusError(org.platform_status)
-    if (purgeStatusError) return jsonError(purgeStatusError, 409)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!org) return jsonError("Organization not found.", 404);
+    const purgeStatusError = purgePlatformStatusError(org.platform_status);
+    if (purgeStatusError) return jsonError(purgeStatusError, 409);
 
-    const body = await req.json().catch(() => ({}))
-    const confirmationSlug = normalizedText(body.confirmationSlug)
-    const reason = normalizedText(body.reason)
-    if (!reason) return jsonError("A reason is required for purge confirmation.", 400)
+    const body = await req.json().catch(() => ({}));
+    const confirmationSlug = normalizedText(body.confirmationSlug);
+    const reason = normalizedText(body.reason);
+    if (!reason) return jsonError("A reason is required for purge confirmation.", 400);
     if (confirmationSlug !== org.name) {
-      return jsonError("Confirmation slug does not match organization name.", 400)
+      return jsonError("Confirmation slug does not match organization name.", 400);
     }
 
-    const { token: confirmationToken, expiresAt } = createPurgeToken(organizationId, superadminAccessKey())
+    const { token: confirmationToken, expiresAt } = createPurgeToken(
+      organizationId,
+      superadminAccessKey(),
+    );
 
     return NextResponse.json({
       confirmationToken,
       expiresAt,
       organizationName: org.name,
-    })
+    });
   } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Failed to generate purge confirmation.", 500)
+    return jsonError(
+      error instanceof Error ? error.message : "Failed to generate purge confirmation.",
+      500,
+    );
   }
 }
 
 export async function handleSuperadminPurgeExecute(req: NextRequest, organizationId: string) {
-  const auth = await superadminContext()
-  if (!auth.ok) return jsonError(auth.error, auth.status)
-  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400)
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400);
 
-  let tokenHash: string | null = null
-  let rpcSucceeded = false
+  let tokenHash: string | null = null;
+  let rpcSucceeded = false;
 
   try {
-    const body = await req.json().catch(() => ({}))
-    const rawToken = normalizedText(body.confirmationToken)
-    const reason = normalizedText(body.reason)
-    if (!rawToken) return jsonError("Confirmation token is required.", 400)
-    if (!reason) return jsonError("A reason is required for purge execution.", 400)
+    const body = await req.json().catch(() => ({}));
+    const rawToken = normalizedText(body.confirmationToken);
+    const reason = normalizedText(body.reason);
+    if (!rawToken) return jsonError("Confirmation token is required.", 400);
+    if (!reason) return jsonError("A reason is required for purge execution.", 400);
 
     const { data: org, error: orgError } = await db()
       .from("organizations")
       .select("id, platform_status")
       .eq("id", organizationId)
-      .maybeSingle()
-    if (orgError) throw new Error(orgError.message)
-    if (!org) return jsonError("Organization not found.", 404)
-    const purgeStatusError = purgePlatformStatusError(org.platform_status)
-    if (purgeStatusError) return jsonError(purgeStatusError, 409)
+      .maybeSingle();
+    if (orgError) throw new Error(orgError.message);
+    if (!org) return jsonError("Organization not found.", 404);
+    const purgeStatusError = purgePlatformStatusError(org.platform_status);
+    if (purgeStatusError) return jsonError(purgeStatusError, 409);
 
-    const tokenCheck = validatePurgeToken(rawToken, organizationId, superadminAccessKey())
+    const tokenCheck = validatePurgeToken(rawToken, organizationId, superadminAccessKey());
     if (!tokenCheck.valid) {
-      return jsonError(tokenCheck.error!, 400)
+      return jsonError(tokenCheck.error!, 400);
     }
 
-    tokenHash = hashPurgeToken(rawToken, superadminAccessKey())
+    tokenHash = hashPurgeToken(rawToken, superadminAccessKey());
 
     const { error: insertError } = await db()
       .from("used_purge_tokens")
-      .insert({ token_hash: tokenHash, organization_id: organizationId })
+      .insert({ token_hash: tokenHash, organization_id: organizationId });
     if (insertError) {
       if (insertError.code === "23505") {
-        return jsonError("Confirmation token has already been used.", 400)
+        return jsonError("Confirmation token has already been used.", 400);
       }
-      return jsonError(insertError.message, 500)
+      return jsonError(insertError.message, 500);
     }
 
-    const platformStatusBefore = org.platform_status ?? "active"
+    const platformStatusBefore = org.platform_status ?? "active";
 
     await writePlatformAudit({
       actorUserId: auth.context.appUser?.id,
@@ -925,16 +1139,17 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
       reason,
       before: { platform_status: platformStatusBefore },
       after: { platform_status: "purging" },
-    })
+    });
 
-    const { data: result, error: rpcError } = await db()
-      .rpc("purge_organization", { p_org_id: organizationId })
+    const { data: result, error: rpcError } = await db().rpc("purge_organization", {
+      p_org_id: organizationId,
+    });
 
     // The purge deletes memberships/app_users wholesale, so nothing cached survives it.
-    clearUserRecordsCache()
+    clearUserRecordsCache();
 
     if (rpcError) {
-      await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash)
+      await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash);
       await writePlatformAudit({
         actorUserId: auth.context.appUser?.id,
         organizationId,
@@ -944,12 +1159,12 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
         reason: rpcError.message,
         before: { platform_status: platformStatusBefore },
         after: { error: rpcError.message },
-      })
-      return jsonError(`Purge failed: ${rpcError.message}`, 500)
+      });
+      return jsonError(`Purge failed: ${rpcError.message}`, 500);
     }
 
     if (!result?.success) {
-      await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash)
+      await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash);
       await writePlatformAudit({
         actorUserId: auth.context.appUser?.id,
         organizationId,
@@ -959,11 +1174,11 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
         reason: result?.error ?? "Unknown error",
         before: { platform_status: platformStatusBefore },
         after: { error: result?.error ?? "Unknown error" },
-      })
-      return jsonError(result?.error ?? "Purge failed.", 500)
+      });
+      return jsonError(result?.error ?? "Purge failed.", 500);
     }
 
-    rpcSucceeded = true
+    rpcSucceeded = true;
 
     await writePlatformAudit({
       actorUserId: auth.context.appUser?.id,
@@ -973,27 +1188,27 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
       targetId: organizationId,
       reason,
       after: result,
-    })
+    });
 
-    const authCleanup = await cleanupAuthUsers(organizationId, db())
+    const authCleanup = await cleanupAuthUsers(organizationId, db());
 
     return NextResponse.json({
       success: true,
       organizationName: result.organizationName,
       purgedAt: result.purgedAt,
       authCleanup,
-    })
+    });
   } catch (error) {
     // After a successful RPC the org is already gone — keep the used token for replay protection.
     if (tokenHash && !rpcSucceeded) {
       // Best-effort: the query builder has no .catch(), so guard with try/catch —
       // otherwise a failed rollback would mask the real error with a TypeError.
       try {
-        await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash)
+        await db().from("used_purge_tokens").delete().eq("token_hash", tokenHash);
       } catch {
         // best-effort token cleanup; ignore failures
       }
     }
-    return jsonError(error instanceof Error ? error.message : "Failed to purge organization.", 500)
+    return jsonError(error instanceof Error ? error.message : "Failed to purge organization.", 500);
   }
 }

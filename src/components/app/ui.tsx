@@ -1,9 +1,6 @@
-import type { CSSProperties, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 import { BrandMark } from "@/components/app/brand-mark";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,6 +11,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 /* ─── Layout ──────────────────────────────────────────────── */
@@ -28,23 +28,21 @@ export function PageContainer({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "page-container",
-        variant === "wide" && "page-container-wide",
-        className,
-      )}
-    >
+    <div className={cn("page-container", variant === "wide" && "page-container-wide", className)}>
       {children}
     </div>
   );
 }
 
-export function PageActions({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function PageActions({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className={cn("flex flex-wrap items-center justify-end gap-2", className)}>
-      {children}
-    </div>
+    <div className={cn("flex flex-wrap items-center justify-end gap-2", className)}>{children}</div>
   );
 }
 
@@ -64,8 +62,12 @@ export function Stack({
 type GridCols = 1 | 2 | 3 | 4 | 5 | 6;
 
 const GRID_COL_CLASS: Record<GridCols, string> = {
-  1: "grid-cols-1", 2: "grid-cols-2", 3: "grid-cols-3",
-  4: "grid-cols-4", 5: "grid-cols-5", 6: "grid-cols-6",
+  1: "grid-cols-1",
+  2: "grid-cols-2",
+  3: "grid-cols-3",
+  4: "grid-cols-4",
+  5: "grid-cols-5",
+  6: "grid-cols-6",
 };
 
 function gridColsClass(prefix: string, cols?: GridCols) {
@@ -93,7 +95,9 @@ export function ResponsiveGrid({
     gridColsClass("lg:", cols.lg),
     gridColsClass("xl:", cols.xl),
     className,
-  ].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
   return <div className={classes}>{children}</div>;
 }
 
@@ -114,17 +118,9 @@ export function PageHeader({
     <div className="rounded-2xl border border-[var(--color-navbar-border)] bg-[var(--color-office-navy)] px-5 py-5 sm:px-6 sm:py-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="max-w-2xl space-y-1.5">
-          {eyebrow ? (
-            <p className="text-xs font-medium text-[#9BC1FF]">
-              {eyebrow}
-            </p>
-          ) : null}
-          <h1 className="text-2xl font-semibold tracking-tight text-white text-balance">
-            {title}
-          </h1>
-          <p className="text-sm leading-relaxed text-white/80">
-            {description}
-          </p>
+          {eyebrow ? <p className="text-xs font-medium text-[#9BC1FF]">{eyebrow}</p> : null}
+          <h1 className="text-2xl font-semibold tracking-tight text-white text-balance">{title}</h1>
+          <p className="text-sm leading-relaxed text-white/80">{description}</p>
         </div>
         {actions ? (
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0">{actions}</div>
@@ -164,41 +160,43 @@ export function StatCard({
 }) {
   // Solid colored icon chips for visible color presence.
   const iconStyles: Record<StatTone, string> = {
-    brand:   "bg-[var(--color-primary)] text-white",
+    brand: "bg-[var(--color-primary)] text-white",
     success: "bg-[var(--color-success)] text-white",
-    amber:   "bg-[var(--color-warning)] text-white",
-    rose:    "bg-[var(--color-danger)] text-white",
-    sky:     "bg-[var(--color-info)] text-white",
-    slate:   "bg-[var(--color-office-navy)] text-white",
+    amber: "bg-[var(--color-warning)] text-white",
+    rose: "bg-[var(--color-danger)] text-white",
+    sky: "bg-[var(--color-info)] text-white",
+    slate: "bg-[var(--color-office-navy)] text-white",
   };
 
   // Flat white surface for every tone; color is carried only by the
   // icon chip and the value, so the card reads as data, not decoration.
   const valueColor: Record<StatTone, string> = {
-    brand:   "text-[var(--color-primary-text)]",
+    brand: "text-[var(--color-primary-text)]",
     success: "text-[var(--color-success-text)]",
-    amber:   "text-[var(--color-warning-text)]",
-    rose:    "text-[var(--color-danger-text)]",
-    sky:     "text-[var(--color-info-text)]",
-    slate:   "text-[var(--color-foreground)]",
+    amber: "text-[var(--color-warning-text)]",
+    rose: "text-[var(--color-danger-text)]",
+    sky: "text-[var(--color-info-text)]",
+    slate: "text-[var(--color-foreground)]",
   };
 
   // `featured` cards earn a restrained tone-colored ring so exceptions
   // (e.g. a non-zero "Absent" count) stand out against the quiet zeros.
   const featuredRing: Record<StatTone, string> = {
-    brand:   "ring-1 ring-[var(--color-primary-border)] border-[var(--color-primary-border)]",
+    brand: "ring-1 ring-[var(--color-primary-border)] border-[var(--color-primary-border)]",
     success: "ring-1 ring-[var(--color-success-border)] border-[var(--color-success-border)]",
-    amber:   "ring-1 ring-[var(--color-warning-border)] border-[var(--color-warning-border)]",
-    rose:    "ring-1 ring-[var(--color-danger-border)] border-[var(--color-danger-border)]",
-    sky:     "ring-1 ring-[var(--color-info-border)] border-[var(--color-info-border)]",
-    slate:   "ring-1 ring-[var(--color-border)] border-[var(--color-border)]",
+    amber: "ring-1 ring-[var(--color-warning-border)] border-[var(--color-warning-border)]",
+    rose: "ring-1 ring-[var(--color-danger-border)] border-[var(--color-danger-border)]",
+    sky: "ring-1 ring-[var(--color-info-border)] border-[var(--color-info-border)]",
+    slate: "ring-1 ring-[var(--color-border)] border-[var(--color-border)]",
   };
 
   return (
     <div
       className={cn(
         "rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4 transition-all duration-150",
-        featured ? cn("shadow-[0_1px_2px_rgb(10_31_61_/_0.05)]", featuredRing[tone]) : "shadow-none",
+        featured
+          ? cn("shadow-[0_1px_2px_rgb(10_31_61_/_0.05)]", featuredRing[tone])
+          : "shadow-none",
       )}
     >
       <div className="flex items-start justify-between gap-3">
@@ -208,10 +206,12 @@ export function StatCard({
             {value}
           </p>
         </div>
-        <span className={cn(
-          "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg shadow-sm",
-          iconStyles[tone],
-        )}>
+        <span
+          className={cn(
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg shadow-sm",
+            iconStyles[tone],
+          )}
+        >
           <Icon className="h-4 w-4" aria-hidden />
         </span>
       </div>
@@ -240,10 +240,12 @@ export function SectionCard({
 }) {
   if (variant === "featured") {
     return (
-      <div className={cn(
-        "overflow-hidden rounded-xl border border-[var(--color-primary-border)] bg-[var(--color-card)] shadow-[0_1px_2px_rgb(10_31_61_/_0.04)]",
-        className,
-      )}>
+      <div
+        className={cn(
+          "overflow-hidden rounded-xl border border-[var(--color-primary-border)] bg-[var(--color-card)] shadow-[0_1px_2px_rgb(10_31_61_/_0.04)]",
+          className,
+        )}
+      >
         <div className="flex flex-col gap-3 px-5 pt-5 pb-4 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--color-border)]">
           <div className="flex items-center gap-2.5 min-w-0">
             {Icon ? (
@@ -276,7 +278,9 @@ export function SectionCard({
               </span>
             ) : null}
             <div className="min-w-0">
-              <h2 className="text-base font-semibold leading-none tracking-tight text-balance text-[var(--color-foreground)]">{title}</h2>
+              <h2 className="text-base font-semibold leading-none tracking-tight text-balance text-[var(--color-foreground)]">
+                {title}
+              </h2>
               {description ? <CardDescription>{description}</CardDescription> : null}
             </div>
           </div>
@@ -292,14 +296,52 @@ export function SectionCard({
 
 type MetricTone = "success" | "warning" | "caution" | "danger" | "info" | "primary" | "muted";
 
-const METRIC_STYLES: Record<MetricTone, { bg: string; border: string; label: string; value: string }> = {
-  success: { bg: "bg-[var(--color-success-surface)]", border: "border-[var(--color-success-border)]", label: "text-[var(--color-success-text)]", value: "text-[var(--color-success-text)]" },
-  warning: { bg: "bg-[var(--color-warning-surface)]", border: "border-[var(--color-warning-border)]", label: "text-[var(--color-warning-text)]", value: "text-[var(--color-warning-text)]" },
-  caution: { bg: "bg-[var(--color-caution-surface)]", border: "border-[var(--color-caution-border)]", label: "text-[var(--color-caution-text)]", value: "text-[var(--color-caution-text)]" },
-  danger:  { bg: "bg-[var(--color-danger-surface)]",  border: "border-[var(--color-danger-border)]",  label: "text-[var(--color-danger-text)]",  value: "text-[var(--color-danger-text)]" },
-  info:    { bg: "bg-[var(--color-info-surface)]",    border: "border-[var(--color-info-border)]",    label: "text-[var(--color-info-text)]",    value: "text-[var(--color-info-text)]" },
-  primary: { bg: "bg-[var(--color-primary-muted)]",   border: "border-[var(--color-primary-border)]", label: "text-[var(--color-primary-text)]", value: "text-[var(--color-primary-text)]" },
-  muted:   { bg: "bg-[var(--color-muted)]",           border: "border-[var(--color-border)]",         label: "text-[var(--color-muted-foreground)]", value: "text-[var(--color-foreground)]" },
+const METRIC_STYLES: Record<
+  MetricTone,
+  { bg: string; border: string; label: string; value: string }
+> = {
+  success: {
+    bg: "bg-[var(--color-success-surface)]",
+    border: "border-[var(--color-success-border)]",
+    label: "text-[var(--color-success-text)]",
+    value: "text-[var(--color-success-text)]",
+  },
+  warning: {
+    bg: "bg-[var(--color-warning-surface)]",
+    border: "border-[var(--color-warning-border)]",
+    label: "text-[var(--color-warning-text)]",
+    value: "text-[var(--color-warning-text)]",
+  },
+  caution: {
+    bg: "bg-[var(--color-caution-surface)]",
+    border: "border-[var(--color-caution-border)]",
+    label: "text-[var(--color-caution-text)]",
+    value: "text-[var(--color-caution-text)]",
+  },
+  danger: {
+    bg: "bg-[var(--color-danger-surface)]",
+    border: "border-[var(--color-danger-border)]",
+    label: "text-[var(--color-danger-text)]",
+    value: "text-[var(--color-danger-text)]",
+  },
+  info: {
+    bg: "bg-[var(--color-info-surface)]",
+    border: "border-[var(--color-info-border)]",
+    label: "text-[var(--color-info-text)]",
+    value: "text-[var(--color-info-text)]",
+  },
+  primary: {
+    bg: "bg-[var(--color-primary-muted)]",
+    border: "border-[var(--color-primary-border)]",
+    label: "text-[var(--color-primary-text)]",
+    value: "text-[var(--color-primary-text)]",
+  },
+  muted: {
+    bg: "bg-[var(--color-muted)]",
+    border: "border-[var(--color-border)]",
+    label: "text-[var(--color-muted-foreground)]",
+    value: "text-[var(--color-foreground)]",
+  },
 };
 
 // Static column classes so Tailwind v4 always generates them (dynamic
@@ -325,7 +367,8 @@ export function MetricStrip({
   }>;
   className?: string;
 }) {
-  const cols = METRIC_GRID_COLS[Math.min(Math.max(metrics.length, 1), 6)] ?? "grid-cols-2 sm:grid-cols-4";
+  const cols =
+    METRIC_GRID_COLS[Math.min(Math.max(metrics.length, 1), 6)] ?? "grid-cols-2 sm:grid-cols-4";
   return (
     <div className={cn("grid gap-2", cols, className)}>
       {metrics.map((m) => {
@@ -335,7 +378,9 @@ export function MetricStrip({
         return (
           <div key={m.label} className={cn("rounded-lg border px-3 py-2.5", s.bg, s.border)}>
             <div className="flex items-center justify-between gap-2">
-              <p className={cn("text-[11px] font-semibold uppercase tracking-wide", s.label)}>{m.label}</p>
+              <p className={cn("text-[11px] font-semibold uppercase tracking-wide", s.label)}>
+                {m.label}
+              </p>
               {Icon ? <Icon className={cn("h-3 w-3 shrink-0", s.value)} aria-hidden /> : null}
             </div>
             <p className={cn("mt-1 text-xl font-bold tabular-nums", s.value)}>{m.value}</p>
@@ -357,7 +402,16 @@ export function StaggerChildren({
   className?: string;
   as?: "div" | "ul" | "ol";
 }) {
-  const staggerClasses = ["stagger-1", "stagger-2", "stagger-3", "stagger-4", "stagger-5", "stagger-6", "stagger-7", "stagger-8"];
+  const staggerClasses = [
+    "stagger-1",
+    "stagger-2",
+    "stagger-3",
+    "stagger-4",
+    "stagger-5",
+    "stagger-6",
+    "stagger-7",
+    "stagger-8",
+  ];
   return (
     <Tag className={cn("flex flex-col gap-3", className)}>
       {Array.isArray(children)
@@ -391,17 +445,21 @@ export function CalloutCard({
   const s = METRIC_STYLES[tone];
   return (
     <div className={cn("rounded-xl border p-4", s.bg, s.border, className)}>
-      {(title || action) ? (
+      {title || action ? (
         <div className="mb-3 flex items-center justify-between gap-3">
-          {title ? <p className={cn("text-xs font-semibold uppercase tracking-wider", s.label)}>{title}</p> : null}
+          {title ? (
+            <p className={cn("text-xs font-semibold uppercase tracking-wider", s.label)}>{title}</p>
+          ) : null}
           {action}
         </div>
       ) : null}
-      <div className={cn(
-        "text-sm leading-6",
-        mono ? "font-mono text-[11px] leading-5 whitespace-pre-wrap" : "",
-        s.value,
-      )}>
+      <div
+        className={cn(
+          "text-sm leading-6",
+          mono ? "font-mono text-[11px] leading-5 whitespace-pre-wrap" : "",
+          s.value,
+        )}
+      >
         {children}
       </div>
     </div>
@@ -451,7 +509,11 @@ export function PageLoadingSkeleton({
           <div className="w-full max-w-lg rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] px-6 py-8 text-center shadow-[0_18px_55px_rgb(10_31_61_/_0.10)]">
             <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[var(--color-primary-muted)]">
               <div className="loading-orbit relative flex h-14 w-14 items-center justify-center rounded-full border border-[var(--color-primary-border)] bg-[var(--color-card)]">
-                <BrandMark compact href="/manager-dashboard" className="pointer-events-none scale-90" />
+                <BrandMark
+                  compact
+                  href="/manager-dashboard"
+                  className="pointer-events-none scale-90"
+                />
               </div>
             </div>
 
@@ -498,11 +560,15 @@ export function PageLoadingSkeleton({
         <Skeleton className="h-4 w-96 max-w-full" />
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
-        {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-20 rounded-lg" />)}
+        {Array.from({ length: 3 }, (_, i) => (
+          <Skeleton key={i} className="h-20 rounded-lg" />
+        ))}
       </div>
       <Card>
         <CardContent className="p-4 space-y-3">
-          {Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}
+          {Array.from({ length: rows }, (_, i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
         </CardContent>
       </Card>
     </div>
@@ -513,7 +579,9 @@ export function TableSkeleton({ rows = 6 }: { rows?: number }) {
   return (
     <div className="space-y-2" role="status" aria-label="Loading table">
       <Skeleton className="h-10 w-full" />
-      {Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}
+      {Array.from({ length: rows }, (_, i) => (
+        <Skeleton key={i} className="h-12 w-full" />
+      ))}
     </div>
   );
 }
@@ -521,7 +589,9 @@ export function TableSkeleton({ rows = 6 }: { rows?: number }) {
 export function ListSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <div className="space-y-3" role="status" aria-label="Loading list">
-      {Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-16 w-full rounded-lg" />)}
+      {Array.from({ length: rows }, (_, i) => (
+        <Skeleton key={i} className="h-16 w-full rounded-lg" />
+      ))}
     </div>
   );
 }
@@ -545,12 +615,7 @@ export function DataTable({
         <p className="mb-2 text-xs text-[var(--color-muted-foreground)] lg:hidden">{hint}</p>
       ) : null}
       <div className="data-table-frame">
-        <div
-          className={cn(
-            "data-table-scroll",
-            stickyHeader && "data-table-sticky",
-          )}
-        >
+        <div className={cn("data-table-scroll", stickyHeader && "data-table-sticky")}>
           {children}
         </div>
       </div>
@@ -560,7 +625,13 @@ export function DataTable({
 
 /* ─── Filter Components ───────────────────────────────────── */
 
-export function FilterBar({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function FilterBar({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return (
     <div
       className={cn(
@@ -588,7 +659,11 @@ export function FilterField({
 }) {
   return (
     <label
-      className={cn("flex flex-col gap-1.5", shrink ? "w-auto" : "w-full sm:w-auto sm:flex-1", className)}
+      className={cn(
+        "flex flex-col gap-1.5",
+        shrink ? "w-auto" : "w-full sm:w-auto sm:flex-1",
+        className,
+      )}
       style={{ "--filter-min-w": minWidth } as CSSProperties}
     >
       <span className="text-xs font-medium text-[var(--color-muted-foreground)]">{label}</span>
@@ -599,13 +674,30 @@ export function FilterField({
 
 /* ─── Mobile Table Cards ──────────────────────────────────── */
 
-export function MobileTableCards({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function MobileTableCards({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return <ul className={cn("list-none space-y-2 md:hidden", className)}>{children}</ul>;
 }
 
-export function MobileTableCard({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function MobileTableCard({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <li className={cn("rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4", className)}>
+    <li
+      className={cn(
+        "rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4",
+        className,
+      )}
+    >
       {children}
     </li>
   );
@@ -621,10 +713,16 @@ export function StatusBadge({ label, tone = "muted" }: { label: string; tone?: S
 
 export function statusToneForLabel(label: string): StatusTone {
   const n = label.toLowerCase();
-  if (["approved", "present", "active", "done", "finalized", "resolved", "checked in"].some((k) => n.includes(k))) return "success";
+  if (
+    ["approved", "present", "active", "done", "finalized", "resolved", "checked in"].some((k) =>
+      n.includes(k),
+    )
+  )
+    return "success";
   if (n.includes("late")) return "caution";
   if (["pending", "review", "open", "needs"].some((k) => n.includes(k))) return "warning";
-  if (["rejected", "absent", "blocked", "urgent", "high", "critical"].some((k) => n.includes(k))) return "danger";
+  if (["rejected", "absent", "blocked", "urgent", "high", "critical"].some((k) => n.includes(k)))
+    return "danger";
   if (["remote", "in progress", "half", "info"].some((k) => n.includes(k))) return "info";
   return "muted";
 }
@@ -651,7 +749,12 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   return (
-    <AlertDialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onCancel(); }}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) onCancel();
+      }}
+    >
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
@@ -661,7 +764,11 @@ export function ConfirmDialog({
           <AlertDialogCancel onClick={onCancel}>{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction
             onClick={onConfirm}
-            className={danger ? "bg-[var(--color-danger)] text-[var(--color-danger-foreground)] hover:bg-[var(--color-danger)]/90" : ""}
+            className={
+              danger
+                ? "bg-[var(--color-danger)] text-[var(--color-danger-foreground)] hover:bg-[var(--color-danger)]/90"
+                : ""
+            }
           >
             {confirmLabel}
           </AlertDialogAction>
@@ -693,22 +800,40 @@ export function AuthLayout({
       <div className="w-full max-w-md animate-fade-in-up">
         <div className="mb-8 flex flex-col items-center text-center">
           <BrandMark href="/" className={isNavy ? "text-white" : undefined} />
-          <h1 className={cn(
-            "mt-6 text-2xl font-semibold tracking-tight",
-            isNavy ? "text-white" : "text-[var(--color-foreground)]",
-          )}>
+          <h1
+            className={cn(
+              "mt-6 text-2xl font-semibold tracking-tight",
+              isNavy ? "text-white" : "text-[var(--color-foreground)]",
+            )}
+          >
             {title}
           </h1>
-          <p className={cn("mt-2 text-sm", isNavy ? "text-white/68" : "text-[var(--color-muted-foreground)]")}>{description}</p>
+          <p
+            className={cn(
+              "mt-2 text-sm",
+              isNavy ? "text-white/68" : "text-[var(--color-muted-foreground)]",
+            )}
+          >
+            {description}
+          </p>
         </div>
-        <Card className={cn(
-          "shadow-lg shadow-[var(--color-primary)]/8",
-          isNavy && "border-white/10 !bg-white/95 shadow-[0_24px_70px_rgb(0_0_0_/_0.28)]",
-        )}>
+        <Card
+          className={cn(
+            "shadow-lg shadow-[var(--color-primary)]/8",
+            isNavy && "border-white/10 !bg-white/95 shadow-[0_24px_70px_rgb(0_0_0_/_0.28)]",
+          )}
+        >
           <CardContent className="p-6 sm:p-8">{children}</CardContent>
         </Card>
         {footer ? (
-          <div className={cn("mt-5 text-center text-sm", isNavy ? "text-white/68" : "text-[var(--color-muted-foreground)]")}>{footer}</div>
+          <div
+            className={cn(
+              "mt-5 text-center text-sm",
+              isNavy ? "text-white/68" : "text-[var(--color-muted-foreground)]",
+            )}
+          >
+            {footer}
+          </div>
         ) : null}
       </div>
     </div>
@@ -744,14 +869,15 @@ export function InlineAlert({
   children: ReactNode;
 }) {
   const styles = {
-    success: "bg-[var(--color-success-surface)] border-[var(--color-success-border)] text-[var(--color-success-text)]",
-    warning: "bg-[var(--color-warning-surface)] border-[var(--color-warning-border)] text-[var(--color-warning-text)]",
-    danger:  "bg-[var(--color-danger-surface)]  border-[var(--color-danger-border)]  text-[var(--color-danger-text)]",
-    info:    "bg-[var(--color-info-surface)]    border-[var(--color-info-border)]    text-[var(--color-info-text)]",
+    success:
+      "bg-[var(--color-success-surface)] border-[var(--color-success-border)] text-[var(--color-success-text)]",
+    warning:
+      "bg-[var(--color-warning-surface)] border-[var(--color-warning-border)] text-[var(--color-warning-text)]",
+    danger:
+      "bg-[var(--color-danger-surface)]  border-[var(--color-danger-border)]  text-[var(--color-danger-text)]",
+    info: "bg-[var(--color-info-surface)]    border-[var(--color-info-border)]    text-[var(--color-info-text)]",
   }[tone];
   return (
-    <div className={cn("rounded-lg border px-4 py-3 text-sm font-medium", styles)}>
-      {children}
-    </div>
+    <div className={cn("rounded-lg border px-4 py-3 text-sm font-medium", styles)}>{children}</div>
   );
 }

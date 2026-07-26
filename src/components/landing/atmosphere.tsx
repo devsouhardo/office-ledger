@@ -32,26 +32,39 @@ const CLOUDS: Record<Tone, { x: string; y: string; size: string; color: string; 
   ],
 };
 
-export function Atmosphere({ tone = "light", motes = 18, className = "" }: { tone?: Tone; motes?: number; className?: string }) {
+export function Atmosphere({
+  tone = "light",
+  motes = 18,
+  className = "",
+}: {
+  tone?: Tone;
+  motes?: number;
+  className?: string;
+}) {
   const reduce = useReducedMotion();
   const moteColor = tone === "dark" ? "rgb(255 255 255 / 0.9)" : "rgb(75 134 228 / 0.9)";
 
   return (
-    <div aria-hidden="true" className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}>
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`}
+    >
       {CLOUDS[tone].map((c, i) => (
         <div
           key={i}
           className="animate-cloud absolute rounded-full"
-          style={{
-            left: c.x,
-            top: c.y,
-            width: c.size,
-            height: c.size,
-            background: `radial-gradient(circle, ${c.color}, transparent 68%)`,
-            filter: "blur(36px)",
-            "--cloud-dur": `${c.dur}s`,
-            animationDelay: `${-i * 3}s`,
-          } as React.CSSProperties}
+          style={
+            {
+              left: c.x,
+              top: c.y,
+              width: c.size,
+              height: c.size,
+              background: `radial-gradient(circle, ${c.color}, transparent 68%)`,
+              filter: "blur(36px)",
+              "--cloud-dur": `${c.dur}s`,
+              animationDelay: `${-i * 3}s`,
+            } as React.CSSProperties
+          }
         />
       ))}
 
@@ -66,15 +79,17 @@ export function Atmosphere({ tone = "light", motes = 18, className = "" }: { ton
             <span
               key={i}
               className="animate-mote absolute bottom-0 rounded-full"
-              style={{
-                left: `${left}%`,
-                width: size,
-                height: size,
-                background: moteColor,
-                "--mote-dur": `${dur}s`,
-                "--mote-delay": `${delay}s`,
-                "--mote-opacity": opacity,
-              } as React.CSSProperties}
+              style={
+                {
+                  left: `${left}%`,
+                  width: size,
+                  height: size,
+                  background: moteColor,
+                  "--mote-dur": `${dur}s`,
+                  "--mote-delay": `${delay}s`,
+                  "--mote-opacity": opacity,
+                } as React.CSSProperties
+              }
             />
           );
         })}

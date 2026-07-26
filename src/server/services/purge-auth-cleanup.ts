@@ -1,40 +1,40 @@
 // src/server/services/purge-auth-cleanup.ts
 /** Post-purge auth.users cleanup with retry against deletion_cleanup_tasks. */
 
-import { shouldSkipAuthDeleteDueToCreatedOrgs } from "./purge-organization-rules.ts"
+import { shouldSkipAuthDeleteDueToCreatedOrgs } from "./purge-organization-rules.ts";
 
 export type CleanupAuthTask = {
-  id: string
-  resource_id: string | null
-  status: string
-  retry_count?: number | null
-  max_retries?: number | null
-  organization_id?: string | null
-}
+  id: string;
+  resource_id: string | null;
+  status: string;
+  retry_count?: number | null;
+  max_retries?: number | null;
+  organization_id?: string | null;
+};
 
 export type CleanupAuthUsersResult = {
-  completed: number
-  failed: number
-  exhausted: number
-  skipped: number
-  errors: string[]
-}
+  completed: number;
+  failed: number;
+  exhausted: number;
+  skipped: number;
+  errors: string[];
+};
 
 export type PurgeAuthAdminClient = {
-  from: (table: string) => any
-  auth: { admin: { deleteUser: (id: string) => Promise<{ error: { message: string } | null }> } }
-}
+  from: (table: string) => any;
+  auth: { admin: { deleteUser: (id: string) => Promise<{ error: { message: string } | null }> } };
+};
 
 function isRetryable(task: CleanupAuthTask): boolean {
-  const retries = task.retry_count ?? 0
-  const max = task.max_retries ?? 3
-  if (task.status === "pending") return true
-  if (task.status === "failed" && retries < max) return true
-  return false
+  const retries = task.retry_count ?? 0;
+  const max = task.max_retries ?? 3;
+  if (task.status === "pending") return true;
+  if (task.status === "failed" && retries < max) return true;
+  return false;
 }
 
 export function selectRetryableCleanupTasks(tasks: CleanupAuthTask[]): CleanupAuthTask[] {
-  return tasks.filter(isRetryable)
+  return tasks.filter(isRetryable);
 }
 
 async function survivingOrgIdsCreatedByAuthUser(
@@ -45,16 +45,16 @@ async function survivingOrgIdsCreatedByAuthUser(
     .from("app_users")
     .select("id")
     .eq("auth_user_id", authUserId)
-    .maybeSingle()
-  if (userError) throw new Error(userError.message)
-  if (!appUser?.id) return []
+    .maybeSingle();
+  if (userError) throw new Error(userError.message);
+  if (!appUser?.id) return [];
 
   const { data: orgs, error: orgError } = await admin
     .from("organizations")
     .select("id")
-    .eq("created_by_user_id", appUser.id)
-  if (orgError) throw new Error(orgError.message)
-  return (orgs ?? []).map((o: { id: string }) => o.id)
+    .eq("created_by_user_id", appUser.id);
+  if (orgError) throw new Error(orgError.message);
+  return (orgs ?? []).map((o: { id: string }) => o.id);
 }
 
 /**
@@ -72,8 +72,8 @@ export async function cleanupAuthUsers(
     exhausted: 0,
     skipped: 0,
     errors: [],
-  }
-  const attemptedIds = new Set<string>()
+  };
+  const attemptedIds = new Set<string>();
 
   while (true) {
     const { data: tasks, error } = await admin
@@ -82,28 +82,31 @@ export async function cleanupAuthUsers(
       .eq("organization_id", organizationId)
       .eq("resource_type", "auth_user")
       .in("status", ["pending", "failed"])
-      .limit(10)
+      .limit(10);
 
-    if (error) throw new Error(error.message)
+    if (error) throw new Error(error.message);
 
     const batch = selectRetryableCleanupTasks((tasks ?? []) as CleanupAuthTask[]).filter(
       (t) => !attemptedIds.has(t.id),
-    )
-    if (!batch.length) break
+    );
+    if (!batch.length) break;
 
     for (const task of batch) {
-      attemptedIds.add(task.id)
-      const nextRetry = (task.retry_count ?? 0) + 1
-      const maxRetries = task.max_retries ?? 3
+      attemptedIds.add(task.id);
+      const nextRetry = (task.retry_count ?? 0) + 1;
+      const maxRetries = task.max_retries ?? 3;
 
       try {
-        await admin.from("deletion_cleanup_tasks").update({ status: "processing" }).eq("id", task.id)
+        await admin
+          .from("deletion_cleanup_tasks")
+          .update({ status: "processing" })
+          .eq("id", task.id);
 
         if (!task.resource_id) {
-          throw new Error("Missing auth user id.")
+          throw new Error("Missing auth user id.");
         }
 
-        const survivingOrgIds = await survivingOrgIdsCreatedByAuthUser(admin, task.resource_id)
+        const survivingOrgIds = await survivingOrgIdsCreatedByAuthUser(admin, task.resource_id);
         if (shouldSkipAuthDeleteDueToCreatedOrgs(survivingOrgIds)) {
           await admin
             .from("deletion_cleanup_tasks")
@@ -112,17 +115,18 @@ export async function cleanupAuthUsers(
               completed_at: new Date().toISOString(),
               last_error: `Skipped: user still created_by on ${survivingOrgIds.length} org(s).`,
             })
-            .eq("id", task.id)
-          result.skipped += 1
-          result.completed += 1
-          continue
+            .eq("id", task.id);
+          result.skipped += 1;
+          result.completed += 1;
+          continue;
         }
 
-        const { error: deleteError } = await admin.auth.admin.deleteUser(task.resource_id)
+        const { error: deleteError } = await admin.auth.admin.deleteUser(task.resource_id);
         if (deleteError) {
-          const message = deleteError.message.toLowerCase()
-          const alreadyDeleted = message.includes("not found") || message.includes("user not found")
-          if (!alreadyDeleted) throw new Error(deleteError.message)
+          const message = deleteError.message.toLowerCase();
+          const alreadyDeleted =
+            message.includes("not found") || message.includes("user not found");
+          if (!alreadyDeleted) throw new Error(deleteError.message);
         }
 
         await admin
@@ -132,10 +136,10 @@ export async function cleanupAuthUsers(
             completed_at: new Date().toISOString(),
             last_error: null,
           })
-          .eq("id", task.id)
-        result.completed += 1
+          .eq("id", task.id);
+        result.completed += 1;
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Unknown error"
+        const message = err instanceof Error ? err.message : "Unknown error";
         await admin
           .from("deletion_cleanup_tasks")
           .update({
@@ -143,14 +147,14 @@ export async function cleanupAuthUsers(
             last_error: message,
             retry_count: nextRetry,
           })
-          .eq("id", task.id)
+          .eq("id", task.id);
 
-        result.failed += 1
-        result.errors.push(`${task.resource_id ?? task.id}: ${message}`)
-        if (nextRetry >= maxRetries) result.exhausted += 1
+        result.failed += 1;
+        result.errors.push(`${task.resource_id ?? task.id}: ${message}`);
+        if (nextRetry >= maxRetries) result.exhausted += 1;
       }
     }
   }
 
-  return result
+  return result;
 }

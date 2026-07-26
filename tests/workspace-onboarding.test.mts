@@ -1,5 +1,5 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import { isWorkspaceInUse } from "../src/lib/workspace-onboarding.ts";
 
 type Lists = Parameters<typeof isWorkspaceInUse>[0];

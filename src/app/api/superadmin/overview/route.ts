@@ -1,3 +1,3 @@
-import { handleSuperadminOverview } from "@/server/services/superadmin"
+import { handleSuperadminOverview } from "@/server/services/superadmin";
 
-export const GET = handleSuperadminOverview
+export const GET = handleSuperadminOverview;

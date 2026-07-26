@@ -1,10 +1,15 @@
 "use client";
 
-import {
-  Area, AreaChart, CartesianGrid,
-  ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from "recharts";
 import { TrendingUp } from "lucide-react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { SectionCard } from "@/components/app/ui";
 import { Badge } from "@/components/ui/badge";
 
@@ -52,7 +57,12 @@ export default function EmployeePersonalAnalytics({
                 </linearGradient>
               </defs>
               <CartesianGrid stroke="var(--color-border)" strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }} />
+              <XAxis
+                dataKey="day"
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }}
+              />
               <YAxis
                 domain={[0, 1]}
                 ticks={[0, 0.5, 1]}
@@ -63,10 +73,19 @@ export default function EmployeePersonalAnalytics({
                 width={52}
               />
               <Tooltip
-                formatter={(_value, name, item) => [item.payload.status, name === "score" ? "Status" : "Record"]}
+                formatter={(_value, name, item) => [
+                  item.payload.status,
+                  name === "score" ? "Status" : "Record",
+                ]}
                 contentStyle={CHART_TOOLTIP_STYLE}
               />
-              <Area type="monotone" dataKey="score" stroke="var(--color-chart-2)" strokeWidth={2.5} fill="url(#personalFill)" />
+              <Area
+                type="monotone"
+                dataKey="score"
+                stroke="var(--color-chart-2)"
+                strokeWidth={2.5}
+                fill="url(#personalFill)"
+              />
             </AreaChart>
           </ResponsiveContainer>
         ) : (

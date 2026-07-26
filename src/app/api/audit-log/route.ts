@@ -1,2 +1,2 @@
-import { handleAuditLog } from "@/server/services/supabase-domain"
-export const GET = handleAuditLog
+import { handleAuditLog } from "@/server/services/supabase-domain";
+export const GET = handleAuditLog;

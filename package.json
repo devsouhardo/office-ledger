@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint .",
+    "lint": "biome lint",
+    "lint:next": "eslint .",
+    "format": "biome format --write",
+    "check": "biome check --write",
     "typecheck": "tsc --noEmit --pretty false",
     "test": "tsx --test tests/*.test.mts",
     "test:e2e": "playwright test"
@@ -42,6 +45,7 @@
     "zeptomail": "^8.0.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.5.5",
     "@playwright/test": "^1.61.1",
     "@types/node": "^20",
     "@types/react": "^19",

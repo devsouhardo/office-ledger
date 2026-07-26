@@ -5,7 +5,7 @@ import { ShieldAlert, Trash2 } from "lucide-react";
 import { SectionCard } from "@/components/app/ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { type OrgRow } from "./org-types";
+import type { OrgRow } from "./org-types";
 
 export default function OrgDetailActionsCard({
   org,
@@ -29,9 +29,13 @@ export default function OrgDetailActionsCard({
     >
       <div className="flex flex-col gap-3">
         {org.platformStatus === "purging" ? (
-          <Badge variant="warning" className="w-fit">Purging…</Badge>
+          <Badge variant="warning" className="w-fit">
+            Purging…
+          </Badge>
         ) : org.platformStatus === "deleted" ? (
-          <Badge variant="danger" className="w-fit">Already deleted</Badge>
+          <Badge variant="danger" className="w-fit">
+            Already deleted
+          </Badge>
         ) : org.platformStatus === "suspended" ? (
           <Button size="sm" disabled={busy} onClick={onReactivate}>
             Reactivate organization
@@ -56,7 +60,8 @@ export default function OrgDetailActionsCard({
         ) : null}
 
         <p className="text-xs text-[var(--color-muted-foreground)]">
-          Purge permanently deletes tenant data after a two-step confirmation. Soft-delete is not available as an action.
+          Purge permanently deletes tenant data after a two-step confirmation. Soft-delete is not
+          available as an action.
         </p>
       </div>
     </SectionCard>

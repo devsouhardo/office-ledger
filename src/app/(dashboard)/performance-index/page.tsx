@@ -11,7 +11,8 @@ export default function PerformanceIndexPage() {
         description="This score is based on attendance and tracked working hours for the selected period. It is not a complete HR performance evaluation."
       >
         <p className="text-sm text-[var(--color-muted-foreground)]">
-          Use this as an attendance and work-regularity indicator, not as the only measure of employee quality.
+          Use this as an attendance and work-regularity indicator, not as the only measure of
+          employee quality.
         </p>
       </SectionCard>
       <PerformanceIndexClient />

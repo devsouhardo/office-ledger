@@ -1,27 +1,29 @@
 // src/components/dashboard/superadmin/OrgDetailClient.tsx
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { AlertTriangle, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { EmptyState, InlineAlert, PageContainer } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import OrgDetailHeader from "./OrgDetailHeader";
-import OrgDetailBillingCard from "./OrgDetailBillingCard";
-import OrgDetailOperationsCard from "./OrgDetailOperationsCard";
-import OrgDetailHealthCard from "./OrgDetailHealthCard";
+import { Textarea } from "@/components/ui/textarea";
 import OrgDetailActionsCard from "./OrgDetailActionsCard";
-import {
-  getJson,
-  type AuditLogRow,
-  type OrgRow,
-  type SupportNoteRow,
-} from "./org-types";
+import OrgDetailBillingCard from "./OrgDetailBillingCard";
+import OrgDetailHeader from "./OrgDetailHeader";
+import OrgDetailHealthCard from "./OrgDetailHealthCard";
+import OrgDetailOperationsCard from "./OrgDetailOperationsCard";
+import { type AuditLogRow, getJson, type OrgRow, type SupportNoteRow } from "./org-types";
 
 type ReasonAction = {
   title: string;
@@ -131,7 +133,11 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
     setReasonError("");
   };
 
-  const executeOrgAction = async (action: string, actionReason: string, patch: Record<string, unknown> = {}) => {
+  const executeOrgAction = async (
+    action: string,
+    actionReason: string,
+    patch: Record<string, unknown> = {},
+  ) => {
     setBusy(`org:${action}`);
     setErrorText("");
     try {
@@ -178,7 +184,8 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
   const requestOrgAction = (action: string, label: string, patch: Record<string, unknown> = {}) => {
     openReasonPrompt({
       title: label,
-      description: "Record why this platform operation is being performed. The reason will be stored in the audit trail.",
+      description:
+        "Record why this platform operation is being performed. The reason will be stored in the audit trail.",
       confirmLabel: label,
       run: (actionReason) => executeOrgAction(action, actionReason, patch),
     });
@@ -187,7 +194,8 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
   const requestBillingAction = (action: string, label: string) => {
     openReasonPrompt({
       title: label,
-      description: "Record why this billing override is being performed. The reason will be stored in the audit trail.",
+      description:
+        "Record why this billing override is being performed. The reason will be stored in the audit trail.",
       confirmLabel: label,
       run: (actionReason) => executeBillingAction(action, actionReason),
     });
@@ -241,7 +249,8 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || "Purge confirmation failed.");
-      if (!data?.confirmationToken || !data?.expiresAt) throw new Error("Invalid confirmation response from server.");
+      if (!data?.confirmationToken || !data?.expiresAt)
+        throw new Error("Invalid confirmation response from server.");
       setPurgeToken(data.confirmationToken);
       setPurgeExpiresAt(data.expiresAt);
       setPurgeStep("execute");
@@ -278,10 +287,15 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirmationToken: purgeToken, reason }),
       });
-      const data = await response.json().catch(() => null) as { error?: string; organizationName?: string } | null;
+      const data = (await response.json().catch(() => null)) as {
+        error?: string;
+        organizationName?: string;
+      } | null;
       if (!response.ok) throw new Error(data?.error || "Purge execution failed.");
       resetPurgeState();
-      showSuccess(`Organization "${data?.organizationName ?? org.name}" has been permanently deleted.`);
+      showSuccess(
+        `Organization "${data?.organizationName ?? org.name}" has been permanently deleted.`,
+      );
       router.push("/superadmin/organizations");
     } catch (error) {
       setPurgeError(error instanceof Error ? error.message : "Purge execution failed.");
@@ -311,8 +325,15 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
             {errorText}
           </div>
         ) : null}
-        <EmptyState title="Organization not found" description="It may have been purged or the id is invalid." />
-        <Button className="mt-4" variant="outline" onClick={() => router.push("/superadmin/organizations")}>
+        <EmptyState
+          title="Organization not found"
+          description="It may have been purged or the id is invalid."
+        />
+        <Button
+          className="mt-4"
+          variant="outline"
+          onClick={() => router.push("/superadmin/organizations")}
+        >
           Back to directory
         </Button>
       </PageContainer>
@@ -360,11 +381,18 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
           audit={audit}
           busy={isBusy}
           onAddSupportNote={addSupportNote}
-          onSaveOrgNote={(note) => requestOrgAction("update_internal_note", "Save organization note", { note, tags: [] })}
+          onSaveOrgNote={(note) =>
+            requestOrgAction("update_internal_note", "Save organization note", { note, tags: [] })
+          }
         />
       </div>
 
-      <Dialog open={Boolean(reasonAction)} onOpenChange={(open) => { if (!open) closeReasonPrompt(); }}>
+      <Dialog
+        open={Boolean(reasonAction)}
+        onOpenChange={(open) => {
+          if (!open) closeReasonPrompt();
+        }}
+      >
         <DialogContent>
           <form
             onSubmit={async (event) => {
@@ -383,7 +411,9 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
           >
             <DialogHeader>
               <DialogTitle>{reasonAction?.title ?? "Confirm action"}</DialogTitle>
-              <DialogDescription>{reasonAction?.description ?? "Enter a reason before continuing."}</DialogDescription>
+              <DialogDescription>
+                {reasonAction?.description ?? "Enter a reason before continuing."}
+              </DialogDescription>
             </DialogHeader>
             <div className="space-y-1.5">
               <Label htmlFor="org-detail-reason">Reason</Label>
@@ -398,17 +428,28 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
                 autoFocus
                 required
               />
-              {reasonError ? <p className="text-xs font-medium text-[var(--color-danger-text)]">{reasonError}</p> : null}
+              {reasonError ? (
+                <p className="text-xs font-medium text-[var(--color-danger-text)]">{reasonError}</p>
+              ) : null}
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={closeReasonPrompt} disabled={isBusy}>Cancel</Button>
-              <Button type="submit" disabled={isBusy}>{busy ? "Running..." : reasonAction?.confirmLabel ?? "Continue"}</Button>
+              <Button type="button" variant="outline" onClick={closeReasonPrompt} disabled={isBusy}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isBusy}>
+                {busy ? "Running..." : (reasonAction?.confirmLabel ?? "Continue")}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={purgeStep === "confirm"} onOpenChange={(open) => { if (!open) closePurge(); }}>
+      <Dialog
+        open={purgeStep === "confirm"}
+        onOpenChange={(open) => {
+          if (!open) closePurge();
+        }}
+      >
         <DialogContent>
           <form onSubmit={submitPurgeConfirm} className="space-y-4">
             <DialogHeader>
@@ -419,14 +460,18 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
             </DialogHeader>
             <InlineAlert tone="danger">
               <AlertTriangle className="mr-1 inline h-4 w-4 -mt-0.5" />
-              All locations, memberships, attendance data, and billing records will be permanently destroyed.
+              All locations, memberships, attendance data, and billing records will be permanently
+              destroyed.
             </InlineAlert>
             <div className="space-y-1.5">
               <Label htmlFor="detail-purge-reason">Reason</Label>
               <Textarea
                 id="detail-purge-reason"
                 value={purgeReason}
-                onChange={(event) => { setPurgeReason(event.target.value); if (purgeError) setPurgeError(""); }}
+                onChange={(event) => {
+                  setPurgeReason(event.target.value);
+                  if (purgeError) setPurgeError("");
+                }}
                 disabled={isBusy}
                 required
               />
@@ -436,16 +481,26 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
               <Input
                 id="detail-purge-confirm-slug"
                 value={purgeConfirmSlug}
-                onChange={(event) => { setPurgeConfirmSlug(event.target.value); if (purgeError) setPurgeError(""); }}
+                onChange={(event) => {
+                  setPurgeConfirmSlug(event.target.value);
+                  if (purgeError) setPurgeError("");
+                }}
                 placeholder={org.name}
                 disabled={isBusy}
                 required
               />
             </div>
-            {purgeError ? <p className="text-xs font-medium text-[var(--color-danger-text)]">{purgeError}</p> : null}
+            {purgeError ? (
+              <p className="text-xs font-medium text-[var(--color-danger-text)]">{purgeError}</p>
+            ) : null}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={closePurge} disabled={isBusy}>Cancel</Button>
-              <Button type="submit" disabled={isBusy || !purgeReason.trim() || purgeConfirmSlug.trim() !== org.name}>
+              <Button type="button" variant="outline" onClick={closePurge} disabled={isBusy}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={isBusy || !purgeReason.trim() || purgeConfirmSlug.trim() !== org.name}
+              >
                 {busy === "purge-confirm" ? "Requesting..." : "Continue to final confirmation"}
               </Button>
             </DialogFooter>
@@ -453,20 +508,31 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
         </DialogContent>
       </Dialog>
 
-      <Dialog open={purgeStep === "execute"} onOpenChange={(open) => { if (!open) closePurge(); }}>
+      <Dialog
+        open={purgeStep === "execute"}
+        onOpenChange={(open) => {
+          if (!open) closePurge();
+        }}
+      >
         <DialogContent>
           <form onSubmit={submitPurgeExecute} className="space-y-4">
             <DialogHeader>
               <DialogTitle>Confirm Purge Execution</DialogTitle>
-              <DialogDescription>Type the organization name to permanently delete it.</DialogDescription>
+              <DialogDescription>
+                Type the organization name to permanently delete it.
+              </DialogDescription>
             </DialogHeader>
             <InlineAlert tone="danger">
               <AlertTriangle className="mr-1 inline h-4 w-4 -mt-0.5" />
               Final confirmation: <strong>{org.name}</strong> will be permanently deleted.
             </InlineAlert>
             {purgeExpiresAt ? (
-              <p className={`text-xs font-medium ${purgeTokenExpired ? "text-[var(--color-danger-text)]" : "text-[var(--color-muted-foreground)]"}`}>
-                {purgeTokenExpired ? "Token expired — close and start again" : `Token expires in ${purgeCountdown}`}
+              <p
+                className={`text-xs font-medium ${purgeTokenExpired ? "text-[var(--color-danger-text)]" : "text-[var(--color-muted-foreground)]"}`}
+              >
+                {purgeTokenExpired
+                  ? "Token expired — close and start again"
+                  : `Token expires in ${purgeCountdown}`}
               </p>
             ) : null}
             <div className="space-y-1.5">
@@ -474,15 +540,22 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
               <Input
                 id="detail-purge-execute-slug"
                 value={purgeExecuteSlug}
-                onChange={(event) => { setPurgeExecuteSlug(event.target.value); if (purgeError) setPurgeError(""); }}
+                onChange={(event) => {
+                  setPurgeExecuteSlug(event.target.value);
+                  if (purgeError) setPurgeError("");
+                }}
                 placeholder={org.name}
                 disabled={isBusy}
                 required
               />
             </div>
-            {purgeError ? <p className="text-xs font-medium text-[var(--color-danger-text)]">{purgeError}</p> : null}
+            {purgeError ? (
+              <p className="text-xs font-medium text-[var(--color-danger-text)]">{purgeError}</p>
+            ) : null}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={closePurge} disabled={isBusy}>Cancel</Button>
+              <Button type="button" variant="outline" onClick={closePurge} disabled={isBusy}>
+                Cancel
+              </Button>
               <Button
                 type="submit"
                 disabled={isBusy || purgeExecuteSlug.trim() !== org.name || purgeTokenExpired}

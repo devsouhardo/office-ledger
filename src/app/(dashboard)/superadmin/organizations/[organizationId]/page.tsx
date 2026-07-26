@@ -2,8 +2,8 @@
 "use client";
 
 import { use } from "react";
-import SuperadminAuthShell from "@/components/dashboard/superadmin/SuperadminAuthShell";
 import OrgDetailClient from "@/components/dashboard/superadmin/OrgDetailClient";
+import SuperadminAuthShell from "@/components/dashboard/superadmin/SuperadminAuthShell";
 
 export default function SuperadminOrganizationDetailPage({
   params,

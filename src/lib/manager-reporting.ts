@@ -65,7 +65,10 @@ export interface EmployeeMasterchartResponse {
   };
 }
 
-export type PerformanceRankingMetric = "performanceIndex" | "attendancePercentage" | "productivityIndex";
+export type PerformanceRankingMetric =
+  | "performanceIndex"
+  | "attendancePercentage"
+  | "productivityIndex";
 
 export interface PerformanceIndexRow {
   userId: string;
@@ -127,7 +130,11 @@ export interface PerformanceIndexResponse {
 export type EmployeeTaskStatus = "backlog" | "todo" | "in_progress" | "done" | "blocked";
 export type EmployeeTaskPriority = "low" | "medium" | "high" | "urgent";
 export type EmployeeComplaintStatus = "new" | "reviewing" | "resolved";
-export type EmployeeComplaintCategory = "office_issue" | "hr_issue" | "technical_issue" | "management_issue";
+export type EmployeeComplaintCategory =
+  | "office_issue"
+  | "hr_issue"
+  | "technical_issue"
+  | "management_issue";
 
 export interface EmployeeProfileIdentity {
   userId: string;
@@ -314,7 +321,11 @@ export function normalizeTextField(value: string | null | undefined) {
   return normalized ? normalized : null;
 }
 
-export function buildPagination(page: number, pageSize: number, totalItems: number): ManagerReportPagination {
+export function buildPagination(
+  page: number,
+  pageSize: number,
+  totalItems: number,
+): ManagerReportPagination {
   return {
     page,
     pageSize,

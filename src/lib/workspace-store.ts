@@ -7,7 +7,11 @@ export type LeaveType = "paid" | "sick" | "casual" | "unpaid";
 export type TaskStatus = "backlog" | "todo" | "in_progress" | "done" | "blocked";
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
 export type ComplaintStatus = "new" | "reviewing" | "resolved";
-export type ComplaintCategory = "office_issue" | "hr_issue" | "technical_issue" | "management_issue";
+export type ComplaintCategory =
+  | "office_issue"
+  | "hr_issue"
+  | "technical_issue"
+  | "management_issue";
 export type NoticeType = "general" | "event" | "holiday" | "urgent";
 export type ScheduleCategory = "prayer" | "lunch" | "focus" | "other";
 
@@ -156,7 +160,9 @@ function stringValue(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
 
-function normalizeSnapshot(snapshot: Partial<WorkspaceSnapshot> | null | undefined): WorkspaceSnapshot {
+function normalizeSnapshot(
+  snapshot: Partial<WorkspaceSnapshot> | null | undefined,
+): WorkspaceSnapshot {
   const seed = buildSeedSnapshot();
   const source = snapshot ?? {};
   const office = { ...seed.office, ...(source.office ?? {}) };
@@ -166,7 +172,9 @@ function normalizeSnapshot(snapshot: Partial<WorkspaceSnapshot> | null | undefin
     office,
     settings: {
       ...settings,
-      weekendDays: Array.isArray(settings.weekendDays) ? settings.weekendDays : seed.settings.weekendDays,
+      weekendDays: Array.isArray(settings.weekendDays)
+        ? settings.weekendDays
+        : seed.settings.weekendDays,
       scheduledBreaks: Array.isArray(settings.scheduledBreaks) ? settings.scheduledBreaks : [],
     },
     joinedUserIds: Array.isArray(source.joinedUserIds) ? [...new Set(source.joinedUserIds)] : [],
@@ -174,22 +182,44 @@ function normalizeSnapshot(snapshot: Partial<WorkspaceSnapshot> | null | undefin
       .map((record) => ({ ...record, date: stringValue(record.date) }))
       .sort((left, right) => stringValue(right.date).localeCompare(stringValue(left.date))),
     meetings: (Array.isArray(source.meetings) ? source.meetings : [])
-      .map((meeting) => ({ ...meeting, date: stringValue(meeting.date), startTime: stringValue(meeting.startTime) }))
+      .map((meeting) => ({
+        ...meeting,
+        date: stringValue(meeting.date),
+        startTime: stringValue(meeting.startTime),
+      }))
       .sort((left, right) =>
-        `${stringValue(left.date)}T${stringValue(left.startTime)}`.localeCompare(`${stringValue(right.date)}T${stringValue(right.startTime)}`),
+        `${stringValue(left.date)}T${stringValue(left.startTime)}`.localeCompare(
+          `${stringValue(right.date)}T${stringValue(right.startTime)}`,
+        ),
       ),
     tasks: (Array.isArray(source.tasks) ? source.tasks : [])
-      .map((task) => ({ ...task, deadline: stringValue(task.deadline), assignedToName: stringValue(task.assignedToName, "Unassigned"), assignedByName: stringValue(task.assignedByName, "Workspace user") }))
+      .map((task) => ({
+        ...task,
+        deadline: stringValue(task.deadline),
+        assignedToName: stringValue(task.assignedToName, "Unassigned"),
+        assignedByName: stringValue(task.assignedByName, "Workspace user"),
+      }))
       .sort((left, right) => stringValue(left.deadline).localeCompare(stringValue(right.deadline))),
     complaints: (Array.isArray(source.complaints) ? source.complaints : [])
       .map((complaint) => {
-        const fallbackAuthor = stringValue((complaint as ComplaintRecord & { reporterName?: string }).reporterName, "Workspace user");
-        return { ...complaint, authorLabel: stringValue(complaint.authorLabel, fallbackAuthor), createdAt: stringValue(complaint.createdAt) };
+        const fallbackAuthor = stringValue(
+          (complaint as ComplaintRecord & { reporterName?: string }).reporterName,
+          "Workspace user",
+        );
+        return {
+          ...complaint,
+          authorLabel: stringValue(complaint.authorLabel, fallbackAuthor),
+          createdAt: stringValue(complaint.createdAt),
+        };
       })
-      .sort((left, right) => stringValue(right.createdAt).localeCompare(stringValue(left.createdAt))),
+      .sort((left, right) =>
+        stringValue(right.createdAt).localeCompare(stringValue(left.createdAt)),
+      ),
     notices: (Array.isArray(source.notices) ? source.notices : [])
       .map((notice) => ({ ...notice, createdAt: stringValue(notice.createdAt) }))
-      .sort((left, right) => stringValue(right.createdAt).localeCompare(stringValue(left.createdAt))),
+      .sort((left, right) =>
+        stringValue(right.createdAt).localeCompare(stringValue(left.createdAt)),
+      ),
   };
 }
 
@@ -244,5 +274,8 @@ export function useWorkspaceStore() {
 export function createWorkspaceInviteCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-  return Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
+  return Array.from(
+    { length: 6 },
+    () => alphabet[Math.floor(Math.random() * alphabet.length)],
+  ).join("");
 }

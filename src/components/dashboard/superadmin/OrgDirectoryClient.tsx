@@ -1,9 +1,15 @@
 // src/components/dashboard/superadmin/OrgDirectoryClient.tsx
 "use client";
 
-import { useEffect, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
-import { EmptyState, PageContainer, PageHeader, ResponsiveGrid, SectionCard } from "@/components/app/ui";
+import { useEffect, useState } from "react";
+import {
+  EmptyState,
+  PageContainer,
+  PageHeader,
+  ResponsiveGrid,
+  SectionCard,
+} from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -89,7 +95,10 @@ export default function OrgDirectoryClient() {
             ))}
           </div>
         ) : organizations.length === 0 ? (
-          <EmptyState title="No organizations found" description="Change the search term or provision a workspace." />
+          <EmptyState
+            title="No organizations found"
+            description="Change the search term or provision a workspace."
+          />
         ) : (
           <ResponsiveGrid cols={{ default: 1, sm: 2, lg: 3 }} gap="lg">
             {organizations.map((org) => (

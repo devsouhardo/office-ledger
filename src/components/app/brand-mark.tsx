@@ -1,5 +1,5 @@
-import Link from "next/link";
 import Image from "next/image";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 export function BrandMark({
@@ -31,9 +31,7 @@ export function BrandMark({
       </span>
       {!compact && (
         <span className="flex flex-col leading-none">
-          <span className="text-sm font-semibold tracking-tight text-current">
-            Office Ledger
-          </span>
+          <span className="text-sm font-semibold tracking-tight text-current">Office Ledger</span>
         </span>
       )}
     </Link>

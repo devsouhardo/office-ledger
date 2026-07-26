@@ -1,13 +1,13 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import {
-  normalizedText,
-  isUuid,
-  safeEqual,
   createPurgeToken,
-  validatePurgeToken,
   hashPurgeToken,
+  isUuid,
+  normalizedText,
   PURGE_CONFIRM_TTL_SECONDS,
+  safeEqual,
+  validatePurgeToken,
 } from "../src/server/services/purge-token.ts";
 
 const TEST_ACCESS_KEY = "test-secret-key-for-purge-token-hmac";

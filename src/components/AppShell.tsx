@@ -1,9 +1,5 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import {
   AlertTriangle,
   Bell,
@@ -13,11 +9,26 @@ import {
   CreditCard,
   Expand,
   LogOut,
-  Menu,
   Megaphone,
+  Menu,
   RefreshCw,
 } from "lucide-react";
-import { getDashboardNavForRole, getDashboardPathForRole, getNavigationItem, PUBLIC_ROUTES } from "@/lib/navigation";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { BrandMark } from "@/components/app/brand-mark";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  getDashboardNavForRole,
+  getDashboardPathForRole,
+  getNavigationItem,
+  PUBLIC_ROUTES,
+} from "@/lib/navigation";
 import { clearSeenNoticeIds, getUnseenNoticeIds, markNoticesSeen } from "@/lib/notice-read-state";
 import {
   clearSessionLifecycle,
@@ -27,16 +38,10 @@ import {
   markSessionReady,
   unregisterSessionTab,
 } from "@/lib/session-lifecycle";
-import { resetWorkspaceSnapshot, useWorkspaceStore } from "@/lib/workspace-store";
+import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import { useRealtimeSync } from "@/lib/use-realtime-sync";
-import { BrandMark } from "@/components/app/brand-mark";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { toast } from "sonner";
+import { resetWorkspaceSnapshot, useWorkspaceStore } from "@/lib/workspace-store";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
 const HEADER_NAV_TARGETS = new Set(["/attendance-tracker"]);
@@ -93,14 +98,20 @@ const HEADER_DROPDOWN_HEAD_CLASS =
 const HEADER_DROPDOWN_BODY_CLASS = "max-h-[24rem] overflow-y-auto p-2";
 const HEADER_DROPDOWN_EMPTY_CLASS =
   "rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-muted)]/20 px-4 py-6 text-center";
-const HEADER_DROPDOWN_CARD_CLASS =
-  "rounded-lg border px-3 py-3 transition-colors";
+const HEADER_DROPDOWN_CARD_CLASS = "rounded-lg border px-3 py-3 transition-colors";
 
 function buildSidebarGroups(items: ShellNavItem[]) {
   const order = [
     {
       label: "Main",
-      hrefs: ["/manager-dashboard", "/employee-dashboard", "/superadmin", "/setup-office", "/inbox", "/employees"],
+      hrefs: [
+        "/manager-dashboard",
+        "/employee-dashboard",
+        "/superadmin",
+        "/setup-office",
+        "/inbox",
+        "/employees",
+      ],
     },
     {
       label: "Platform",
@@ -206,7 +217,12 @@ function SidebarContent({
   return (
     <div className="flex h-full flex-col">
       {/* Logo */}
-      <div className={cn("flex h-14 shrink-0 items-center border-b border-[var(--color-sidebar-border)]", collapsed ? "justify-center px-0" : "px-4")}>
+      <div
+        className={cn(
+          "flex h-14 shrink-0 items-center border-b border-[var(--color-sidebar-border)]",
+          collapsed ? "justify-center px-0" : "px-4",
+        )}
+      >
         {collapsed ? (
           <BrandMark compact href={dashboardHref} />
         ) : (
@@ -239,7 +255,9 @@ function SidebarContent({
       {/* Workspace name — hidden when it only echoes the brand mark */}
       {!collapsed && workspaceName ? (
         <div className="border-b border-[var(--color-sidebar-border)] px-4 py-2.5">
-          <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground-muted)]">{workspaceName}</p>
+          <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground-muted)]">
+            {workspaceName}
+          </p>
         </div>
       ) : null}
 
@@ -270,7 +288,12 @@ function SidebarContent({
       </nav>
 
       {/* Bottom: profile + sign out */}
-      <div className={cn("shrink-0 border-t border-[var(--color-sidebar-border)] py-3", collapsed ? "px-2" : "px-3")}>
+      <div
+        className={cn(
+          "shrink-0 border-t border-[var(--color-sidebar-border)] py-3",
+          collapsed ? "px-2" : "px-3",
+        )}
+      >
         {profileItem && (
           <SidebarNavItem
             item={profileItem}
@@ -285,8 +308,12 @@ function SidebarContent({
               <AvatarFallback className="text-[9px]">{accountInitials}</AvatarFallback>
             </Avatar>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground)]">{accountName}</p>
-              <p className="truncate text-[10px] text-[var(--color-sidebar-foreground-muted)]">{roleLabel}</p>
+              <p className="truncate text-xs font-medium text-[var(--color-sidebar-foreground)]">
+                {accountName}
+              </p>
+              <p className="truncate text-[10px] text-[var(--color-sidebar-foreground-muted)]">
+                {roleLabel}
+              </p>
             </div>
             <Button
               variant="ghost"
@@ -395,14 +422,17 @@ export default function AppShell({
   children: React.ReactNode;
   initialBillingAccess?: BillingAccessState | null;
 }) {
-
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, status } = useSession();
   const { snapshot, setSnapshot } = useWorkspaceStore();
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
-    try { return localStorage.getItem(SIDEBAR_KEY) === "true"; } catch { return false; }
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === "true";
+    } catch {
+      return false;
+    }
   });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationDropdownOpen, setNotificationDropdownOpen] = useState(false);
@@ -413,7 +443,9 @@ export default function AppShell({
   const [noticeDropdownOpen, setNoticeDropdownOpen] = useState(false);
   const [sessionLifecycleAccepted, setSessionLifecycleAccepted] = useState(false);
   const [syncError, setSyncError] = useState(false);
-  const [billingAccess, setBillingAccess] = useState<BillingAccessState | null>(initialBillingAccess);
+  const [billingAccess, setBillingAccess] = useState<BillingAccessState | null>(
+    initialBillingAccess,
+  );
   const [billingAccessLoading, setBillingAccessLoading] = useState(false);
   // Server-rendered billing access for this page load; consumed once so the gate does
   // not spend a round trip re-asking for what the layout already resolved.
@@ -427,33 +459,51 @@ export default function AppShell({
   const syncWorkspaceRef = useRef<((force?: boolean) => void) | null>(null);
   const isSuperadminLoginRoute = pathname === "/superadmin/login";
   const isPublicRoute = PUBLIC_ROUTES.has(pathname) || isSuperadminLoginRoute;
-  const isSuperadminRoute = !isSuperadminLoginRoute && (pathname === "/superadmin" || pathname.startsWith("/superadmin/"));
-  const role = session?.user?.effectiveRole ?? session?.user?.role ?? (isSuperadminRoute ? "superadmin" : undefined);
-  const isOwner = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
+  const isSuperadminRoute =
+    !isSuperadminLoginRoute && (pathname === "/superadmin" || pathname.startsWith("/superadmin/"));
+  const role =
+    session?.user?.effectiveRole ??
+    session?.user?.role ??
+    (isSuperadminRoute ? "superadmin" : undefined);
+  const isOwner = Boolean(
+    session?.user?.isSupermanager || session?.user?.systemRole === "superadmin",
+  );
   const hasActiveMembership = Boolean(session?.user?.activeMembershipId) || role === "superadmin";
   const currentUserId = session?.user?.appUserId ?? session?.user?.id;
   const currentLocationId = session?.user?.locationId;
   const currentMembershipId = session?.user?.activeMembershipId;
   const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
-  const requiresWorkspaceSetup = status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
+  const requiresWorkspaceSetup =
+    status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
   // The shell reads sessionStorage/localStorage while rendering, which the server
   // cannot see. Now that the layout hands down a session, the server would render the
   // signed-in shell and the first client render would disagree with it — so hold the
   // skeleton for one render and let the effects below settle the client-only state.
   const [mounted, setMounted] = useState(false);
-  useEffect(() => { setMounted(true); }, []);
-  const hasAcceptedSession = status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
-  const requiresBillingGate = status === "authenticated" && role !== "superadmin" && hasActiveMembership;
-  const platformSuspended = billingAccess?.platformStatus === "suspended" || billingAccess?.effectiveStatus === "suspended";
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  const hasAcceptedSession =
+    status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
+  const requiresBillingGate =
+    status === "authenticated" && role !== "superadmin" && hasActiveMembership;
+  const platformSuspended =
+    billingAccess?.platformStatus === "suspended" || billingAccess?.effectiveStatus === "suspended";
   const billingLocked = requiresBillingGate && billingAccess ? !billingAccess.isActive : false;
   const unpaidAllowedRoutes = isOwner ? UNPAID_OWNER_ROUTES : UNPAID_MEMBER_ROUTES;
   const lockedAllowedRoutes = platformSuspended ? UNPAID_MEMBER_ROUTES : unpaidAllowedRoutes;
-  const unpaidRouteAllowed = Array.from(lockedAllowedRoutes).some((href) => pathname === href || pathname.startsWith(`${href}/`));
+  const unpaidRouteAllowed = Array.from(lockedAllowedRoutes).some(
+    (href) => pathname === href || pathname.startsWith(`${href}/`),
+  );
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
       const next = !prev;
-      try { localStorage.setItem(SIDEBAR_KEY, String(next)); } catch { /* ignore */ }
+      try {
+        localStorage.setItem(SIDEBAR_KEY, String(next));
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   };
@@ -483,9 +533,13 @@ export default function AppShell({
     }
     markSessionReady();
     setSessionLifecycleAccepted(true);
-    const handlePageHide = () => { unregisterSessionTab(); };
+    const handlePageHide = () => {
+      unregisterSessionTab();
+    };
     window.addEventListener("pagehide", handlePageHide);
-    return () => { window.removeEventListener("pagehide", handlePageHide); };
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+    };
   }, [isPublicRoute, router, status]);
 
   useEffect(() => {
@@ -509,19 +563,32 @@ export default function AppShell({
       try {
         const response = await fetch("/api/billing/access", { cache: "no-store" });
         const data = await response.json().catch(() => null);
-        if (!cancelled) setBillingAccess(response.ok ? data : { status: "inactive", isActive: false, canManageBilling: isOwner });
+        if (!cancelled)
+          setBillingAccess(
+            response.ok ? data : { status: "inactive", isActive: false, canManageBilling: isOwner },
+          );
       } catch {
-        if (!cancelled) setBillingAccess({ status: "inactive", isActive: false, canManageBilling: isOwner });
+        if (!cancelled)
+          setBillingAccess({ status: "inactive", isActive: false, canManageBilling: isOwner });
       } finally {
         if (!cancelled) setBillingAccessLoading(false);
       }
     })();
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [hasAcceptedSession, isOwner, requiresBillingGate]);
 
   useEffect(() => {
-    if (!billingLocked || billingAccessLoading || unpaidRouteAllowed || !isOwner || platformSuspended) return;
+    if (
+      !billingLocked ||
+      billingAccessLoading ||
+      unpaidRouteAllowed ||
+      !isOwner ||
+      platformSuspended
+    )
+      return;
     router.replace("/billing?required=1");
   }, [billingAccessLoading, billingLocked, isOwner, platformSuspended, router, unpaidRouteAllowed]);
 
@@ -531,8 +598,13 @@ export default function AppShell({
       const res = await fetch("/api/attendance", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      setSnapshot((s) => ({ ...s, attendance: Array.isArray(data.attendance) ? data.attendance : s.attendance }));
-    } catch { return; }
+      setSnapshot((s) => ({
+        ...s,
+        attendance: Array.isArray(data.attendance) ? data.attendance : s.attendance,
+      }));
+    } catch {
+      return;
+    }
   }, [setSnapshot]);
 
   const syncTasks = useCallback(async () => {
@@ -541,7 +613,9 @@ export default function AppShell({
       if (!res.ok) return;
       const data = await res.json();
       setSnapshot((s) => ({ ...s, tasks: Array.isArray(data.tasks) ? data.tasks : s.tasks }));
-    } catch { return; }
+    } catch {
+      return;
+    }
   }, [setSnapshot]);
 
   const syncMeetings = useCallback(async () => {
@@ -549,8 +623,13 @@ export default function AppShell({
       const res = await fetch("/api/meetings", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      setSnapshot((s) => ({ ...s, meetings: Array.isArray(data.meetings) ? data.meetings : s.meetings }));
-    } catch { return; }
+      setSnapshot((s) => ({
+        ...s,
+        meetings: Array.isArray(data.meetings) ? data.meetings : s.meetings,
+      }));
+    } catch {
+      return;
+    }
   }, [setSnapshot]);
 
   const syncComplaints = useCallback(async () => {
@@ -558,8 +637,13 @@ export default function AppShell({
       const res = await fetch("/api/complaints", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      setSnapshot((s) => ({ ...s, complaints: Array.isArray(data.complaints) ? data.complaints : s.complaints }));
-    } catch { return; }
+      setSnapshot((s) => ({
+        ...s,
+        complaints: Array.isArray(data.complaints) ? data.complaints : s.complaints,
+      }));
+    } catch {
+      return;
+    }
   }, [setSnapshot]);
 
   const syncNotices = useCallback(async () => {
@@ -567,8 +651,13 @@ export default function AppShell({
       const res = await fetch("/api/notices", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      setSnapshot((s) => ({ ...s, notices: Array.isArray(data.notices) ? data.notices : s.notices }));
-    } catch { return; }
+      setSnapshot((s) => ({
+        ...s,
+        notices: Array.isArray(data.notices) ? data.notices : s.notices,
+      }));
+    } catch {
+      return;
+    }
   }, [setSnapshot]);
 
   const syncNotificationCount = useCallback(async () => {
@@ -577,7 +666,9 @@ export default function AppShell({
       if (!res.ok) return;
       const data = await res.json();
       setUnreadCount(Number(data.unreadCount ?? 0));
-    } catch { return; }
+    } catch {
+      return;
+    }
   }, []);
 
   const markAllNotificationsRead = useCallback(async () => {
@@ -591,7 +682,11 @@ export default function AppShell({
       const data = await res.json();
       setHeaderNotifications(Array.isArray(data.notifications) ? data.notifications : []);
       setUnreadCount(Number(data.unreadCount ?? 0));
-      window.dispatchEvent(new CustomEvent("office-ledger:notifications-updated", { detail: { unreadCount: Number(data.unreadCount ?? 0) } }));
+      window.dispatchEvent(
+        new CustomEvent("office-ledger:notifications-updated", {
+          detail: { unreadCount: Number(data.unreadCount ?? 0) },
+        }),
+      );
     } catch {
       return;
     }
@@ -602,7 +697,10 @@ export default function AppShell({
     setHeaderNotificationsError(false);
     try {
       const res = await fetch("/api/notifications", { cache: "no-store" });
-      if (!res.ok) { setHeaderNotificationsError(true); return; }
+      if (!res.ok) {
+        setHeaderNotificationsError(true);
+        return;
+      }
       const data = await res.json();
       // Opening the panel does NOT mark anything read; the unread state is
       // cleared only by the explicit "Mark all read" action or by opening an item.
@@ -638,12 +736,21 @@ export default function AppShell({
           ? current.joinedUserIds.filter((id) => id !== currentUserId)
           : current.joinedUserIds;
         const alreadyReset =
-          current.office.name === "" && current.office.inviteCode === "______" &&
-          !current.office.onboardingComplete && nextJoinedUserIds.length === current.joinedUserIds.length;
+          current.office.name === "" &&
+          current.office.inviteCode === "______" &&
+          !current.office.onboardingComplete &&
+          nextJoinedUserIds.length === current.joinedUserIds.length;
         if (alreadyReset) return current;
         return {
           ...current,
-          office: { ...current.office, name: "", address: "", region: "", inviteCode: "______", onboardingComplete: false },
+          office: {
+            ...current.office,
+            name: "",
+            address: "",
+            region: "",
+            inviteCode: "______",
+            onboardingComplete: false,
+          },
           joinedUserIds: nextJoinedUserIds,
         };
       });
@@ -653,21 +760,28 @@ export default function AppShell({
     let cancelled = false;
     const syncWorkspace = async (force = false) => {
       if (!force && Date.now() - lastWorkspaceSyncAt < WORKSPACE_SYNC_MIN_AGE_MS) return;
-      if (workspaceSyncInFlight) { await workspaceSyncInFlight; return; }
+      if (workspaceSyncInFlight) {
+        await workspaceSyncInFlight;
+        return;
+      }
 
       workspaceSyncInFlight = (async () => {
         try {
-          const [workspaceRes, attendanceRes, noticesRes, complaintsRes, tasksRes, meetingsRes] = await Promise.all([
-            fetch("/api/workspaces/current", { cache: "no-store" }),
-            fetch("/api/attendance", { cache: "no-store" }),
-            fetch("/api/notices", { cache: "no-store" }),
-            fetch("/api/complaints", { cache: "no-store" }),
-            fetch("/api/tasks", { cache: "no-store" }),
-            fetch("/api/meetings", { cache: "no-store" }),
-          ]);
+          const [workspaceRes, attendanceRes, noticesRes, complaintsRes, tasksRes, meetingsRes] =
+            await Promise.all([
+              fetch("/api/workspaces/current", { cache: "no-store" }),
+              fetch("/api/attendance", { cache: "no-store" }),
+              fetch("/api/notices", { cache: "no-store" }),
+              fetch("/api/complaints", { cache: "no-store" }),
+              fetch("/api/tasks", { cache: "no-store" }),
+              fetch("/api/meetings", { cache: "no-store" }),
+            ]);
           // 402 = billing gate (unpaid org); that's handled by the /billing redirect, not a sync
           // failure, so don't alarm the user with an un-dismissable "Sync failed" banner.
-          if (!workspaceRes.ok) { if (workspaceRes.status !== 402 && !cancelled) setSyncError(true); return; }
+          if (!workspaceRes.ok) {
+            if (workspaceRes.status !== 402 && !cancelled) setSyncError(true);
+            return;
+          }
           const data = await workspaceRes.json();
           const attendanceData = attendanceRes.ok ? await attendanceRes.json() : { attendance: [] };
           const noticesData = noticesRes.ok ? await noticesRes.json() : { notices: [] };
@@ -679,40 +793,77 @@ export default function AppShell({
             ...current,
             office: {
               ...current.office,
-              name: data.workspace.name, address: data.workspace.address,
-              region: data.workspace.address, timezone: data.workspace.timezone,
-              inviteCode: data.workspace.inviteCode, capacity: data.workspace.capacity ?? 0,
+              name: data.workspace.name,
+              address: data.workspace.address,
+              region: data.workspace.address,
+              timezone: data.workspace.timezone,
+              inviteCode: data.workspace.inviteCode,
+              capacity: data.workspace.capacity ?? 0,
               onboardingComplete: true,
             },
             settings: {
               officeStartTime: data.workspace.officeStartTime ?? current.settings.officeStartTime,
               officeEndTime: data.workspace.officeEndTime ?? current.settings.officeEndTime,
-              lateThresholdMinutes: data.workspace.lateThresholdMinutes ?? current.settings.lateThresholdMinutes,
-              weekendDays: Array.isArray(data.workspace.weekendDays) ? data.workspace.weekendDays : current.settings.weekendDays,
-              remoteDaysPerWeek: data.workspace.remoteDaysPerWeek ?? current.settings.remoteDaysPerWeek,
-              requireManagerApproval: data.workspace.requireManagerApproval ?? current.settings.requireManagerApproval,
-              scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks) ? data.workspace.scheduledBreaks : current.settings.scheduledBreaks,
+              lateThresholdMinutes:
+                data.workspace.lateThresholdMinutes ?? current.settings.lateThresholdMinutes,
+              weekendDays: Array.isArray(data.workspace.weekendDays)
+                ? data.workspace.weekendDays
+                : current.settings.weekendDays,
+              remoteDaysPerWeek:
+                data.workspace.remoteDaysPerWeek ?? current.settings.remoteDaysPerWeek,
+              requireManagerApproval:
+                data.workspace.requireManagerApproval ?? current.settings.requireManagerApproval,
+              scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks)
+                ? data.workspace.scheduledBreaks
+                : current.settings.scheduledBreaks,
             },
-            joinedUserIds: currentUserId ? Array.from(new Set([...current.joinedUserIds, currentUserId])) : current.joinedUserIds,
-            attendance: Array.isArray(attendanceData.attendance) ? attendanceData.attendance : current.attendance,
-            meetings: Array.isArray(meetingsData.meetings) ? meetingsData.meetings : current.meetings,
+            joinedUserIds: currentUserId
+              ? Array.from(new Set([...current.joinedUserIds, currentUserId]))
+              : current.joinedUserIds,
+            attendance: Array.isArray(attendanceData.attendance)
+              ? attendanceData.attendance
+              : current.attendance,
+            meetings: Array.isArray(meetingsData.meetings)
+              ? meetingsData.meetings
+              : current.meetings,
             tasks: Array.isArray(tasksData.tasks) ? tasksData.tasks : current.tasks,
-            complaints: Array.isArray(complaintsData.complaints) ? complaintsData.complaints : current.complaints,
+            complaints: Array.isArray(complaintsData.complaints)
+              ? complaintsData.complaints
+              : current.complaints,
             notices: Array.isArray(noticesData.notices) ? noticesData.notices : current.notices,
           }));
           lastWorkspaceSyncAt = Date.now();
           if (!cancelled) setSyncError(false);
-        } catch { if (!cancelled) setSyncError(true); }
+        } catch {
+          if (!cancelled) setSyncError(true);
+        }
       })();
 
-      try { await workspaceSyncInFlight; } finally { workspaceSyncInFlight = null; }
+      try {
+        await workspaceSyncInFlight;
+      } finally {
+        workspaceSyncInFlight = null;
+      }
     };
 
     syncWorkspaceRef.current = syncWorkspace;
     void syncWorkspace(true);
-    const interval = window.setInterval(() => { void syncWorkspace(); }, WORKSPACE_SYNC_INTERVAL_MS);
-    return () => { cancelled = true; window.clearInterval(interval); };
-  }, [currentLocationId, currentUserId, hasAcceptedSession, hasWorkspaceContext, isPublicRoute, setSnapshot, status]);
+    const interval = window.setInterval(() => {
+      void syncWorkspace();
+    }, WORKSPACE_SYNC_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [
+    currentLocationId,
+    currentUserId,
+    hasAcceptedSession,
+    hasWorkspaceContext,
+    isPublicRoute,
+    setSnapshot,
+    status,
+  ]);
 
   // ── Realtime subscriptions ─────────────────────────────────
   useRealtimeSync(hasWorkspaceContext && status === "authenticated" && hasAcceptedSession, {
@@ -725,7 +876,7 @@ export default function AppShell({
   });
 
   useEffect(() => {
-    if (!isPublicRoute && (requiresWorkspaceSetup) && pathname !== "/setup-office") {
+    if (!isPublicRoute && requiresWorkspaceSetup && pathname !== "/setup-office") {
       router.replace("/setup-office");
     }
   }, [isPublicRoute, pathname, requiresWorkspaceSetup, router]);
@@ -733,7 +884,11 @@ export default function AppShell({
   // ── Meeting notifications ──────────────────────────────────
   const prevMeetingsRef = useRef(snapshot.meetings);
   useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
+    if (
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "default"
+    ) {
       Notification.requestPermission().catch(() => {});
     }
   }, []);
@@ -756,12 +911,33 @@ export default function AppShell({
   }, [snapshot.meetings, currentUserId, hasAcceptedSession, isPublicRoute, status]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || isPublicRoute || !currentUserId || (!pathname.startsWith("/announcements") && !pathname.startsWith("/notices"))) return;
-    markNoticesSeen(snapshot.notices.map((notice) => notice.id), currentUserId);
+    if (
+      typeof window === "undefined" ||
+      isPublicRoute ||
+      !currentUserId ||
+      (!pathname.startsWith("/announcements") && !pathname.startsWith("/notices"))
+    )
+      return;
+    markNoticesSeen(
+      snapshot.notices.map((notice) => notice.id),
+      currentUserId,
+    );
   }, [currentUserId, isPublicRoute, pathname, snapshot.notices]);
 
-  useHeaderDropdownA11y(notificationDropdownOpen, setNotificationDropdownOpen, notificationDropdownRef, notificationPanelRef, notificationTriggerRef);
-  useHeaderDropdownA11y(noticeDropdownOpen, setNoticeDropdownOpen, noticeDropdownRef, noticePanelRef, noticeTriggerRef);
+  useHeaderDropdownA11y(
+    notificationDropdownOpen,
+    setNotificationDropdownOpen,
+    notificationDropdownRef,
+    notificationPanelRef,
+    notificationTriggerRef,
+  );
+  useHeaderDropdownA11y(
+    noticeDropdownOpen,
+    setNoticeDropdownOpen,
+    noticeDropdownRef,
+    noticePanelRef,
+    noticeTriggerRef,
+  );
 
   useEffect(() => {
     setNotificationDropdownOpen(false);
@@ -777,13 +953,19 @@ export default function AppShell({
 
   // ── Notification count (initial load; realtime handles subsequent updates) ──
   useEffect(() => {
-    if (isPublicRoute || status !== "authenticated" || !hasActiveMembership || !hasAcceptedSession) return;
+    if (isPublicRoute || status !== "authenticated" || !hasActiveMembership || !hasAcceptedSession)
+      return;
     void syncNotificationCount();
   }, [hasAcceptedSession, hasActiveMembership, isPublicRoute, status, syncNotificationCount]);
 
   if (isPublicRoute) return <>{children}</>;
 
-  if (!mounted || status === "loading" || !hasAcceptedSession || (status === "authenticated" && hasActiveMembership && !role)) {
+  if (
+    !mounted ||
+    status === "loading" ||
+    !hasAcceptedSession ||
+    (status === "authenticated" && hasActiveMembership && !role)
+  ) {
     return (
       <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
         <aside className="fixed inset-y-0 left-0 z-30 hidden h-dvh w-[var(--sidebar-width)] border-r border-[var(--color-sidebar-border)] bg-[var(--color-sidebar)] text-[var(--color-sidebar-foreground)] lg:flex lg:flex-col">
@@ -802,7 +984,9 @@ export default function AppShell({
             <div className="skeleton h-8 w-64 rounded-md" />
             <div className="skeleton h-4 w-96 rounded-md" />
             <div className="grid gap-4 sm:grid-cols-3 mt-4">
-              {Array.from({ length: 3 }, (_, i) => <div key={i} className="skeleton h-24 rounded-lg" />)}
+              {Array.from({ length: 3 }, (_, i) => (
+                <div key={i} className="skeleton h-24 rounded-lg" />
+              ))}
             </div>
           </div>
         </div>
@@ -814,29 +998,51 @@ export default function AppShell({
   const dashboardNav = getDashboardNavForRole(role, hasActiveMembership);
   const baseNavItems = requiresWorkspaceSetup
     ? dashboardNav.filter((item) => item.href === "/setup-office" || item.href === "/my-profile")
-    : dashboardNav.filter((item) => item.href !== "/setup-office" && (item.href !== "/billing" || isOwner));
+    : dashboardNav.filter(
+        (item) => item.href !== "/setup-office" && (item.href !== "/billing" || isOwner),
+      );
   const availableNavItems = billingLocked
     ? baseNavItems.filter((item) => lockedAllowedRoutes.has(item.href))
     : baseNavItems;
   const profileItem = availableNavItems.find((item) => item.href === "/my-profile");
-  const navItems = availableNavItems.filter((item) => !HEADER_NAV_TARGETS.has(item.href) && item.href !== "/notices" && item.href !== "/announcements" && item.href !== "/my-profile");
+  const navItems = availableNavItems.filter(
+    (item) =>
+      !HEADER_NAV_TARGETS.has(item.href) &&
+      item.href !== "/notices" &&
+      item.href !== "/announcements" &&
+      item.href !== "/my-profile",
+  );
   const sidebarGroups = buildSidebarGroups(navItems);
   const mobileNavItems = availableNavItems.filter((item) => item.mobile);
   // Only show a workspace label when it's a real office name — avoid echoing the brand mark.
   const rawWorkspaceName = snapshot.office.name?.trim() ?? "";
-  const workspaceName = rawWorkspaceName && rawWorkspaceName !== "Office Ledger" ? rawWorkspaceName : "";
+  const workspaceName =
+    rawWorkspaceName && rawWorkspaceName !== "Office Ledger" ? rawWorkspaceName : "";
   const accountName = session?.user?.name ?? (isSuperadminRoute ? "Superadmin" : "User");
-  const accountInitials = accountName.split(" ").map((n: string) => n[0]).join("").slice(0, 2).toUpperCase();
+  const accountInitials = accountName
+    .split(" ")
+    .map((n: string) => n[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
   const hasUnseenNotices =
     typeof window !== "undefined" &&
-    !pathname.startsWith("/announcements") && !pathname.startsWith("/notices") &&
+    !pathname.startsWith("/announcements") &&
+    !pathname.startsWith("/notices") &&
     Boolean(currentUserId) &&
     getUnseenNoticeIds(snapshot.notices, currentUserId).length > 0;
   const activeNotices = snapshot.notices.filter((notice) => !notice.archivedAt);
   const recentNotices = activeNotices.slice(0, 5);
   const unseenNoticeIds = currentUserId ? getUnseenNoticeIds(activeNotices, currentUserId) : [];
   const dashboardHref = getDashboardPathForRole(role, hasActiveMembership);
-  const roleLabel = role === "manager" ? "Manager" : role === "employee" ? "Employee" : role === "superadmin" ? "Super Admin" : "Member";
+  const roleLabel =
+    role === "manager"
+      ? "Manager"
+      : role === "employee"
+        ? "Employee"
+        : role === "superadmin"
+          ? "Super Admin"
+          : "Member";
 
   const handleLogout = () => {
     clearSessionLifecycle();
@@ -865,13 +1071,19 @@ export default function AppShell({
               <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-warning)] text-white">
                 <CreditCard className="h-5 w-5" aria-hidden />
               </span>
-              <h1 className="mt-4 text-lg font-semibold text-[var(--color-foreground)]">{lockedTitle}</h1>
+              <h1 className="mt-4 text-lg font-semibold text-[var(--color-foreground)]">
+                {lockedTitle}
+              </h1>
               <p className="mt-2 text-sm leading-6 text-[var(--color-muted-foreground)]">
                 {lockedMessage}
               </p>
               <div className="mt-5 flex justify-center gap-2">
-                <Button variant="outline" onClick={() => router.replace("/my-profile")}>Open profile</Button>
-                <Button variant="ghost" onClick={handleLogout}>Sign out</Button>
+                <Button variant="outline" onClick={() => router.replace("/my-profile")}>
+                  Open profile
+                </Button>
+                <Button variant="ghost" onClick={handleLogout}>
+                  Sign out
+                </Button>
               </div>
             </div>
           </main>
@@ -887,7 +1099,10 @@ export default function AppShell({
 
   const handleMarkAllNoticesRead = () => {
     if (!currentUserId) return;
-    markNoticesSeen(activeNotices.map((notice) => notice.id), currentUserId);
+    markNoticesSeen(
+      activeNotices.map((notice) => notice.id),
+      currentUserId,
+    );
     setNoticeDropdownOpen(false);
   };
 
@@ -923,7 +1138,6 @@ export default function AppShell({
         Skip to main content
       </a>
       <div className="flex h-dvh overflow-hidden bg-[var(--color-background)]">
-
         {/* Desktop sidebar — fixed while page content scrolls */}
         <aside
           className={cn(
@@ -953,7 +1167,6 @@ export default function AppShell({
             collapsed ? "lg:pl-[var(--sidebar-width-collapsed)]" : "lg:pl-[var(--sidebar-width)]",
           )}
         >
-
           {/* Header — stays fixed above scrolling content */}
           <header className="z-40 flex h-14 shrink-0 items-center gap-3 border-b border-[var(--color-navbar-border)] bg-[var(--color-navbar)] px-4 text-white shadow-[0_8px_24px_rgb(10_31_61_/_0.10)]">
             {/* Mobile menu trigger */}
@@ -978,7 +1191,10 @@ export default function AppShell({
             {syncError ? (
               <button
                 type="button"
-                onClick={() => { setSyncError(false); syncWorkspaceRef.current?.(true); }}
+                onClick={() => {
+                  setSyncError(false);
+                  syncWorkspaceRef.current?.(true);
+                }}
                 className="tap-target inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--color-warning-muted)] px-2.5 py-1 text-xs font-medium text-[var(--color-warning-text)] transition-colors hover:bg-[var(--color-warning-surface)]"
                 aria-label="Workspace data is out of date. Retry sync."
               >
@@ -1000,9 +1216,7 @@ export default function AppShell({
                       onClick={handleToggleNotificationDropdown}
                       className={cn(
                         HEADER_ICON_BUTTON_CLASS,
-                        notificationDropdownOpen
-                          ? "bg-white/12"
-                          : "hover:bg-white/10",
+                        notificationDropdownOpen ? "bg-white/12" : "hover:bg-white/10",
                         unreadCount > 0
                           ? "text-[var(--color-danger-surface)] hover:text-[var(--color-danger-surface)]"
                           : "text-white/72 hover:text-white",
@@ -1023,22 +1237,40 @@ export default function AppShell({
                 </Tooltip>
 
                 {notificationDropdownOpen && (
-                  <div className={HEADER_DROPDOWN_PANEL_CLASS} ref={notificationPanelRef} tabIndex={-1} role="dialog" aria-label="Notifications">
+                  <div
+                    className={HEADER_DROPDOWN_PANEL_CLASS}
+                    ref={notificationPanelRef}
+                    tabIndex={-1}
+                    role="dialog"
+                    aria-label="Notifications"
+                  >
                     <div className={HEADER_DROPDOWN_HEAD_CLASS}>
                       <div>
-                        <p className="text-sm font-semibold text-[var(--color-foreground)]">Notifications</p>
+                        <p className="text-sm font-semibold text-[var(--color-foreground)]">
+                          Notifications
+                        </p>
                         <p className="text-xs text-[var(--color-muted-foreground)]">
-                          {unreadCount > 0 ? `${unreadCount} unread update${unreadCount === 1 ? "" : "s"}` : "You are all caught up"}
+                          {unreadCount > 0
+                            ? `${unreadCount} unread update${unreadCount === 1 ? "" : "s"}`
+                            : "You are all caught up"}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         {headerNotifications.length > 0 ? (
-                          <Button variant="ghost" size="sm" onClick={() => void markAllNotificationsRead()} disabled={unreadCount === 0}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void markAllNotificationsRead()}
+                            disabled={unreadCount === 0}
+                          >
                             Mark all read
                           </Button>
                         ) : null}
                         <Button variant="outline" size="sm" asChild>
-                          <Link href="/notifications" onClick={() => setNotificationDropdownOpen(false)}>
+                          <Link
+                            href="/notifications"
+                            onClick={() => setNotificationDropdownOpen(false)}
+                          >
                             <Expand className="h-3.5 w-3.5" />
                             Expand
                           </Link>
@@ -1050,22 +1282,38 @@ export default function AppShell({
                       {headerNotificationsLoading ? (
                         <div className="space-y-2">
                           {Array.from({ length: 3 }, (_, index) => (
-                            <div key={index} className="h-20 animate-pulse rounded-lg bg-[var(--color-muted)]/40" />
+                            <div
+                              key={index}
+                              className="h-20 animate-pulse rounded-lg bg-[var(--color-muted)]/40"
+                            />
                           ))}
                         </div>
                       ) : headerNotificationsError ? (
                         <div className={HEADER_DROPDOWN_EMPTY_CLASS} role="alert">
-                          <p className="text-sm font-medium text-[var(--color-foreground)]">Couldn&apos;t load notifications</p>
-                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Check your connection and try again.</p>
-                          <Button variant="outline" size="sm" className="mt-3" onClick={() => void loadHeaderNotifications()}>
+                          <p className="text-sm font-medium text-[var(--color-foreground)]">
+                            Couldn&apos;t load notifications
+                          </p>
+                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                            Check your connection and try again.
+                          </p>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="mt-3"
+                            onClick={() => void loadHeaderNotifications()}
+                          >
                             <RefreshCw className="h-3.5 w-3.5" />
                             Try again
                           </Button>
                         </div>
                       ) : headerNotifications.length === 0 ? (
                         <div className={HEADER_DROPDOWN_EMPTY_CLASS}>
-                          <p className="text-sm font-medium text-[var(--color-foreground)]">No notifications yet</p>
-                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Meetings, decisions, and alerts will appear here.</p>
+                          <p className="text-sm font-medium text-[var(--color-foreground)]">
+                            No notifications yet
+                          </p>
+                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                            Meetings, decisions, and alerts will appear here.
+                          </p>
                         </div>
                       ) : (
                         <div className="space-y-2">
@@ -1082,10 +1330,16 @@ export default function AppShell({
                               <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-2">
-                                    <p className="truncate text-sm font-semibold text-[var(--color-foreground)]">{item.title}</p>
-                                    {item.status === "unread" ? <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-danger)]" /> : null}
+                                    <p className="truncate text-sm font-semibold text-[var(--color-foreground)]">
+                                      {item.title}
+                                    </p>
+                                    {item.status === "unread" ? (
+                                      <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-danger)]" />
+                                    ) : null}
                                   </div>
-                                  <p className="mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-muted-foreground)]">{item.message}</p>
+                                  <p className="mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-muted-foreground)]">
+                                    {item.message}
+                                  </p>
                                 </div>
                               </div>
                               <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-[var(--color-muted-foreground)]">
@@ -1138,10 +1392,18 @@ export default function AppShell({
                 </Tooltip>
 
                 {noticeDropdownOpen && (
-                  <div className={HEADER_DROPDOWN_PANEL_CLASS} ref={noticePanelRef} tabIndex={-1} role="dialog" aria-label="Announcements">
+                  <div
+                    className={HEADER_DROPDOWN_PANEL_CLASS}
+                    ref={noticePanelRef}
+                    tabIndex={-1}
+                    role="dialog"
+                    aria-label="Announcements"
+                  >
                     <div className={HEADER_DROPDOWN_HEAD_CLASS}>
                       <div>
-                        <p className="text-sm font-semibold text-[var(--color-foreground)]">Announcements</p>
+                        <p className="text-sm font-semibold text-[var(--color-foreground)]">
+                          Announcements
+                        </p>
                         <p className="text-xs text-[var(--color-muted-foreground)]">
                           {recentNotices.length > 0
                             ? `${recentNotices.length} recent notice${recentNotices.length === 1 ? "" : "s"}`
@@ -1150,7 +1412,12 @@ export default function AppShell({
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         {recentNotices.length > 0 ? (
-                          <Button variant="ghost" size="sm" onClick={handleMarkAllNoticesRead} disabled={unseenNoticeIds.length === 0}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleMarkAllNoticesRead}
+                            disabled={unseenNoticeIds.length === 0}
+                          >
                             Mark all read
                           </Button>
                         ) : null}
@@ -1166,8 +1433,12 @@ export default function AppShell({
                     <div className={HEADER_DROPDOWN_BODY_CLASS}>
                       {recentNotices.length === 0 ? (
                         <div className={HEADER_DROPDOWN_EMPTY_CLASS}>
-                          <p className="text-sm font-medium text-[var(--color-foreground)]">No announcements yet</p>
-                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Workspace notices will appear here.</p>
+                          <p className="text-sm font-medium text-[var(--color-foreground)]">
+                            No announcements yet
+                          </p>
+                          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                            Workspace notices will appear here.
+                          </p>
                         </div>
                       ) : (
                         <div className="space-y-2">
@@ -1186,15 +1457,23 @@ export default function AppShell({
                                 <div className="flex items-start justify-between gap-3">
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-2">
-                                      <p className="truncate text-sm font-semibold text-[var(--color-foreground)]">{notice.title}</p>
-                                      {unread ? <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-warning)]" /> : null}
+                                      <p className="truncate text-sm font-semibold text-[var(--color-foreground)]">
+                                        {notice.title}
+                                      </p>
+                                      {unread ? (
+                                        <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-warning)]" />
+                                      ) : null}
                                     </div>
-                                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-muted-foreground)]">{notice.content}</p>
+                                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-[var(--color-muted-foreground)]">
+                                      {notice.content}
+                                    </p>
                                   </div>
                                 </div>
                                 <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-[var(--color-muted-foreground)]">
                                   <span className="truncate">{notice.authorName}</span>
-                                  <span className="shrink-0">{formatNoticeTimestamp(notice.createdAt)}</span>
+                                  <span className="shrink-0">
+                                    {formatNoticeTimestamp(notice.createdAt)}
+                                  </span>
                                 </div>
                               </article>
                             );
@@ -1214,7 +1493,9 @@ export default function AppShell({
                 className="tap-target relative flex items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-white/10"
               >
                 <Avatar className="h-6 w-6">
-                  <AvatarFallback className="bg-[var(--color-office-lavender)] text-[9px] text-[var(--color-office-navy)]">{accountInitials}</AvatarFallback>
+                  <AvatarFallback className="bg-[var(--color-office-lavender)] text-[9px] text-[var(--color-office-navy)]">
+                    {accountInitials}
+                  </AvatarFallback>
                 </Avatar>
                 <span className="hidden text-xs font-medium text-white sm:block">
                   {accountName.split(" ")[0]}

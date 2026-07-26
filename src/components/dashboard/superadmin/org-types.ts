@@ -47,16 +47,28 @@ export type AuditLogRow = {
   created_at: string;
 };
 
-export function statusVariant(status?: string): "default" | "secondary" | "warning" | "danger" | "outline" {
+export function statusVariant(
+  status?: string,
+): "default" | "secondary" | "warning" | "danger" | "outline" {
   if (status === "active") return "default";
   if (status === "purging" || status === "grace") return "warning";
-  if (status === "expired" || status === "suspended" || status === "cancelled" || status === "deleted") return "danger";
+  if (
+    status === "expired" ||
+    status === "suspended" ||
+    status === "cancelled" ||
+    status === "deleted"
+  )
+    return "danger";
   return "outline";
 }
 
 export function formatDate(value?: string | null) {
   if (!value) return "Not set";
-  return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return new Date(value).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
 export function formatMoney(amount?: number, currency = "BDT") {

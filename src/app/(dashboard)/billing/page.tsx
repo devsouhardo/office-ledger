@@ -1,11 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
 import { CreditCard, ExternalLink, ReceiptText, ShieldCheck, WalletCards } from "lucide-react";
-import { PageContainer, PageHeader, RoleLoadingState, SectionCard, StatCard } from "@/components/app/ui";
-import { Button } from "@/components/ui/button";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import {
+  PageContainer,
+  PageHeader,
+  RoleLoadingState,
+  SectionCard,
+  StatCard,
+} from "@/components/app/ui";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
@@ -65,7 +71,13 @@ function formatMoney(amount?: number, currency = "BDT") {
 
 function formatDate(value?: string | null) {
   if (!value) return "Not set";
-  return new Date(value).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+  return new Date(value).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 function formatDuration(seconds?: number) {
@@ -86,7 +98,13 @@ function formatPlanInterval(plan?: BillingPlan | null) {
 function statusTone(status?: string) {
   if (status === "active" || status === "valid" || status === "validated") return "success";
   if (status === "pending" || status === "initiated" || status === "grace") return "amber";
-  if (status === "failed" || status === "cancelled" || status === "mismatched" || status === "expired") return "rose";
+  if (
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "mismatched" ||
+    status === "expired"
+  )
+    return "rose";
   return "slate";
 }
 
@@ -102,31 +120,55 @@ export default function BillingPage() {
   const [checkoutOrder, setCheckoutOrder] = useState("");
   const [selectedPlanCode, setSelectedPlanCode] = useState("");
 
-  const isOwner = Boolean(session?.user?.isSupermanager || session?.user?.systemRole === "superadmin");
+  const isOwner = Boolean(
+    session?.user?.isSupermanager || session?.user?.systemRole === "superadmin",
+  );
   const paymentResult = searchParams.get("payment");
   const paymentReason = searchParams.get("reason");
   const paymentRequired = searchParams.get("required") === "1";
 
   const availablePlans = useMemo(() => {
     if (!billing) return [];
-    return Array.isArray(billing.plans) && billing.plans.length > 0 ? billing.plans : billing.plan ? [billing.plan] : [];
+    return Array.isArray(billing.plans) && billing.plans.length > 0
+      ? billing.plans
+      : billing.plan
+        ? [billing.plan]
+        : [];
   }, [billing]);
 
   const selectedPlan = useMemo(() => {
     if (!billing) return null;
-    return availablePlans.find((item) => item.code === selectedPlanCode) ?? billing.plan ?? availablePlans[0] ?? null;
+    return (
+      availablePlans.find((item) => item.code === selectedPlanCode) ??
+      billing.plan ??
+      availablePlans[0] ??
+      null
+    );
   }, [availablePlans, billing, selectedPlanCode]);
-  const checkoutPostData = useMemo(() => JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_monthly" }), [billing?.plan.code, selectedPlan?.code]);
+  const checkoutPostData = useMemo(
+    () =>
+      JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_monthly" }),
+    [billing?.plan.code, selectedPlan?.code],
+  );
 
   useEffect(() => {
     setSiteOrigin(window.location.origin);
-    setCheckoutOrder((current) => current || `OL-EASY-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`);
+    setCheckoutOrder(
+      (current) =>
+        current || `OL-EASY-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+    );
   }, []);
 
   useEffect(() => {
     if (sessionStatus !== "authenticated" || isOwner) return;
     const role = session?.user?.effectiveRole ?? session?.user?.role;
-    router.replace(role === "employee" ? "/employee-dashboard" : role === "superadmin" ? "/superadmin" : "/manager-dashboard");
+    router.replace(
+      role === "employee"
+        ? "/employee-dashboard"
+        : role === "superadmin"
+          ? "/superadmin"
+          : "/manager-dashboard",
+    );
   }, [isOwner, router, session?.user?.effectiveRole, session?.user?.role, sessionStatus]);
 
   const loadBilling = async () => {
@@ -151,7 +193,14 @@ export default function BillingPage() {
   }, [sessionStatus]);
 
   useEffect(() => {
-    if (!billing?.easyCheckoutScript || !isOwner || !billing.subscription.canCheckout || !siteOrigin || !checkoutOrder) return;
+    if (
+      !billing?.easyCheckoutScript ||
+      !isOwner ||
+      !billing.subscription.canCheckout ||
+      !siteOrigin ||
+      !checkoutOrder
+    )
+      return;
     const script = document.createElement("script");
     script.src = `${billing.easyCheckoutScript}?v=${Date.now()}`;
     script.async = true;
@@ -159,7 +208,13 @@ export default function BillingPage() {
     return () => {
       script.remove();
     };
-  }, [billing?.easyCheckoutScript, billing?.subscription.canCheckout, checkoutOrder, isOwner, siteOrigin]);
+  }, [
+    billing?.easyCheckoutScript,
+    billing?.subscription.canCheckout,
+    checkoutOrder,
+    isOwner,
+    siteOrigin,
+  ]);
 
   const startHostedCheckout = async () => {
     setStarting(true);
@@ -168,7 +223,9 @@ export default function BillingPage() {
       const response = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_monthly" }),
+        body: JSON.stringify({
+          planCode: selectedPlan?.code ?? billing?.plan.code ?? "workspace_monthly",
+        }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.data) throw new Error(data?.error || "Failed to start checkout.");
@@ -181,7 +238,9 @@ export default function BillingPage() {
   };
 
   if (sessionStatus === "loading") {
-    return <RoleLoadingState title="Loading billing" description="Checking your workspace access." />;
+    return (
+      <RoleLoadingState title="Loading billing" description="Checking your workspace access." />
+    );
   }
 
   const plan = selectedPlan ?? billing?.plan;
@@ -190,11 +249,12 @@ export default function BillingPage() {
   const active = Boolean(subscription?.isActive);
   const canCheckout = subscription?.canCheckout ?? true;
   const statusLabel = subscription?.effectiveStatus ?? subscription?.status ?? "inactive";
-  const renewalLabel = subscription?.effectiveStatus === "expired"
-    ? "Expired"
-    : subscription?.inGrace
-      ? formatDate(subscription.graceEndsAt)
-      : formatDate(subscription?.currentPeriodEnd);
+  const renewalLabel =
+    subscription?.effectiveStatus === "expired"
+      ? "Expired"
+      : subscription?.inGrace
+        ? formatDate(subscription.graceEndsAt)
+        : formatDate(subscription?.currentPeriodEnd);
   const easyCheckoutAttrs = {
     token: "office-ledger",
     postdata: checkoutPostData,
@@ -204,7 +264,12 @@ export default function BillingPage() {
   const easyCheckoutReady = Boolean(billing && siteOrigin && checkoutOrder);
 
   if (sessionStatus === "authenticated" && !isOwner) {
-    return <RoleLoadingState title="Leaving billing" description="Billing is only available to the organization owner." />;
+    return (
+      <RoleLoadingState
+        title="Leaving billing"
+        description="Billing is only available to the organization owner."
+      />
+    );
   }
 
   return (
@@ -249,39 +314,77 @@ export default function BillingPage() {
       )}
 
       {loading ? (
-        <RoleLoadingState title="Loading billing" description="Fetching subscription and latest payment state." />
+        <RoleLoadingState
+          title="Loading billing"
+          description="Fetching subscription and latest payment state."
+        />
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard label="Subscription" value={statusLabel} icon={ShieldCheck} tone={statusTone(statusLabel)} />
-            <StatCard label="Plan" value={plan?.name ?? "Not set"} icon={WalletCards} tone="brand" />
-            <StatCard label="Price" value={formatMoney(plan?.amount, plan?.currency)} icon={CreditCard} tone="sky" />
-            <StatCard label={subscription?.inGrace ? "Grace ends" : "Renews"} value={renewalLabel} icon={ReceiptText} tone={active ? "success" : "slate"} />
+            <StatCard
+              label="Subscription"
+              value={statusLabel}
+              icon={ShieldCheck}
+              tone={statusTone(statusLabel)}
+            />
+            <StatCard
+              label="Plan"
+              value={plan?.name ?? "Not set"}
+              icon={WalletCards}
+              tone="brand"
+            />
+            <StatCard
+              label="Price"
+              value={formatMoney(plan?.amount, plan?.currency)}
+              icon={CreditCard}
+              tone="sky"
+            />
+            <StatCard
+              label={subscription?.inGrace ? "Grace ends" : "Renews"}
+              value={renewalLabel}
+              icon={ReceiptText}
+              tone={active ? "success" : "slate"}
+            />
           </div>
 
           <div className="grid gap-5 lg:grid-cols-[1.1fr_0.9fr]">
-            <SectionCard title="Workspace subscription" description="Payments are validated server-side before subscription status changes.">
+            <SectionCard
+              title="Workspace subscription"
+              description="Payments are validated server-side before subscription status changes."
+            >
               <div className="space-y-4">
                 <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <p className="text-base font-semibold text-[var(--color-foreground)]">{plan?.name ?? "Workspace Monthly"}</p>
-                      <p className="mt-1 text-sm text-[var(--color-muted-foreground)]">{plan?.description ?? "Monthly Office Ledger workspace subscription."}</p>
+                      <p className="text-base font-semibold text-[var(--color-foreground)]">
+                        {plan?.name ?? "Workspace Monthly"}
+                      </p>
+                      <p className="mt-1 text-sm text-[var(--color-muted-foreground)]">
+                        {plan?.description ?? "Monthly Office Ledger workspace subscription."}
+                      </p>
                     </div>
                     <Badge variant={active ? "default" : "outline"}>{statusLabel}</Badge>
                   </div>
                   <p className="mt-4 text-3xl font-bold tracking-tight text-[var(--color-primary-text)]">
                     {formatMoney(plan?.amount, plan?.currency)}
-                    <span className="ml-1 text-sm font-medium text-[var(--color-muted-foreground)]">/{formatPlanInterval(plan)}</span>
+                    <span className="ml-1 text-sm font-medium text-[var(--color-muted-foreground)]">
+                      /{formatPlanInterval(plan)}
+                    </span>
                   </p>
                   <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">
-                    Reminder {formatDuration(plan?.reminderBeforeSeconds)} before expiry · Grace {formatDuration(plan?.gracePeriodSeconds)}
+                    Reminder {formatDuration(plan?.reminderBeforeSeconds)} before expiry · Grace{" "}
+                    {formatDuration(plan?.gracePeriodSeconds)}
                   </p>
                 </div>
 
                 {isOwner && canCheckout && availablePlans.length ? (
                   <div className="space-y-1.5">
-                    <label htmlFor="billing-plan" className="text-sm font-medium text-[var(--color-foreground)]">Choose plan</label>
+                    <label
+                      htmlFor="billing-plan"
+                      className="text-sm font-medium text-[var(--color-foreground)]"
+                    >
+                      Choose plan
+                    </label>
                     <select
                       id="billing-plan"
                       className="h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] outline-none transition focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
@@ -290,24 +393,28 @@ export default function BillingPage() {
                     >
                       {availablePlans.map((item) => (
                         <option key={item.id} value={item.code}>
-                          {item.name} - {formatMoney(item.amount, item.currency)} / {formatPlanInterval(item)}
+                          {item.name} - {formatMoney(item.amount, item.currency)} /{" "}
+                          {formatPlanInterval(item)}
                         </option>
                       ))}
                     </select>
                   </div>
                 ) : null}
 
-                {isOwner && active && (
-                  subscription?.inGrace ? (
+                {isOwner &&
+                  active &&
+                  (subscription?.inGrace ? (
                     <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-muted)] px-4 py-3 text-sm text-[var(--color-warning-text)]">
-                      The paid period has ended. Your workspace is in a {formatDuration(subscription.gracePeriodSeconds)} grace period until {formatDate(subscription.graceEndsAt)}. Renew now to avoid lockout.
+                      The paid period has ended. Your workspace is in a{" "}
+                      {formatDuration(subscription.gracePeriodSeconds)} grace period until{" "}
+                      {formatDate(subscription.graceEndsAt)}. Renew now to avoid lockout.
                     </div>
                   ) : (
                     <div className="rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] px-4 py-3 text-sm text-[var(--color-success-text)]">
-                      This workspace subscription is active. Checkout is disabled until renewal is available.
+                      This workspace subscription is active. Checkout is disabled until renewal is
+                      available.
                     </div>
-                  )
-                )}
+                  ))}
 
                 {isOwner && canCheckout && (
                   <div className="flex flex-wrap gap-2">
@@ -319,7 +426,12 @@ export default function BillingPage() {
                     >
                       Pay with Easy Checkout
                     </button>
-                    <Button type="button" variant="outline" onClick={startHostedCheckout} disabled={starting || !billing}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={startHostedCheckout}
+                      disabled={starting || !billing}
+                    >
                       <ExternalLink className="mr-2 h-4 w-4" />
                       {starting ? "Opening..." : "Open hosted checkout"}
                     </Button>
@@ -328,25 +440,36 @@ export default function BillingPage() {
               </div>
             </SectionCard>
 
-            <SectionCard title="Latest transaction" description="Most recent local SSLCommerz transaction record for this organization.">
+            <SectionCard
+              title="Latest transaction"
+              description="Most recent local SSLCommerz transaction record for this organization."
+            >
               {latest ? (
                 <Card>
                   <CardContent className="space-y-3 p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="text-sm font-semibold text-[var(--color-foreground)]">{latest.tranId}</p>
-                        <p className="text-xs text-[var(--color-muted-foreground)]">{new Date(latest.createdAt).toLocaleString()}</p>
+                        <p className="text-sm font-semibold text-[var(--color-foreground)]">
+                          {latest.tranId}
+                        </p>
+                        <p className="text-xs text-[var(--color-muted-foreground)]">
+                          {new Date(latest.createdAt).toLocaleString()}
+                        </p>
                       </div>
                       <Badge variant="outline">{latest.status}</Badge>
                     </div>
                     <div className="grid grid-cols-2 gap-3 text-sm">
                       <div>
                         <p className="text-xs text-[var(--color-muted-foreground)]">Amount</p>
-                        <p className="font-medium text-[var(--color-foreground)]">{formatMoney(latest.amount, latest.currency)}</p>
+                        <p className="font-medium text-[var(--color-foreground)]">
+                          {formatMoney(latest.amount, latest.currency)}
+                        </p>
                       </div>
                       <div>
                         <p className="text-xs text-[var(--color-muted-foreground)]">Validated</p>
-                        <p className="font-medium text-[var(--color-foreground)]">{formatDate(latest.validatedAt)}</p>
+                        <p className="font-medium text-[var(--color-foreground)]">
+                          {formatDate(latest.validatedAt)}
+                        </p>
                       </div>
                     </div>
                     {latest.failureReason && (

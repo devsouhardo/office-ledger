@@ -1,1 +1,1 @@
-export { default } from "../daily-tracker/page"
+export { default } from "../daily-tracker/page";

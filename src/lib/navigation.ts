@@ -225,11 +225,16 @@ const LEGACY_ROUTE_LABELS: Record<string, string> = {
 };
 
 export function getDashboardNavForRole(role?: string, hasActiveMembership = true) {
-  const navRole: DashboardRole = !hasActiveMembership && role !== "superadmin" ? "onboarding" : (role as DashboardRole) || "employee";
+  const navRole: DashboardRole =
+    !hasActiveMembership && role !== "superadmin"
+      ? "onboarding"
+      : (role as DashboardRole) || "employee";
   return DASHBOARD_NAV.filter((item) => !item.roles || item.roles.includes(navRole));
 }
 
 export function getNavigationItem(pathname: string) {
   const normalizedPath = LEGACY_ROUTE_LABELS[pathname] ?? pathname;
-  return [...DASHBOARD_NAV].sort((left, right) => right.href.length - left.href.length).find((item) => normalizedPath === item.href || normalizedPath.startsWith(`${item.href}/`));
+  return [...DASHBOARD_NAV]
+    .sort((left, right) => right.href.length - left.href.length)
+    .find((item) => normalizedPath === item.href || normalizedPath.startsWith(`${item.href}/`));
 }

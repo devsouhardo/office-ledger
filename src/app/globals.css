@@ -9,7 +9,7 @@
   /* Motion easing — confident exponential deceleration, no bounce */
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-out-expo:  cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* ─── Design tokens ──────────────────────────────────────── */
@@ -22,18 +22,18 @@
   --font-sans: "Geist", "GeistSans", system-ui, -apple-system, "Segoe UI", sans-serif;
 
   /* Office Ledger semantic brand tokens — mandated palette */
-  --color-office-navy: #0A1F3D;
-  --color-office-blue: #4B86E4;
-  --color-office-background: #EEEFF6;
-  --color-office-lavender: #E6E6FA;
-  --color-office-purple: #8661C1;
-  --color-navbar: #0A1F3D;
-  --color-navbar-border: #183A63;
-  --color-card-background: #FFFFFF;
-  --color-primary-text: #0A1F3D;
-  --color-secondary-text: #4B5563;
-  --color-action: #4B86E4;
-  --color-accent-brand: #8661C1;
+  --color-office-navy: #0a1f3d;
+  --color-office-blue: #4b86e4;
+  --color-office-background: #eeeff6;
+  --color-office-lavender: #e6e6fa;
+  --color-office-purple: #8661c1;
+  --color-navbar: #0a1f3d;
+  --color-navbar-border: #183a63;
+  --color-card-background: #ffffff;
+  --color-primary-text: #0a1f3d;
+  --color-secondary-text: #4b5563;
+  --color-action: #4b86e4;
+  --color-accent-brand: #8661c1;
 
   /* Brand palette */
   --color-ink-black-50: #e6f3fe;
@@ -97,104 +97,104 @@
   --color-lavender-grey-950: #0c0e17;
 
   /* Background / page */
-  --color-background: #EEEFF6;
-  --color-foreground: #0A1F3D;
+  --color-background: #eeeff6;
+  --color-foreground: #0a1f3d;
 
   /* Surfaces */
-  --color-card: #FFFFFF;
-  --color-card-foreground: #0A1F3D;
-  --color-popover: #FFFFFF;
-  --color-popover-foreground: #0A1F3D;
+  --color-card: #ffffff;
+  --color-card-foreground: #0a1f3d;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #0a1f3d;
 
   /* Primary — mandated blue #4B86E4 */
-  --color-primary: #4B86E4;
-  --color-primary-foreground: #FFFFFF;
-  --color-primary-hover: #3A6FD0;
+  --color-primary: #4b86e4;
+  --color-primary-foreground: #ffffff;
+  --color-primary-hover: #3a6fd0;
   /* Solid fill for CTAs — deeper blue so white text clears 4.5:1 */
-  --color-primary-solid: #3A6FD0;
-  --color-primary-solid-hover: #2F5CB0;
-  --color-primary-muted: #EAF1FD;
-  --color-primary-border: #BFD6F6;
-  --color-primary-text: #2A5DB0;
+  --color-primary-solid: #3a6fd0;
+  --color-primary-solid-hover: #2f5cb0;
+  --color-primary-muted: #eaf1fd;
+  --color-primary-border: #bfd6f6;
+  --color-primary-text: #2a5db0;
 
   /* Secondary — lavender #E6E6FA */
-  --color-secondary: #E6E6FA;
-  --color-secondary-foreground: #0A1F3D;
+  --color-secondary: #e6e6fa;
+  --color-secondary-foreground: #0a1f3d;
 
   /* Muted */
-  --color-muted: #E6E6FA;
-  --color-muted-foreground: #4B5563;
+  --color-muted: #e6e6fa;
+  --color-muted-foreground: #4b5563;
 
   /* Accent */
-  --color-accent: #E6E6FA;
-  --color-accent-foreground: #0A1F3D;
+  --color-accent: #e6e6fa;
+  --color-accent-foreground: #0a1f3d;
 
   /* Border / Input */
-  --color-border: #D2D5EA;
-  --color-input: #D2D5EA;
-  --color-ring: #8661C1;
+  --color-border: #d2d5ea;
+  --color-input: #d2d5ea;
+  --color-ring: #8661c1;
 
   /* Destructive */
-  --color-destructive: #EF4444;
-  --color-destructive-foreground: #FFFFFF;
+  --color-destructive: #ef4444;
+  --color-destructive-foreground: #ffffff;
 
   /* ── Semantic — success ── */
-  --color-success: #10B981;
-  --color-success-foreground: #FFFFFF;
-  --color-success-surface: #ECFDF5;
-  --color-success-muted: #D1FAE5;
-  --color-success-border: #A7F3D0;
+  --color-success: #10b981;
+  --color-success-foreground: #ffffff;
+  --color-success-surface: #ecfdf5;
+  --color-success-muted: #d1fae5;
+  --color-success-border: #a7f3d0;
   --color-success-text: #047857;
 
   /* ── Semantic — warning / pending-review (mandated purple #8661C1) ── */
-  --color-warning: #8661C1;
-  --color-warning-foreground: #FFFFFF;
-  --color-warning-surface: #F1ECFA;
-  --color-warning-muted: #E7DFF5;
-  --color-warning-border: #CDBCEC;
-  --color-warning-text: #5D4196;
+  --color-warning: #8661c1;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: #f1ecfa;
+  --color-warning-muted: #e7dff5;
+  --color-warning-border: #cdbcec;
+  --color-warning-text: #5d4196;
 
   /* ── Semantic — caution / late (amber). Joins success-green and
      danger-rose as a status accent outside the mandated brand hues;
      amber reads as "caution/late" where purple does not. ── */
-  --color-caution: #D97706;
-  --color-caution-foreground: #FFFFFF;
-  --color-caution-surface: #FFF7ED;
-  --color-caution-muted: #FFEDD5;
-  --color-caution-border: #FED7AA;
-  --color-caution-text: #A3480B;
+  --color-caution: #d97706;
+  --color-caution-foreground: #ffffff;
+  --color-caution-surface: #fff7ed;
+  --color-caution-muted: #ffedd5;
+  --color-caution-border: #fed7aa;
+  --color-caution-text: #a3480b;
 
   /* ── Semantic — danger (rose) ── */
-  --color-danger: #EF4444;
-  --color-danger-foreground: #FFFFFF;
-  --color-danger-surface: #FEF2F2;
-  --color-danger-muted: #FEE2E2;
-  --color-danger-border: #FCA5A5;
-  --color-danger-text: #B91C1C;
+  --color-danger: #ef4444;
+  --color-danger-foreground: #ffffff;
+  --color-danger-surface: #fef2f2;
+  --color-danger-muted: #fee2e2;
+  --color-danger-border: #fca5a5;
+  --color-danger-text: #b91c1c;
 
   /* ── Semantic — info (mandated blue) ── */
-  --color-info: #4B86E4;
-  --color-info-foreground: #FFFFFF;
-  --color-info-surface: #EAF1FD;
-  --color-info-muted: #E0EBFB;
-  --color-info-border: #BFD6F6;
-  --color-info-text: #2A5DB0;
+  --color-info: #4b86e4;
+  --color-info-foreground: #ffffff;
+  --color-info-surface: #eaf1fd;
+  --color-info-muted: #e0ebfb;
+  --color-info-border: #bfd6f6;
+  --color-info-text: #2a5db0;
 
   /* Sidebar */
-  --color-sidebar: #0A1F3D;
-  --color-sidebar-border: #183A63;
-  --color-sidebar-foreground: #F8FAFC;
-  --color-sidebar-foreground-muted: #CBD5E1;
-  --color-sidebar-active: #EEF0FF;
-  --color-sidebar-active-foreground: #0A1F3D;
-  --color-sidebar-hover: rgb(255 255 255 / 0.10);
+  --color-sidebar: #0a1f3d;
+  --color-sidebar-border: #183a63;
+  --color-sidebar-foreground: #f8fafc;
+  --color-sidebar-foreground-muted: #cbd5e1;
+  --color-sidebar-active: #eef0ff;
+  --color-sidebar-active-foreground: #0a1f3d;
+  --color-sidebar-hover: rgb(255 255 255 / 0.1);
 
   /* Charts */
-  --color-chart-1: #4B86E4;
-  --color-chart-2: #8661C1;
-  --color-chart-3: #0A1F3D;
-  --color-chart-4: #E6E6FA;
-  --color-chart-5: #EF4444;
+  --color-chart-1: #4b86e4;
+  --color-chart-2: #8661c1;
+  --color-chart-3: #0a1f3d;
+  --color-chart-4: #e6e6fa;
+  --color-chart-5: #ef4444;
 }
 
 /* ─── Semantic CSS custom properties (guaranteed :root output) ── */
@@ -205,101 +205,101 @@
  */
 :root {
   /* Office Ledger semantic brand tokens — mandated palette */
-  --color-office-navy: #0A1F3D;
-  --color-office-blue: #4B86E4;
-  --color-office-background: #EEEFF6;
-  --color-office-lavender: #E6E6FA;
-  --color-office-purple: #8661C1;
-  --color-navbar: #0A1F3D;
-  --color-navbar-border: #183A63;
-  --color-card-background: #FFFFFF;
-  --color-primary-text: #0A1F3D;
-  --color-secondary-text: #4B5563;
-  --color-action: #4B86E4;
-  --color-accent-brand: #8661C1;
+  --color-office-navy: #0a1f3d;
+  --color-office-blue: #4b86e4;
+  --color-office-background: #eeeff6;
+  --color-office-lavender: #e6e6fa;
+  --color-office-purple: #8661c1;
+  --color-navbar: #0a1f3d;
+  --color-navbar-border: #183a63;
+  --color-card-background: #ffffff;
+  --color-primary-text: #0a1f3d;
+  --color-secondary-text: #4b5563;
+  --color-action: #4b86e4;
+  --color-accent-brand: #8661c1;
 
   /* Primary */
-  --color-primary-hover:   #3A6FD0;
-  --color-primary-solid:   #3A6FD0;
-  --color-primary-solid-hover: #2F5CB0;
-  --color-primary-muted:   #EAF1FD;
-  --color-primary-border:  #BFD6F6;
-  --color-primary-text:    #2A5DB0;
+  --color-primary-hover: #3a6fd0;
+  --color-primary-solid: #3a6fd0;
+  --color-primary-solid-hover: #2f5cb0;
+  --color-primary-muted: #eaf1fd;
+  --color-primary-border: #bfd6f6;
+  --color-primary-text: #2a5db0;
 
   /* Success */
-  --color-success:         #10B981;
-  --color-success-foreground: #FFFFFF;
-  --color-success-surface: #ECFDF5;
-  --color-success-muted:   #D1FAE5;
-  --color-success-border:  #A7F3D0;
-  --color-success-text:    #047857;
+  --color-success: #10b981;
+  --color-success-foreground: #ffffff;
+  --color-success-surface: #ecfdf5;
+  --color-success-muted: #d1fae5;
+  --color-success-border: #a7f3d0;
+  --color-success-text: #047857;
 
   /* Warning / pending-review (mandated purple) */
-  --color-warning:         #8661C1;
-  --color-warning-foreground: #FFFFFF;
-  --color-warning-surface: #F1ECFA;
-  --color-warning-muted:   #E7DFF5;
-  --color-warning-border:  #CDBCEC;
-  --color-warning-text:    #5D4196;
+  --color-warning: #8661c1;
+  --color-warning-foreground: #ffffff;
+  --color-warning-surface: #f1ecfa;
+  --color-warning-muted: #e7dff5;
+  --color-warning-border: #cdbcec;
+  --color-warning-text: #5d4196;
 
   /* Caution / late (amber) */
-  --color-caution:         #D97706;
-  --color-caution-foreground: #FFFFFF;
-  --color-caution-surface: #FFF7ED;
-  --color-caution-muted:   #FFEDD5;
-  --color-caution-border:  #FED7AA;
-  --color-caution-text:    #A3480B;
+  --color-caution: #d97706;
+  --color-caution-foreground: #ffffff;
+  --color-caution-surface: #fff7ed;
+  --color-caution-muted: #ffedd5;
+  --color-caution-border: #fed7aa;
+  --color-caution-text: #a3480b;
 
   /* Danger (rose) */
-  --color-danger:          #EF4444;
-  --color-danger-foreground: #FFFFFF;
-  --color-danger-surface:  #FEF2F2;
-  --color-danger-muted:    #FEE2E2;
-  --color-danger-border:   #FCA5A5;
-  --color-danger-text:     #B91C1C;
+  --color-danger: #ef4444;
+  --color-danger-foreground: #ffffff;
+  --color-danger-surface: #fef2f2;
+  --color-danger-muted: #fee2e2;
+  --color-danger-border: #fca5a5;
+  --color-danger-text: #b91c1c;
 
   /* Info (mandated blue) */
-  --color-info:            #4B86E4;
-  --color-info-foreground: #FFFFFF;
-  --color-info-surface:    #EAF1FD;
-  --color-info-muted:      #E0EBFB;
-  --color-info-border:     #BFD6F6;
-  --color-info-text:       #2A5DB0;
+  --color-info: #4b86e4;
+  --color-info-foreground: #ffffff;
+  --color-info-surface: #eaf1fd;
+  --color-info-muted: #e0ebfb;
+  --color-info-border: #bfd6f6;
+  --color-info-text: #2a5db0;
 
   /* Core palette */
-  --color-background:      #EEEFF6;
-  --color-foreground:      #0A1F3D;
-  --color-card:            #FFFFFF;
-  --color-card-foreground: #0A1F3D;
-  --color-primary:         #4B86E4;
-  --color-primary-foreground: #FFFFFF;
-  --color-secondary:       #E6E6FA;
-  --color-secondary-foreground: #0A1F3D;
-  --color-muted:           #E6E6FA;
-  --color-muted-foreground: #4B5563;
-  --color-accent:          #E6E6FA;
-  --color-accent-foreground: #0A1F3D;
-  --color-border:          #D2D5EA;
-  --color-input:           #D2D5EA;
-  --color-ring:            #8661C1;
-  --color-destructive:     #EF4444;
-  --color-destructive-foreground: #FFFFFF;
+  --color-background: #eeeff6;
+  --color-foreground: #0a1f3d;
+  --color-card: #ffffff;
+  --color-card-foreground: #0a1f3d;
+  --color-primary: #4b86e4;
+  --color-primary-foreground: #ffffff;
+  --color-secondary: #e6e6fa;
+  --color-secondary-foreground: #0a1f3d;
+  --color-muted: #e6e6fa;
+  --color-muted-foreground: #4b5563;
+  --color-accent: #e6e6fa;
+  --color-accent-foreground: #0a1f3d;
+  --color-border: #d2d5ea;
+  --color-input: #d2d5ea;
+  --color-ring: #8661c1;
+  --color-destructive: #ef4444;
+  --color-destructive-foreground: #ffffff;
 
   /* Sidebar */
-  --color-sidebar:         #0A1F3D;
-  --color-sidebar-border:  #183A63;
-  --color-sidebar-foreground: #F8FAFC;
-  --color-sidebar-foreground-muted: #CBD5E1;
-  --color-sidebar-active:  #EEF0FF;
-  --color-sidebar-active-foreground: #0A1F3D;
-  --color-sidebar-hover:   rgb(255 255 255 / 0.10);
+  --color-sidebar: #0a1f3d;
+  --color-sidebar-border: #183a63;
+  --color-sidebar-foreground: #f8fafc;
+  --color-sidebar-foreground-muted: #cbd5e1;
+  --color-sidebar-active: #eef0ff;
+  --color-sidebar-active-foreground: #0a1f3d;
+  --color-sidebar-hover: rgb(255 255 255 / 0.1);
 
   /* Charts */
-  --color-chart-1: #4B86E4;
-  --color-chart-2: #8661C1;
-  --color-chart-3: #0A1F3D;
-  --color-chart-4: #E6E6FA;
-  --color-chart-5: #EF4444;
+  --color-chart-1: #4b86e4;
+  --color-chart-2: #8661c1;
+  --color-chart-3: #0a1f3d;
+  --color-chart-4: #e6e6fa;
+  --color-chart-5: #ef4444;
 
   /* Layout */
   --sidebar-width: 240px;
@@ -350,82 +350,171 @@ body {
 
 /* ─── Animations ─────────────────────────────────────────── */
 @keyframes fade-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes fade-in-up {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @keyframes fade-in-down {
-  from { opacity: 0; transform: translateY(-8px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @keyframes slide-in-right {
-  from { opacity: 0; transform: translateX(16px); }
-  to   { opacity: 1; transform: translateX(0); }
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 @keyframes slide-in-left {
-  from { transform: translateX(-100%); }
-  to   { transform: translateX(0); }
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
 }
 
 @keyframes scale-in {
-  from { opacity: 0; transform: scale(0.97) translateY(4px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 @keyframes shimmer {
-  to { transform: translateX(100%); }
+  to {
+    transform: translateX(100%);
+  }
 }
 
 @keyframes pulse-dot {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0.35; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 @keyframes loading-orbit {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 34%, transparent); transform: scale(1); }
-  50%      { box-shadow: 0 0 0 12px color-mix(in srgb, var(--color-primary) 0%, transparent); transform: scale(1.04); }
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 34%, transparent);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--color-primary) 0%, transparent);
+    transform: scale(1.04);
+  }
 }
 
 @keyframes loading-dot {
-  0%, 100% { opacity: 0.35; transform: translateY(0); }
-  50%      { opacity: 1; transform: translateY(-1px); }
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
 }
 
 @keyframes loading-bar {
-  0%   { transform: translateX(-65%) scaleX(0.35); }
-  45%  { transform: translateX(15%) scaleX(0.7); }
-  100% { transform: translateX(185%) scaleX(0.35); }
+  0% {
+    transform: translateX(-65%) scaleX(0.35);
+  }
+  45% {
+    transform: translateX(15%) scaleX(0.7);
+  }
+  100% {
+    transform: translateX(185%) scaleX(0.35);
+  }
 }
 
 /* Confirmation pulse — a green ring that fades. Uses box-shadow (not
  * background) so it overlays any surface and cleanly reverts to rest. */
 @keyframes success-flash {
-  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 55%, transparent); }
-  35%  { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 45%, transparent); }
-  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 0%, transparent); }
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 55%, transparent);
+  }
+  35% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 0%, transparent);
+  }
 }
 
-.animate-fade-in        { animation: fade-in 0.2s var(--ease-out-quart) both; }
-.animate-fade-in-up     { animation: fade-in-up 0.24s var(--ease-out-quint) both; }
-.animate-fade-in-down   { animation: fade-in-down 0.22s var(--ease-out-quint) both; }
-.animate-slide-in-right { animation: slide-in-right 0.24s var(--ease-out-quint) both; }
-.animate-scale-in       { animation: scale-in 0.2s var(--ease-out-expo) both; }
-.animate-success-flash  { animation: success-flash 0.7s var(--ease-out-quart); }
-.loading-orbit          { animation: loading-orbit 1.8s ease-in-out infinite; }
-.loading-dot            { animation: loading-dot 1.15s ease-in-out infinite; }
-.loading-bar            { width: 42%; transform-origin: left center; animation: loading-bar 1.45s ease-in-out infinite; }
+.animate-fade-in {
+  animation: fade-in 0.2s var(--ease-out-quart) both;
+}
+.animate-fade-in-up {
+  animation: fade-in-up 0.24s var(--ease-out-quint) both;
+}
+.animate-fade-in-down {
+  animation: fade-in-down 0.22s var(--ease-out-quint) both;
+}
+.animate-slide-in-right {
+  animation: slide-in-right 0.24s var(--ease-out-quint) both;
+}
+.animate-scale-in {
+  animation: scale-in 0.2s var(--ease-out-expo) both;
+}
+.animate-success-flash {
+  animation: success-flash 0.7s var(--ease-out-quart);
+}
+.loading-orbit {
+  animation: loading-orbit 1.8s ease-in-out infinite;
+}
+.loading-dot {
+  animation: loading-dot 1.15s ease-in-out infinite;
+}
+.loading-bar {
+  width: 42%;
+  transform-origin: left center;
+  animation: loading-bar 1.45s ease-in-out infinite;
+}
 
 /* Hand-drawn check — a quiet "done" at genuine completion moments.
  * pathLength is normalized to 1, so dashoffset 1 → 0 draws the stroke.
  * Reduced motion lands instantly on the fully-drawn check (fill: both). */
-@keyframes draw-check { to { stroke-dashoffset: 0; } }
+@keyframes draw-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
 .animate-draw-check {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
@@ -438,72 +527,166 @@ body {
  * static mask wrapper. Subtle enough to read as "live surface". Motion-safe
  * gated below. */
 @keyframes grid-drift {
-  from { transform: translate3d(0, 0, 0); }
-  to   { transform: translate3d(38px, 38px, 0); }
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(38px, 38px, 0);
+  }
 }
 
 /* Live tick — a metric tile briefly lifts and rings when its value updates,
  * conveying a real check-in landing. */
 @keyframes tick-flash {
-  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 0%, transparent); }
-  30%  { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 38%, transparent); }
-  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 0%, transparent); }
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 0%, transparent);
+  }
+  30% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 38%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-success) 0%, transparent);
+  }
 }
 
 /* Atmosphere: drifting cloud blobs + slowly rising motes (the "clouds and
  * things" layer). Transform/opacity only, so they stay on the compositor. */
 @keyframes cloud-float {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50%      { transform: translate3d(2.5%, -3%, 0) scale(1.07); }
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(2.5%, -3%, 0) scale(1.07);
+  }
 }
 @keyframes mote-rise {
-  0%   { transform: translateY(10px); opacity: 0; }
-  12%  { opacity: var(--mote-opacity, 0.5); }
-  88%  { opacity: var(--mote-opacity, 0.5); }
-  100% { transform: translateY(-140px); opacity: 0; }
+  0% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--mote-opacity, 0.5);
+  }
+  88% {
+    opacity: var(--mote-opacity, 0.5);
+  }
+  100% {
+    transform: translateY(-140px);
+    opacity: 0;
+  }
 }
 
 /* Demo micro-interaction keyframes (fake usage). */
-@keyframes caret-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes caret-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
 @keyframes toast-pop {
-  0%   { opacity: 0; transform: translateY(10px) scale(0.96); }
-  12%  { opacity: 1; transform: translateY(0) scale(1); }
-  82%  { opacity: 1; transform: translateY(0) scale(1); }
-  100% { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
 }
 @keyframes float-soft {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-8px); }
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
 }
 
 /* Hero entrance — CSS, not JS. Runs at first paint so the LCP headline never
  * waits on hydration. Each element starts visible-on-paint then rises; under
  * reduced motion the animation is skipped and content is simply shown. */
 @keyframes hero-rise {
-  from { opacity: 0; transform: translateY(16px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 @keyframes hero-word {
-  from { opacity: 0; transform: translateY(0.4em); filter: blur(10px); }
-  to   { opacity: 1; transform: translateY(0); filter: blur(0); }
+  from {
+    opacity: 0;
+    transform: translateY(0.4em);
+    filter: blur(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
 }
 @keyframes hero-dash {
-  from { opacity: 0; transform: perspective(1500px) translateY(64px) rotateX(14deg) scale(0.95); }
-  to   { opacity: 1; transform: perspective(1500px) translateY(0) rotateX(0) scale(1); }
+  from {
+    opacity: 0;
+    transform: perspective(1500px) translateY(64px) rotateX(14deg) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1500px) translateY(0) rotateX(0) scale(1);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .animate-grid-drift { animation: grid-drift 16s linear infinite; }
-  .animate-tick-flash { animation: tick-flash 0.9s var(--ease-out-quart); }
-  .animate-cloud      { animation: cloud-float var(--cloud-dur, 24s) ease-in-out infinite; }
-  .animate-mote       { animation: mote-rise var(--mote-dur, 9s) linear var(--mote-delay, 0s) infinite; }
-  .animate-caret      { animation: caret-blink 1.05s step-end infinite; }
-  .animate-toast      { animation: toast-pop var(--toast-dur, 4.5s) var(--ease-out-quint) infinite; }
-  .animate-float-soft { animation: float-soft var(--float-dur, 6s) ease-in-out infinite; }
+  .animate-grid-drift {
+    animation: grid-drift 16s linear infinite;
+  }
+  .animate-tick-flash {
+    animation: tick-flash 0.9s var(--ease-out-quart);
+  }
+  .animate-cloud {
+    animation: cloud-float var(--cloud-dur, 24s) ease-in-out infinite;
+  }
+  .animate-mote {
+    animation: mote-rise var(--mote-dur, 9s) linear var(--mote-delay, 0s) infinite;
+  }
+  .animate-caret {
+    animation: caret-blink 1.05s step-end infinite;
+  }
+  .animate-toast {
+    animation: toast-pop var(--toast-dur, 4.5s) var(--ease-out-quint) infinite;
+  }
+  .animate-float-soft {
+    animation: float-soft var(--float-dur, 6s) ease-in-out infinite;
+  }
 
-  .hero-item { animation: hero-rise 0.6s var(--ease-out-expo) both; animation-delay: var(--d, 0s); }
-  .hero-word { display: inline-block; animation: hero-word 0.75s var(--ease-out-expo) both; animation-delay: var(--d, 0s); }
-  .hero-dash { animation: hero-dash 0.95s var(--ease-out-expo) 0.45s both; }
+  .hero-item {
+    animation: hero-rise 0.6s var(--ease-out-expo) both;
+    animation-delay: var(--d, 0s);
+  }
+  .hero-word {
+    display: inline-block;
+    animation: hero-word 0.75s var(--ease-out-expo) both;
+    animation-delay: var(--d, 0s);
+  }
+  .hero-dash {
+    animation: hero-dash 0.95s var(--ease-out-expo) 0.45s both;
+  }
 }
 
 /* ─── Glass surfaces ─────────────────────────────────────── */
@@ -515,26 +698,37 @@ body {
   backdrop-filter: blur(14px) saturate(150%);
   -webkit-backdrop-filter: blur(14px) saturate(150%);
   border: 1px solid color-mix(in srgb, #ffffff 60%, transparent);
-  box-shadow: 0 20px 60px rgb(10 31 61 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.7);
+  box-shadow:
+    0 20px 60px rgb(10 31 61 / 0.14),
+    inset 0 1px 0 rgb(255 255 255 / 0.7);
 }
 .glass-strong {
   background: color-mix(in srgb, #ffffff 85%, transparent);
   backdrop-filter: blur(14px) saturate(150%);
   -webkit-backdrop-filter: blur(14px) saturate(150%);
   border: 1px solid color-mix(in srgb, #ffffff 70%, transparent);
-  box-shadow: 0 18px 50px rgb(10 31 61 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.85);
+  box-shadow:
+    0 18px 50px rgb(10 31 61 / 0.12),
+    inset 0 1px 0 rgb(255 255 255 / 0.85);
 }
 .glass-dark {
   background: color-mix(in srgb, var(--color-office-navy) 52%, transparent);
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   border: 1px solid rgb(255 255 255 / 0.16);
-  box-shadow: 0 20px 60px rgb(10 31 61 / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.14);
+  box-shadow:
+    0 20px 60px rgb(10 31 61 / 0.32),
+    inset 0 1px 0 rgb(255 255 255 / 0.14);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   /* No backdrop-filter: fall back to opaque so text never loses contrast. */
-  .glass, .glass-strong { background: color-mix(in srgb, #ffffff 94%, transparent); }
-  .glass-dark { background: color-mix(in srgb, var(--color-office-navy) 88%, transparent); }
+  .glass,
+  .glass-strong {
+    background: color-mix(in srgb, #ffffff 94%, transparent);
+  }
+  .glass-dark {
+    background: color-mix(in srgb, var(--color-office-navy) 88%, transparent);
+  }
 }
 
 /* While scrolling, suspend backdrop-filter. A backdrop-filtered panel moving
@@ -549,19 +743,41 @@ html[data-scrolling] .scroll-deblur {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-html[data-scrolling] .glass        { background: color-mix(in srgb, #ffffff 90%, transparent); }
-html[data-scrolling] .glass-strong { background: color-mix(in srgb, #ffffff 93%, transparent); }
-html[data-scrolling] .glass-dark   { background: color-mix(in srgb, var(--color-office-navy) 86%, transparent); }
+html[data-scrolling] .glass {
+  background: color-mix(in srgb, #ffffff 90%, transparent);
+}
+html[data-scrolling] .glass-strong {
+  background: color-mix(in srgb, #ffffff 93%, transparent);
+}
+html[data-scrolling] .glass-dark {
+  background: color-mix(in srgb, var(--color-office-navy) 86%, transparent);
+}
 
 /* Stagger helpers — up to 8 children */
-.stagger-1 { animation-delay: 0.04s; }
-.stagger-2 { animation-delay: 0.08s; }
-.stagger-3 { animation-delay: 0.12s; }
-.stagger-4 { animation-delay: 0.16s; }
-.stagger-5 { animation-delay: 0.20s; }
-.stagger-6 { animation-delay: 0.24s; }
-.stagger-7 { animation-delay: 0.28s; }
-.stagger-8 { animation-delay: 0.32s; }
+.stagger-1 {
+  animation-delay: 0.04s;
+}
+.stagger-2 {
+  animation-delay: 0.08s;
+}
+.stagger-3 {
+  animation-delay: 0.12s;
+}
+.stagger-4 {
+  animation-delay: 0.16s;
+}
+.stagger-5 {
+  animation-delay: 0.2s;
+}
+.stagger-6 {
+  animation-delay: 0.24s;
+}
+.stagger-7 {
+  animation-delay: 0.28s;
+}
+.stagger-8 {
+  animation-delay: 0.32s;
+}
 
 /* ─── Skeleton shimmer ───────────────────────────────────── */
 .skeleton {
@@ -580,13 +796,28 @@ html[data-scrolling] .glass-dark   { background: color-mix(in srgb, var(--color-
 }
 
 /* ─── Scrollbar ──────────────────────────────────────────── */
-.no-scrollbar::-webkit-scrollbar { display: none; }
-.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
 
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #AEB9D3; border-radius: 999px; }
-::-webkit-scrollbar-thumb:hover { background: #98A5C4; }
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #aeb9d3;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #98a5c4;
+}
 
 /* ─── Touch target expansion ─────────────────────────────── */
 /*
@@ -597,7 +828,9 @@ html[data-scrolling] .glass-dark   { background: color-mix(in srgb, var(--color-
  * that is under 44px, so non-square controls stay correct too.
  */
 @media (pointer: coarse) {
-  .tap-target { position: relative; }
+  .tap-target {
+    position: relative;
+  }
   .tap-target::after {
     content: "";
     position: absolute;
@@ -624,7 +857,9 @@ html[data-scrolling] .glass-dark   { background: color-mix(in srgb, var(--color-
   border-radius: 0.875rem;
   border: 1px solid var(--color-border);
   background: var(--color-card);
-  box-shadow: 0 1px 2px rgb(10 31 61 / 0.04), 0 1px 0 rgb(10 31 61 / 0.02);
+  box-shadow:
+    0 1px 2px rgb(10 31 61 / 0.04),
+    0 1px 0 rgb(10 31 61 / 0.02);
   overflow: hidden;
 }
 
@@ -689,24 +924,69 @@ html[data-scrolling] .glass-dark   { background: color-mix(in srgb, var(--color-
 }
 
 /* ─── Status badge variants ──────────────────────────────── */
-.badge-success { background: var(--color-success-surface); color: var(--color-success-text); border: 1px solid var(--color-success-border); }
-.badge-warning { background: var(--color-warning-surface); color: var(--color-warning-text); border: 1px solid var(--color-warning-border); }
-.badge-caution { background: var(--color-caution-surface); color: var(--color-caution-text); border: 1px solid var(--color-caution-border); }
-.badge-danger  { background: var(--color-danger-surface);  color: var(--color-danger-text);  border: 1px solid var(--color-danger-border); }
-.badge-info    { background: var(--color-info-surface);    color: var(--color-info-text);    border: 1px solid var(--color-info-border); }
-.badge-muted   { background: var(--color-muted);           color: var(--color-muted-foreground); border: 1px solid var(--color-border); }
+.badge-success {
+  background: var(--color-success-surface);
+  color: var(--color-success-text);
+  border: 1px solid var(--color-success-border);
+}
+.badge-warning {
+  background: var(--color-warning-surface);
+  color: var(--color-warning-text);
+  border: 1px solid var(--color-warning-border);
+}
+.badge-caution {
+  background: var(--color-caution-surface);
+  color: var(--color-caution-text);
+  border: 1px solid var(--color-caution-border);
+}
+.badge-danger {
+  background: var(--color-danger-surface);
+  color: var(--color-danger-text);
+  border: 1px solid var(--color-danger-border);
+}
+.badge-info {
+  background: var(--color-info-surface);
+  color: var(--color-info-text);
+  border: 1px solid var(--color-info-border);
+}
+.badge-muted {
+  background: var(--color-muted);
+  color: var(--color-muted-foreground);
+  border: 1px solid var(--color-border);
+}
 
 /* ─── Semantic surface blocks ────────────────────────────── */
-.surface-success { background: var(--color-success-surface); border-color: var(--color-success-border); }
-.surface-warning { background: var(--color-warning-surface); border-color: var(--color-warning-border); }
-.surface-caution { background: var(--color-caution-surface); border-color: var(--color-caution-border); }
-.surface-danger  { background: var(--color-danger-surface);  border-color: var(--color-danger-border); }
-.surface-info    { background: var(--color-info-surface);    border-color: var(--color-info-border); }
-.surface-primary { background: var(--color-primary-muted);   border-color: var(--color-primary-border); }
+.surface-success {
+  background: var(--color-success-surface);
+  border-color: var(--color-success-border);
+}
+.surface-warning {
+  background: var(--color-warning-surface);
+  border-color: var(--color-warning-border);
+}
+.surface-caution {
+  background: var(--color-caution-surface);
+  border-color: var(--color-caution-border);
+}
+.surface-danger {
+  background: var(--color-danger-surface);
+  border-color: var(--color-danger-border);
+}
+.surface-info {
+  background: var(--color-info-surface);
+  border-color: var(--color-info-border);
+}
+.surface-primary {
+  background: var(--color-primary-muted);
+  border-color: var(--color-primary-border);
+}
 
 /* ─── Card hover lift ────────────────────────────────────── */
 .card-interactive {
-  transition: transform 180ms var(--ease-out-quint), box-shadow 180ms var(--ease-out-quint), border-color 180ms var(--ease-out-quint);
+  transition:
+    transform 180ms var(--ease-out-quint),
+    box-shadow 180ms var(--ease-out-quint),
+    border-color 180ms var(--ease-out-quint);
 }
 @media (hover: hover) and (pointer: fine) {
   .card-interactive:hover {
@@ -728,8 +1008,8 @@ html[data-scrolling] .glass-dark   { background: color-mix(in srgb, var(--color-
 .auth-page-navy {
   background-color: var(--color-office-navy);
   background-image:
-    linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px),
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
     radial-gradient(ellipse 72% 48% at 50% 0%, rgb(59 130 246 / 0.18), transparent 68%),
     radial-gradient(ellipse 58% 44% at 86% 92%, rgb(124 92 203 / 0.16), transparent 72%);
   background-size:

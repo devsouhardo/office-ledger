@@ -1,30 +1,44 @@
-import { NextResponse, type NextRequest } from "next/server"
-import { createSupabaseServerClient } from "@/lib/supabase/server"
-import { loadUserRecords } from "@/server/services/user-records"
+import { type NextRequest, NextResponse } from "next/server";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { loadUserRecords } from "@/server/services/user-records";
 
 export async function POST(request: NextRequest) {
-  const body = await request.json().catch(() => ({}))
-  const accessToken = typeof body.access_token === "string" ? body.access_token : ""
-  const refreshToken = typeof body.refresh_token === "string" ? body.refresh_token : ""
+  const body = await request.json().catch(() => ({}));
+  const accessToken = typeof body.access_token === "string" ? body.access_token : "";
+  const refreshToken = typeof body.refresh_token === "string" ? body.refresh_token : "";
 
   if (!accessToken || !refreshToken) {
-    return NextResponse.json({ error: "Missing Supabase session tokens." }, { status: 400 })
+    return NextResponse.json({ error: "Missing Supabase session tokens." }, { status: 400 });
   }
 
-  const supabase = await createSupabaseServerClient()
-  const { data, error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken })
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.auth.setSession({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+  });
 
   if (error || !data.user) {
-    return NextResponse.json({ error: error?.message ?? "Could not sync the Supabase session." }, { status: 401 })
+    return NextResponse.json(
+      { error: error?.message ?? "Could not sync the Supabase session." },
+      { status: 401 },
+    );
   }
 
-  const loaded = await loadUserRecords(data.user.id, true)
-  if (!loaded.ok) return NextResponse.json({ error: loaded.error }, { status: 500 })
-  const { appUser, membership } = loaded.records
+  const loaded = await loadUserRecords(data.user.id, true);
+  if (!loaded.ok) return NextResponse.json({ error: loaded.error }, { status: 500 });
+  const { appUser, membership } = loaded.records;
 
-  const isSuperadmin = appUser?.system_role === "superadmin"
-  const role = isSuperadmin ? "superadmin" : membership?.status === "active" ? membership.role : "onboarding"
-  const name = appUser?.full_name ?? data.user.user_metadata?.full_name ?? data.user.email?.split("@")[0] ?? "Workspace user"
+  const isSuperadmin = appUser?.system_role === "superadmin";
+  const role = isSuperadmin
+    ? "superadmin"
+    : membership?.status === "active"
+      ? membership.role
+      : "onboarding";
+  const name =
+    appUser?.full_name ??
+    data.user.user_metadata?.full_name ??
+    data.user.email?.split("@")[0] ??
+    "Workspace user";
 
   return NextResponse.json({
     user: {
@@ -42,5 +56,5 @@ export async function POST(request: NextRequest) {
       membershipStatus: membership?.status ?? null,
       isSupermanager: Boolean(membership?.is_owner),
     },
-  })
+  });
 }

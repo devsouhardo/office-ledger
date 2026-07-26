@@ -1,5 +1,5 @@
-import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
+import type * as React from "react";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
@@ -13,20 +13,13 @@ const badgeVariants = cva(
           "border-transparent bg-[var(--color-secondary)] text-[var(--color-secondary-foreground)]",
         destructive:
           "border-transparent bg-[var(--color-danger)] text-[var(--color-danger-foreground)] shadow",
-        outline:
-          "border-[var(--color-border)] text-[var(--color-foreground)]",
-        success:
-          "badge-success",
-        warning:
-          "badge-warning",
-        caution:
-          "badge-caution",
-        danger:
-          "badge-danger",
-        info:
-          "badge-info",
-        muted:
-          "badge-muted",
+        outline: "border-[var(--color-border)] text-[var(--color-foreground)]",
+        success: "badge-success",
+        warning: "badge-warning",
+        caution: "badge-caution",
+        danger: "badge-danger",
+        info: "badge-info",
+        muted: "badge-muted",
       },
     },
     defaultVariants: {
@@ -40,9 +33,7 @@ export interface BadgeProps
     VariantProps<typeof badgeVariants> {}
 
 function Badge({ className, variant, ...props }: BadgeProps) {
-  return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
-  );
+  return <div className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
 export { Badge, badgeVariants };

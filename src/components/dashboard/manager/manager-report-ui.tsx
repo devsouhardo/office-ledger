@@ -42,16 +42,31 @@ export function formatDateTimeLabel(value: string | null) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("en-BD", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleString("en-BD", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
-export function getDurationMetrics({ checkIn, checkOut, officeEndTime }: { checkIn: string | null; checkOut: string | null; officeEndTime: string }) {
+export function getDurationMetrics({
+  checkIn,
+  checkOut,
+  officeEndTime,
+}: {
+  checkIn: string | null;
+  checkOut: string | null;
+  officeEndTime: string;
+}) {
   if (!checkIn) return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—" };
   const checkInTime = new Date(checkIn).getTime();
   if (Number.isNaN(checkInTime)) return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—" };
   let resolvedEnd = Number.NaN;
-  if (checkOut) { resolvedEnd = new Date(checkOut).getTime(); }
-  else {
+  if (checkOut) {
+    resolvedEnd = new Date(checkOut).getTime();
+  } else {
     const checkInDate = new Date(checkIn);
     if (!Number.isNaN(checkInDate.getTime()) && /^\d{2}:\d{2}$/.test(officeEndTime)) {
       const [endHour, endMinute] = officeEndTime.split(":").map(Number);
@@ -60,15 +75,33 @@ export function getDurationMetrics({ checkIn, checkOut, officeEndTime }: { check
       resolvedEnd = endDate.getTime();
     }
   }
-  if (Number.isNaN(resolvedEnd) || resolvedEnd < checkInTime) return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—" };
+  if (Number.isNaN(resolvedEnd) || resolvedEnd < checkInTime)
+    return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—" };
   const totalMinutes = Number(((resolvedEnd - checkInTime) / 60000).toFixed(2));
-  return { totalMinutes, hoursLabel: (totalMinutes / 60).toFixed(2), minutesLabel: totalMinutes.toFixed(2) };
+  return {
+    totalMinutes,
+    hoursLabel: (totalMinutes / 60).toFixed(2),
+    minutesLabel: totalMinutes.toFixed(2),
+  };
 }
 
-export function TrackerStatusBadge({ status, managerApproved, approvalRequired = status === "late" || status === "remote" }: { status: ManagerTrackerStatus; managerApproved: boolean; approvalRequired?: boolean }) {
+export function TrackerStatusBadge({
+  status,
+  managerApproved,
+  approvalRequired = status === "late" || status === "remote",
+}: {
+  status: ManagerTrackerStatus;
+  managerApproved: boolean;
+  approvalRequired?: boolean;
+}) {
   return (
     <div className="flex flex-col gap-0.5">
-      <span className={cn("inline-flex w-fit items-center rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider", TRACKER_STATUS_STYLES[status])}>
+      <span
+        className={cn(
+          "inline-flex w-fit items-center rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider",
+          TRACKER_STATUS_STYLES[status],
+        )}
+      >
         {MANAGER_TRACKER_STATUS_LABELS[status]}
       </span>
       {approvalRequired && !managerApproved && (
@@ -78,9 +111,22 @@ export function TrackerStatusBadge({ status, managerApproved, approvalRequired =
   );
 }
 
-export function PaginationControls({ page, pageSize, totalItems, totalPages, busy, onPageChange, onPageSizeChange }: {
-  page: number; pageSize: number; totalItems: number; totalPages: number;
-  busy?: boolean; onPageChange: (nextPage: number) => void; onPageSizeChange: (nextPageSize: number) => void;
+export function PaginationControls({
+  page,
+  pageSize,
+  totalItems,
+  totalPages,
+  busy,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  busy?: boolean;
+  onPageChange: (nextPage: number) => void;
+  onPageSizeChange: (nextPageSize: number) => void;
 }) {
   const pageWindow = getPageWindow(page, totalPages);
   const startItem = totalItems === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -89,8 +135,12 @@ export function PaginationControls({ page, pageSize, totalItems, totalPages, bus
   return (
     <div className="flex flex-col gap-4 border-t border-[var(--color-border)] pt-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="space-y-0.5 text-sm">
-        <p className="font-medium text-[var(--color-foreground)]">Showing {startItem}–{endItem} of {totalItems}</p>
-        <p className="text-[var(--color-muted-foreground)]">Adjust the page size or move through the result set.</p>
+        <p className="font-medium text-[var(--color-foreground)]">
+          Showing {startItem}–{endItem} of {totalItems}
+        </p>
+        <p className="text-[var(--color-muted-foreground)]">
+          Adjust the page size or move through the result set.
+        </p>
       </div>
 
       <div className="flex flex-col gap-3 sm:items-end">
@@ -102,21 +152,44 @@ export function PaginationControls({ page, pageSize, totalItems, totalPages, bus
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
             disabled={busy}
           >
-            {MANAGER_REPORT_PAGE_SIZES.map((size) => <option key={size} value={size}>{size} rows</option>)}
+            {MANAGER_REPORT_PAGE_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {size} rows
+              </option>
+            ))}
           </select>
         </label>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button type="button" variant="outline" size="sm" onClick={() => onPageChange(page - 1)} disabled={busy || page <= 1}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onPageChange(page - 1)}
+            disabled={busy || page <= 1}
+          >
             <ChevronLeft className="h-3.5 w-3.5" />
             Prev
           </Button>
           {pageWindow.map((entry) => (
-            <Button key={entry} type="button" size="sm" variant={entry === page ? "default" : "outline"} onClick={() => onPageChange(entry)} disabled={busy}>
+            <Button
+              key={entry}
+              type="button"
+              size="sm"
+              variant={entry === page ? "default" : "outline"}
+              onClick={() => onPageChange(entry)}
+              disabled={busy}
+            >
               {entry}
             </Button>
           ))}
-          <Button type="button" variant="outline" size="sm" onClick={() => onPageChange(page + 1)} disabled={busy || page >= totalPages}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onPageChange(page + 1)}
+            disabled={busy || page >= totalPages}
+          >
             Next
             <ChevronRight className="h-3.5 w-3.5" />
           </Button>

@@ -46,7 +46,11 @@ export function getCurrentMinutesInTimezone(timezone: string) {
   return hour * 60 + minute;
 }
 
-export function isWithinOfficeHours(currentMinutes: number, officeStartTime: string, officeEndTime: string) {
+export function isWithinOfficeHours(
+  currentMinutes: number,
+  officeStartTime: string,
+  officeEndTime: string,
+) {
   const startMinutes = toMinutes(officeStartTime);
   const endMinutes = toMinutes(officeEndTime);
 
@@ -57,7 +61,11 @@ export function isWithinOfficeHours(currentMinutes: number, officeStartTime: str
   return currentMinutes >= startMinutes || currentMinutes <= endMinutes;
 }
 
-function getMinutesSinceOfficeStart(currentMinutes: number, officeStartTime: string, officeEndTime: string) {
+function getMinutesSinceOfficeStart(
+  currentMinutes: number,
+  officeStartTime: string,
+  officeEndTime: string,
+) {
   if (!isWithinOfficeHours(currentMinutes, officeStartTime, officeEndTime)) {
     return null;
   }
@@ -114,17 +122,20 @@ export function shouldRequireAttendanceReason(
   return status === "late" || status === "remote";
 }
 
-export function normalizeWorkspacePolicyInput(input: WorkspacePolicyInput):
-  | { ok: true; data: NormalizedWorkspacePolicy }
-  | { ok: false; error: string } {
-  const normalizedStart = typeof input.officeStartTime === "string" ? input.officeStartTime.trim() : "";
+export function normalizeWorkspacePolicyInput(
+  input: WorkspacePolicyInput,
+): { ok: true; data: NormalizedWorkspacePolicy } | { ok: false; error: string } {
+  const normalizedStart =
+    typeof input.officeStartTime === "string" ? input.officeStartTime.trim() : "";
   const normalizedEnd = typeof input.officeEndTime === "string" ? input.officeEndTime.trim() : "";
   const normalizedLateThreshold =
     typeof input.lateThresholdMinutes === "number" && Number.isFinite(input.lateThresholdMinutes)
       ? input.lateThresholdMinutes
       : NaN;
   const normalizedWeekendDays = Array.isArray(input.weekendDays)
-    ? input.weekendDays.filter((day): day is number => typeof day === "number" && day >= 0 && day <= 6)
+    ? input.weekendDays.filter(
+        (day): day is number => typeof day === "number" && day >= 0 && day <= 6,
+      )
     : [];
   const normalizedRemoteDays =
     typeof input.remoteDaysPerWeek === "number" && Number.isFinite(input.remoteDaysPerWeek)
@@ -135,9 +146,7 @@ export function normalizeWorkspacePolicyInput(input: WorkspacePolicyInput):
   const normalizedScheduledBreaks = Array.isArray(input.scheduledBreaks)
     ? input.scheduledBreaks
         .filter(
-          (
-            schedule,
-          ): schedule is ScheduledBreakInput =>
+          (schedule): schedule is ScheduledBreakInput =>
             typeof schedule === "object" &&
             schedule !== null &&
             typeof schedule.id === "string" &&
@@ -170,7 +179,10 @@ export function normalizeWorkspacePolicyInput(input: WorkspacePolicyInput):
     return { ok: false, error: "Remote days per week must be a valid non-negative number." };
   }
 
-  if (normalizedWeekendDays.length !== (Array.isArray(input.weekendDays) ? input.weekendDays.length : 0)) {
+  if (
+    normalizedWeekendDays.length !==
+    (Array.isArray(input.weekendDays) ? input.weekendDays.length : 0)
+  ) {
     return { ok: false, error: "Weekend days must use values between 0 and 6." };
   }
 
@@ -178,7 +190,10 @@ export function normalizeWorkspacePolicyInput(input: WorkspacePolicyInput):
     return { ok: false, error: "Require manager approval must be provided." };
   }
 
-  if (normalizedScheduledBreaks.length !== (Array.isArray(input.scheduledBreaks) ? input.scheduledBreaks.length : 0)) {
+  if (
+    normalizedScheduledBreaks.length !==
+    (Array.isArray(input.scheduledBreaks) ? input.scheduledBreaks.length : 0)
+  ) {
     return { ok: false, error: "Scheduled breaks contain invalid values." };
   }
 
@@ -215,7 +230,9 @@ export function getTodayInTimezone(timezone: string) {
 
 export function getDayOfWeekForISODate(isoDate: string, timezone = "UTC") {
   const date = new Date(`${isoDate}T12:00:00.000Z`);
-  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short" }).format(date);
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short" }).format(
+    date,
+  );
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekday);
 }
 
@@ -229,7 +246,11 @@ export function isWorkingDay(params: {
   timezone?: string;
   officeHolidayDates?: string[];
 }) {
-  const weekend = isWeekendDate(params.isoDate, params.weekendDays ?? [5, 6], params.timezone ?? "UTC");
+  const weekend = isWeekendDate(
+    params.isoDate,
+    params.weekendDays ?? [5, 6],
+    params.timezone ?? "UTC",
+  );
   const holiday = (params.officeHolidayDates ?? []).includes(params.isoDate);
   return !weekend && !holiday;
 }
@@ -247,12 +268,14 @@ export function countWorkingDays(params: {
   let count = 0;
   for (let cursor = new Date(start); cursor <= end; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
     const isoDate = cursor.toISOString().slice(0, 10);
-    if (isWorkingDay({
-      isoDate,
-      weekendDays: params.weekendDays,
-      timezone: params.timezone,
-      officeHolidayDates: params.officeHolidayDates,
-    })) {
+    if (
+      isWorkingDay({
+        isoDate,
+        weekendDays: params.weekendDays,
+        timezone: params.timezone,
+        officeHolidayDates: params.officeHolidayDates,
+      })
+    ) {
       count += 1;
     }
   }

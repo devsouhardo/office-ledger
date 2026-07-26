@@ -13,7 +13,9 @@ function readActiveTabs() {
   try {
     const raw = window.localStorage.getItem(ACTIVE_TABS_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string")
+      : [];
   } catch {
     return [];
   }
@@ -103,7 +105,9 @@ export function isPageReload() {
     return false;
   }
 
-  const navigationEntry = window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  const navigationEntry = window.performance.getEntriesByType("navigation")[0] as
+    | PerformanceNavigationTiming
+    | undefined;
   return navigationEntry?.type === "reload";
 }
 
@@ -113,7 +117,9 @@ export function clearSessionLifecycle() {
   }
 
   const tabId = window.sessionStorage.getItem(SESSION_TAB_ID_KEY);
-  const activeTabs = tabId ? readActiveTabs().filter((activeTabId) => activeTabId !== tabId) : readActiveTabs();
+  const activeTabs = tabId
+    ? readActiveTabs().filter((activeTabId) => activeTabId !== tabId)
+    : readActiveTabs();
 
   writeActiveTabs(activeTabs);
   window.sessionStorage.removeItem(SESSION_PENDING_LOGIN_KEY);

@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import Link from "next/link";
 import {
   AlarmClock,
   ArrowRight,
   Bell,
-  CalendarDays,
   CalendarClock,
+  CalendarDays,
   CalendarOff,
   Check,
   CheckCheck,
@@ -18,7 +16,16 @@ import {
   RefreshCw,
   UserPlus,
 } from "lucide-react";
-import { EmptyState, ListSkeleton, PageHeader, SectionCard, InlineAlert, PageContainer } from "@/components/app/ui";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  EmptyState,
+  InlineAlert,
+  ListSkeleton,
+  PageContainer,
+  PageHeader,
+  SectionCard,
+} from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -41,21 +48,42 @@ type Category = { key: string; label: string; icon: LucideIcon; tone: Tone };
 // not one undifferentiated log. Matched by substring so new source_type
 // values fall into the right lane (or the Updates fallback) without a change.
 const CATEGORIES: Array<Category & { test: RegExp }> = [
-  { test: /attendance/i, key: "attendance", label: "Attendance", icon: AlarmClock, tone: "warning" },
+  {
+    test: /attendance/i,
+    key: "attendance",
+    label: "Attendance",
+    icon: AlarmClock,
+    tone: "warning",
+  },
   { test: /holiday/i, key: "holiday", label: "Holidays", icon: CalendarDays, tone: "info" },
   { test: /leave/i, key: "leave", label: "Leave", icon: CalendarOff, tone: "info" },
   { test: /meeting/i, key: "meeting", label: "Meetings", icon: CalendarClock, tone: "info" },
-  { test: /announce/i, key: "announcement", label: "Announcements", icon: Megaphone, tone: "primary" },
-  { test: /complaint/i, key: "complaint", label: "Complaints", icon: MessageSquareWarning, tone: "warning" },
+  {
+    test: /announce/i,
+    key: "announcement",
+    label: "Announcements",
+    icon: Megaphone,
+    tone: "primary",
+  },
+  {
+    test: /complaint/i,
+    key: "complaint",
+    label: "Complaints",
+    icon: MessageSquareWarning,
+    tone: "warning",
+  },
   { test: /member|join/i, key: "membership", label: "Membership", icon: UserPlus, tone: "info" },
 ];
 const FALLBACK_CATEGORY: Category = { key: "general", label: "Updates", icon: Bell, tone: "muted" };
 
 const CHIP_TONE: Record<Tone, string> = {
-  warning: "bg-[var(--color-warning-surface)] text-[var(--color-warning-text)] border-[var(--color-warning-border)]",
+  warning:
+    "bg-[var(--color-warning-surface)] text-[var(--color-warning-text)] border-[var(--color-warning-border)]",
   info: "bg-[var(--color-info-surface)] text-[var(--color-info-text)] border-[var(--color-info-border)]",
-  primary: "bg-[var(--color-primary-muted)] text-[var(--color-primary-text)] border-[var(--color-primary-border)]",
-  muted: "bg-[var(--color-muted)] text-[var(--color-muted-foreground)] border-[var(--color-border)]",
+  primary:
+    "bg-[var(--color-primary-muted)] text-[var(--color-primary-text)] border-[var(--color-primary-border)]",
+  muted:
+    "bg-[var(--color-muted)] text-[var(--color-muted-foreground)] border-[var(--color-border)]",
 };
 
 const VISIBLE_CAP = 5;
@@ -64,10 +92,17 @@ function categorize(sourceType: string): Category {
   return CATEGORIES.find((c) => c.test.test(sourceType ?? "")) ?? FALLBACK_CATEGORY;
 }
 
-type NotificationGroup = { cat: Category; items: NotificationItem[]; unread: number; latest: number };
+type NotificationGroup = {
+  cat: Category;
+  items: NotificationItem[];
+  unread: number;
+  latest: number;
+};
 
 function emitNotificationCount(unreadCount: number) {
-  window.dispatchEvent(new CustomEvent("office-ledger:notifications-updated", { detail: { unreadCount } }));
+  window.dispatchEvent(
+    new CustomEvent("office-ledger:notifications-updated", { detail: { unreadCount } }),
+  );
 }
 
 function unreadSummary(count: number) {
@@ -112,7 +147,10 @@ export default function NotificationsPage() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/notifications", { cache: "no-store", signal: controller.signal });
+      const response = await fetch("/api/notifications", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const data = await response.json();
       if (!response.ok) {
         setError(data.error || "Failed to load notifications.");
@@ -146,7 +184,10 @@ export default function NotificationsPage() {
         body: JSON.stringify({ markAllRead: true }),
       });
       const data = await response.json();
-      if (!response.ok) { setError(data.error || "Failed to mark notifications read."); return; }
+      if (!response.ok) {
+        setError(data.error || "Failed to mark notifications read.");
+        return;
+      }
       setItems(data.notifications ?? []);
       emitNotificationCount(Number(data.unreadCount ?? 0));
       setStatusMessage("All notifications marked as read.");
@@ -166,7 +207,9 @@ export default function NotificationsPage() {
     setItems((prev) => prev.map((n) => (n.id === item.id ? { ...n, status: "read" } : n)));
     emitNotificationCount(remaining);
     fetch(`/api/notifications/${item.id}`, { method: "PATCH", keepalive: true })
-      .then((r) => { if (!r.ok) throw new Error("mark-read failed"); })
+      .then((r) => {
+        if (!r.ok) throw new Error("mark-read failed");
+      })
       .catch(() => {
         setItems((prev) => prev.map((n) => (n.id === item.id ? { ...n, status: "unread" } : n)));
         emitNotificationCount(remaining + 1);
@@ -182,7 +225,10 @@ export default function NotificationsPage() {
     for (const item of visible) {
       const cat = categorize(item.sourceType);
       let group = map.get(cat.key);
-      if (!group) { group = { cat, items: [], unread: 0, latest: 0 }; map.set(cat.key, group); }
+      if (!group) {
+        group = { cat, items: [], unread: 0, latest: 0 };
+        map.set(cat.key, group);
+      }
       group.items.push(item);
       if (item.status === "unread") group.unread += 1;
       const t = new Date(item.createdAt).getTime();
@@ -195,13 +241,16 @@ export default function NotificationsPage() {
 
   const toggle = (set: Set<string>, key: string, setter: (s: Set<string>) => void) => {
     const next = new Set(set);
-    if (next.has(key)) next.delete(key); else next.add(key);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
     setter(next);
   };
 
   return (
     <PageContainer>
-      <p className="sr-only" role="status" aria-live="polite">{statusMessage}</p>
+      <p className="sr-only" role="status" aria-live="polite">
+        {statusMessage}
+      </p>
 
       <PageHeader
         title="Notifications"
@@ -212,7 +261,11 @@ export default function NotificationsPage() {
               <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
               Refresh
             </Button>
-            <Button size="sm" onClick={() => void markAllRead()} disabled={marking || unreadCount === 0}>
+            <Button
+              size="sm"
+              onClick={() => void markAllRead()}
+              disabled={marking || unreadCount === 0}
+            >
               <CheckCheck className="h-3.5 w-3.5" />
               {marking ? "Marking..." : "Mark all read"}
             </Button>
@@ -241,8 +294,17 @@ export default function NotificationsPage() {
         icon={Bell}
         className="overflow-hidden"
         action={
-          <div className="inline-flex rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/40 p-0.5" role="group" aria-label="Filter notifications">
-            {([["all", "All", items.length], ["unread", "Unread", unreadCount]] as const).map(([value, label, count]) => {
+          <div
+            className="inline-flex rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/40 p-0.5"
+            role="group"
+            aria-label="Filter notifications"
+          >
+            {(
+              [
+                ["all", "All", items.length],
+                ["unread", "Unread", unreadCount],
+              ] as const
+            ).map(([value, label, count]) => {
               const active = (value === "unread") === unreadOnly;
               return (
                 <button
@@ -258,7 +320,14 @@ export default function NotificationsPage() {
                   )}
                 >
                   {label}
-                  <span className={cn("ml-1.5 tabular-nums", active ? "text-[var(--color-muted-foreground)]" : "opacity-70")}>{count}</span>
+                  <span
+                    className={cn(
+                      "ml-1.5 tabular-nums",
+                      active ? "text-[var(--color-muted-foreground)]" : "opacity-70",
+                    )}
+                  >
+                    {count}
+                  </span>
                 </button>
               );
             })}
@@ -268,11 +337,19 @@ export default function NotificationsPage() {
         {loading ? <ListSkeleton rows={5} /> : null}
 
         {!loading && !error && items.length === 0 ? (
-          <EmptyState title="No notifications yet" description="Meetings, holiday changes, and decisions will appear here." icon={Bell} />
+          <EmptyState
+            title="No notifications yet"
+            description="Meetings, holiday changes, and decisions will appear here."
+            icon={Bell}
+          />
         ) : null}
 
         {!loading && items.length > 0 && groups.length === 0 ? (
-          <EmptyState title="You're all caught up" description="No unread notifications. Switch to All to see earlier updates." icon={Check} />
+          <EmptyState
+            title="You're all caught up"
+            description="No unread notifications. Switch to All to see earlier updates."
+            icon={Check}
+          />
         ) : null}
 
         {!loading && groups.length > 0 ? (
@@ -284,7 +361,10 @@ export default function NotificationsPage() {
               const visibleItems = showAll ? group.items : group.items.slice(0, VISIBLE_CAP);
               const hidden = group.items.length - visibleItems.length;
               return (
-                <section key={group.cat.key} className="border-b border-[var(--color-border)] last:border-b-0">
+                <section
+                  key={group.cat.key}
+                  className="border-b border-[var(--color-border)] last:border-b-0"
+                >
                   <h3>
                     <button
                       type="button"
@@ -292,12 +372,27 @@ export default function NotificationsPage() {
                       aria-expanded={!isCollapsed}
                       className="tap-target flex w-full items-center gap-2.5 bg-[var(--color-muted)]/30 px-5 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--color-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-ring)]"
                     >
-                      <ChevronDown className={cn("h-4 w-4 shrink-0 text-[var(--color-muted-foreground)] transition-transform duration-150", isCollapsed && "-rotate-90")} aria-hidden />
-                      <span className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-md border", CHIP_TONE[group.cat.tone])}>
+                      <ChevronDown
+                        className={cn(
+                          "h-4 w-4 shrink-0 text-[var(--color-muted-foreground)] transition-transform duration-150",
+                          isCollapsed && "-rotate-90",
+                        )}
+                        aria-hidden
+                      />
+                      <span
+                        className={cn(
+                          "flex h-6 w-6 shrink-0 items-center justify-center rounded-md border",
+                          CHIP_TONE[group.cat.tone],
+                        )}
+                      >
                         <Icon className="h-3.5 w-3.5" aria-hidden />
                       </span>
-                      <span className="text-sm font-semibold text-[var(--color-foreground)]">{group.cat.label}</span>
-                      <span className="text-xs tabular-nums text-[var(--color-muted-foreground)]">{group.items.length}</span>
+                      <span className="text-sm font-semibold text-[var(--color-foreground)]">
+                        {group.cat.label}
+                      </span>
+                      <span className="text-xs tabular-nums text-[var(--color-muted-foreground)]">
+                        {group.items.length}
+                      </span>
                       {group.unread > 0 ? (
                         <span className="ml-auto rounded-full bg-[var(--color-info-surface)] px-2 py-0.5 text-xs font-semibold tabular-nums text-[var(--color-info-text)]">
                           {group.unread} unread
@@ -316,25 +411,41 @@ export default function NotificationsPage() {
                             key={item.id}
                             className={cn(
                               "flex gap-3 px-5 py-3.5 transition-colors duration-150",
-                              isUnread ? "bg-[var(--color-info-surface)]/60" : "bg-[var(--color-card)]",
+                              isUnread
+                                ? "bg-[var(--color-info-surface)]/60"
+                                : "bg-[var(--color-card)]",
                             )}
                           >
                             {isUnread ? (
-                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-info)]" aria-hidden />
+                              <span
+                                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-info)]"
+                                aria-hidden
+                              />
                             ) : (
                               <span className="mt-1.5 h-1.5 w-1.5 shrink-0" aria-hidden />
                             )}
                             <div className="min-w-0 flex-1">
-                              <p className={cn("text-sm text-[var(--color-foreground)]", isUnread ? "font-semibold" : "font-medium")}>
+                              <p
+                                className={cn(
+                                  "text-sm text-[var(--color-foreground)]",
+                                  isUnread ? "font-semibold" : "font-medium",
+                                )}
+                              >
                                 {item.title}
                               </p>
-                              <p className="mt-0.5 text-sm text-[var(--color-muted-foreground)]">{item.message}</p>
+                              <p className="mt-0.5 text-sm text-[var(--color-muted-foreground)]">
+                                {item.message}
+                              </p>
                               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-muted-foreground)]">
-                                <time dateTime={item.createdAt} title={time.abs}>{time.rel}</time>
+                                <time dateTime={item.createdAt} title={time.abs}>
+                                  {time.rel}
+                                </time>
                                 {isUnread ? (
                                   <>
                                     <span aria-hidden>·</span>
-                                    <span className="font-semibold text-[var(--color-info-text)]">Unread</span>
+                                    <span className="font-semibold text-[var(--color-info-text)]">
+                                      Unread
+                                    </span>
                                   </>
                                 ) : null}
                                 {item.href ? (

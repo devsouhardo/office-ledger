@@ -1,3 +1,3 @@
-import { handleRegisterVerify } from "@/server/services/supabase-domain"
+import { handleRegisterVerify } from "@/server/services/supabase-domain";
 
-export const POST = handleRegisterVerify
+export const POST = handleRegisterVerify;

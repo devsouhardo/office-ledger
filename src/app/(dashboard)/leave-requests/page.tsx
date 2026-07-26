@@ -1,21 +1,39 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAppSession as useSession } from "@/lib/use-app-session";
 import { CalendarDays, RefreshCw } from "lucide-react";
-import { EmptyState, InlineAlert, ListSkeleton, MetricStrip, PageHeader, RoleLoadingState, SectionCard, StatusBadge, PageContainer } from "@/components/app/ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  EmptyState,
+  InlineAlert,
+  ListSkeleton,
+  MetricStrip,
+  PageContainer,
+  PageHeader,
+  RoleLoadingState,
+  SectionCard,
+  StatusBadge,
+} from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
 
 type Tab = "full" | "half";
 type StatusFilter = "pending" | "approved" | "rejected" | "all";
 type LeaveRequest = {
-  _id: string; requestKind: "full_day_leave" | "half_day_request"; leaveType?: string;
-  startDate?: string; endDate?: string; date?: string; halfDayPeriod?: string;
-  reason: string; status: "pending" | "approved" | "rejected"; requestedDays: number; createdAt?: string;
+  _id: string;
+  requestKind: "full_day_leave" | "half_day_request";
+  leaveType?: string;
+  startDate?: string;
+  endDate?: string;
+  date?: string;
+  halfDayPeriod?: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  requestedDays: number;
+  createdAt?: string;
 };
 
 const statusTone = { pending: "warning", approved: "success", rejected: "danger" } as const;
@@ -39,34 +57,74 @@ export default function LeaveRequestsPage() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
-  const [form, setForm] = useState({ leaveType: "sick", startDate: "", endDate: "", date: "", halfDayPeriod: "first_half", reason: "" });
+  const [form, setForm] = useState({
+    leaveType: "sick",
+    startDate: "",
+    endDate: "",
+    date: "",
+    halfDayPeriod: "first_half",
+    reason: "",
+  });
 
   const load = useCallback(async () => {
     if (!role) return;
     try {
-      const response = await fetch(`/api/leave-requests${isManager ? "?scope=workspace" : ""}`, { cache: "no-store" });
+      const response = await fetch(`/api/leave-requests${isManager ? "?scope=workspace" : ""}`, {
+        cache: "no-store",
+      });
       if (response.ok) setItems((await response.json()).leaveRequests ?? []);
     } finally {
       setInitialLoading(false);
     }
   }, [isManager, role]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError("");
     setSaving(true);
-    const body = tab === "full"
-      ? { requestKind: "full_day_leave", leaveType: form.leaveType, startDate: form.startDate, endDate: form.endDate, reason: form.reason }
-      : { requestKind: "half_day_request", date: form.date, halfDayPeriod: form.halfDayPeriod, reason: form.reason };
+    const body =
+      tab === "full"
+        ? {
+            requestKind: "full_day_leave",
+            leaveType: form.leaveType,
+            startDate: form.startDate,
+            endDate: form.endDate,
+            reason: form.reason,
+          }
+        : {
+            requestKind: "half_day_request",
+            date: form.date,
+            halfDayPeriod: form.halfDayPeriod,
+            reason: form.reason,
+          };
     try {
-      const response = await fetch("/api/leave-requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const response = await fetch("/api/leave-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
       const data = await response.json();
       if (!response.ok) setError(data.error || "Failed to submit request.");
-      else { setForm({ leaveType: "sick", startDate: "", endDate: "", date: "", halfDayPeriod: "first_half", reason: "" }); await load(); }
-    } catch { setError("Failed to submit request."); }
-    finally { setSaving(false); }
+      else {
+        setForm({
+          leaveType: "sick",
+          startDate: "",
+          endDate: "",
+          date: "",
+          halfDayPeriod: "first_half",
+          reason: "",
+        });
+        await load();
+      }
+    } catch {
+      setError("Failed to submit request.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const review = async (requestId: string, action: "approve" | "reject") => {
@@ -76,33 +134,59 @@ export default function LeaveRequestsPage() {
       const response = await fetch(`/api/leave-requests/${requestId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, reviewNote: action === "reject" ? "Request rejected by manager." : "" }),
+        body: JSON.stringify({
+          action,
+          reviewNote: action === "reject" ? "Request rejected by manager." : "",
+        }),
       });
       const data = await response.json();
-      if (!response.ok) { setError(data.error || "Failed to review request."); return; }
+      if (!response.ok) {
+        setError(data.error || "Failed to review request.");
+        return;
+      }
       await load();
-    } catch { setError("Failed to review request."); }
-    finally { setReviewingId(null); }
+    } catch {
+      setError("Failed to review request.");
+    } finally {
+      setReviewingId(null);
+    }
   };
 
-  const filtered = useMemo(() => items.filter((item) => {
-    const kindOk = tab === "full" ? item.requestKind === "full_day_leave" : item.requestKind === "half_day_request";
-    const statusOk = statusFilter === "all" || item.status === statusFilter;
-    return kindOk && statusOk;
-  }), [items, tab, statusFilter]);
+  const filtered = useMemo(
+    () =>
+      items.filter((item) => {
+        const kindOk =
+          tab === "full"
+            ? item.requestKind === "full_day_leave"
+            : item.requestKind === "half_day_request";
+        const statusOk = statusFilter === "all" || item.status === statusFilter;
+        return kindOk && statusOk;
+      }),
+    [items, tab, statusFilter],
+  );
 
   if (sessionStatus === "loading" || !role) {
-    return <RoleLoadingState title="Loading leave requests" description="Checking your workspace role." />;
+    return (
+      <RoleLoadingState
+        title="Loading leave requests"
+        description="Checking your workspace role."
+      />
+    );
   }
 
-  const selectClass = "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
+  const selectClass =
+    "flex h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 py-1 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
 
   return (
     <PageContainer>
       <PageHeader
         eyebrow="Leave Requests"
         title={isEmployee ? "Request leave or half-day" : "Review leave and half-day requests"}
-        description={isEmployee ? "Full-day leave affects sick/casual balance. Half-day requests adjust attendance only." : "Review employee requests. Organization owners and managers do not submit leave requests for themselves."}
+        description={
+          isEmployee
+            ? "Full-day leave affects sick/casual balance. Half-day requests adjust attendance only."
+            : "Review employee requests. Organization owners and managers do not submit leave requests for themselves."
+        }
         actions={
           <Button variant="outline" size="sm" onClick={() => void load()}>
             <RefreshCw className="h-3.5 w-3.5" />
@@ -112,52 +196,107 @@ export default function LeaveRequestsPage() {
       />
 
       <div className="flex flex-wrap gap-2">
-        <Button variant={tab === "full" ? "default" : "outline"} size="sm" onClick={() => setTab("full")}>Full-day leave</Button>
-        <Button variant={tab === "half" ? "default" : "outline"} size="sm" onClick={() => setTab("half")}>Half-day requests</Button>
+        <Button
+          variant={tab === "full" ? "default" : "outline"}
+          size="sm"
+          onClick={() => setTab("full")}
+        >
+          Full-day leave
+        </Button>
+        <Button
+          variant={tab === "half" ? "default" : "outline"}
+          size="sm"
+          onClick={() => setTab("half")}
+        >
+          Half-day requests
+        </Button>
       </div>
 
       {isManager && items.length > 0 && (
-        <MetricStrip metrics={[
-          { label: "Pending", value: items.filter((i) => i.status === "pending").length, tone: "warning" },
-          { label: "Approved", value: items.filter((i) => i.status === "approved").length, tone: "success" },
-          { label: "Rejected", value: items.filter((i) => i.status === "rejected").length, tone: "danger" },
-          { label: "Total", value: items.length, tone: "muted" },
-        ]} />
+        <MetricStrip
+          metrics={[
+            {
+              label: "Pending",
+              value: items.filter((i) => i.status === "pending").length,
+              tone: "warning",
+            },
+            {
+              label: "Approved",
+              value: items.filter((i) => i.status === "approved").length,
+              tone: "success",
+            },
+            {
+              label: "Rejected",
+              value: items.filter((i) => i.status === "rejected").length,
+              tone: "danger",
+            },
+            { label: "Total", value: items.length, tone: "muted" },
+          ]}
+        />
       )}
 
       {isEmployee ? (
         <SectionCard
           title={tab === "full" ? "Request full-day leave" : "Request half-day"}
-          description={tab === "full" ? "Sick/casual leave counts against yearly balance." : "Half-day request counts as present with half-day performance impact."}
+          description={
+            tab === "full"
+              ? "Sick/casual leave counts against yearly balance."
+              : "Half-day request counts as present with half-day performance impact."
+          }
         >
           <form onSubmit={submit} className="space-y-4">
             {tab === "full" ? (
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="leave-type">Leave type</Label>
-                  <select id="leave-type" className={selectClass} value={form.leaveType} onChange={(e) => setForm({ ...form, leaveType: e.target.value })}>
+                  <select
+                    id="leave-type"
+                    className={selectClass}
+                    value={form.leaveType}
+                    onChange={(e) => setForm({ ...form, leaveType: e.target.value })}
+                  >
                     <option value="sick">Sick</option>
                     <option value="casual">Casual</option>
                   </select>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="start-date">Start date</Label>
-                  <Input id="start-date" type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
+                  <Input
+                    id="start-date"
+                    type="date"
+                    value={form.startDate}
+                    onChange={(e) => setForm({ ...form, startDate: e.target.value })}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="end-date">End date</Label>
-                  <Input id="end-date" type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} />
+                  <Input
+                    id="end-date"
+                    type="date"
+                    value={form.endDate}
+                    onChange={(e) => setForm({ ...form, endDate: e.target.value })}
+                  />
                 </div>
               </div>
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="hd-date">Date</Label>
-                  <Input id="hd-date" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+                  <Input
+                    id="hd-date"
+                    type="date"
+                    value={form.date}
+                    onChange={(e) => setForm({ ...form, date: e.target.value })}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="half-period">Half</Label>
-                  <select id="half-period" className={selectClass} value={form.halfDayPeriod} onChange={(e) => setForm({ ...form, halfDayPeriod: e.target.value })}>
+                  <select
+                    id="half-period"
+                    className={selectClass}
+                    value={form.halfDayPeriod}
+                    onChange={(e) => setForm({ ...form, halfDayPeriod: e.target.value })}
+                  >
                     <option value="first_half">First half</option>
                     <option value="second_half">Second half</option>
                   </select>
@@ -167,7 +306,12 @@ export default function LeaveRequestsPage() {
 
             <div className="space-y-1.5">
               <Label htmlFor="reason">Reason</Label>
-              <Textarea id="reason" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className="min-h-[5rem]" />
+              <Textarea
+                id="reason"
+                value={form.reason}
+                onChange={(e) => setForm({ ...form, reason: e.target.value })}
+                className="min-h-[5rem]"
+              />
             </div>
 
             {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
@@ -179,7 +323,10 @@ export default function LeaveRequestsPage() {
           </form>
         </SectionCard>
       ) : (
-        <SectionCard title="Manager view" description="Self-service leave forms are hidden for managers and organization owners.">
+        <SectionCard
+          title="Manager view"
+          description="Self-service leave forms are hidden for managers and organization owners."
+        >
           <div className="rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] p-4 text-sm text-[var(--color-success-text)]">
             Review employee requests below. Your own leave is not tracked here.
           </div>
@@ -187,7 +334,13 @@ export default function LeaveRequestsPage() {
       )}
 
       <SectionCard
-        title={isEmployee ? (tab === "full" ? "Full-day leave history" : "Half-day request history") : "Workspace requests"}
+        title={
+          isEmployee
+            ? tab === "full"
+              ? "Full-day leave history"
+              : "Half-day request history"
+            : "Workspace requests"
+        }
         action={
           <div className="flex flex-wrap gap-1.5">
             {(["pending", "approved", "rejected", "all"] as StatusFilter[]).map((status) => (
@@ -211,23 +364,41 @@ export default function LeaveRequestsPage() {
           <div className="space-y-2.5">
             {filtered.map((item) => {
               const rowStyle = {
-                pending:  "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]",
+                pending: "border-[var(--color-warning-border)] bg-[var(--color-warning-surface)]",
                 approved: "border-[var(--color-success-border)] bg-[var(--color-success-surface)]",
                 rejected: "border-[var(--color-danger-border)] bg-[var(--color-danger-surface)]",
               }[item.status];
               return (
-                <div key={item._id} className={cn("rounded-lg border p-4 transition-all duration-150", rowStyle)}>
+                <div
+                  key={item._id}
+                  className={cn("rounded-lg border p-4 transition-all duration-150", rowStyle)}
+                >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
-                      <p className="text-sm font-semibold text-[var(--color-foreground)]">{describeRequest(item)}</p>
+                      <p className="text-sm font-semibold text-[var(--color-foreground)]">
+                        {describeRequest(item)}
+                      </p>
                       <p className="text-sm text-[var(--color-muted-foreground)]">{item.reason}</p>
                     </div>
                     <StatusBadge label={item.status} tone={statusTone[item.status]} />
                   </div>
                   {isManager && item.status === "pending" ? (
                     <div className="mt-3 flex gap-2">
-                      <Button size="sm" disabled={reviewingId === item._id} onClick={() => void review(item._id, "approve")}>Approve</Button>
-                      <Button variant="outline" size="sm" disabled={reviewingId === item._id} onClick={() => void review(item._id, "reject")}>Reject</Button>
+                      <Button
+                        size="sm"
+                        disabled={reviewingId === item._id}
+                        onClick={() => void review(item._id, "approve")}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={reviewingId === item._id}
+                        onClick={() => void review(item._id, "reject")}
+                      >
+                        Reject
+                      </Button>
                     </div>
                   ) : null}
                 </div>

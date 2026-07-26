@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { AuthLayout } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,9 +23,14 @@ function CompleteProfileContent() {
     let cancelled = false;
     async function loadUser() {
       const supabase = createSupabaseBrowserClient();
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (cancelled) return;
-      if (!user) { router.replace("/login"); return; }
+      if (!user) {
+        router.replace("/login");
+        return;
+      }
       setEmail(user.email || "");
       setForm((current) => ({
         ...current,
@@ -34,7 +39,9 @@ function CompleteProfileContent() {
       setInitializing(false);
     }
     void loadUser();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   async function handleSubmit(event: React.FormEvent) {
@@ -48,7 +55,10 @@ function CompleteProfileContent() {
         body: JSON.stringify(form),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) { setError(data.error || "Could not complete profile."); return; }
+      if (!response.ok) {
+        setError(data.error || "Could not complete profile.");
+        return;
+      }
       router.replace(next);
       router.refresh();
     } catch {
@@ -67,7 +77,10 @@ function CompleteProfileContent() {
       footer={
         <p>
           Signed in with the wrong account?{" "}
-          <Link href="/login" className="font-semibold text-[var(--color-primary-text)] hover:underline">
+          <Link
+            href="/login"
+            className="font-semibold text-[var(--color-primary-text)] hover:underline"
+          >
             Go back
           </Link>
         </p>

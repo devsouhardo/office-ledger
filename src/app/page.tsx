@@ -1,28 +1,36 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
+import { ArrowRight, Building2, ListChecks, MapPin, ShieldCheck, Workflow } from "lucide-react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, Building2, ListChecks, MapPin, ShieldCheck, Workflow } from "lucide-react";
-import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "@/components/app/brand-mark";
-import { Button } from "@/components/ui/button";
+import { Atmosphere } from "@/components/landing/atmosphere";
 import { CommandCenter } from "@/components/landing/command-center";
-import { AnalyticsBoard, EmployeeWorkdayCard, ManagerInboxCard } from "@/components/landing/showcase";
+import { Marquee } from "@/components/landing/marquee";
+import type { Step } from "@/components/landing/pinned-steps";
 import { DemoTag, EASE_EXPO, Reveal, TiltCard } from "@/components/landing/primitives";
 import { ScrollEngine } from "@/components/landing/scroll-engine";
 import { ShaderBg } from "@/components/landing/shader-bg";
-import { Marquee } from "@/components/landing/marquee";
-import { type Step } from "@/components/landing/pinned-steps";
-import { Atmosphere } from "@/components/landing/atmosphere";
+import {
+  AnalyticsBoard,
+  EmployeeWorkdayCard,
+  ManagerInboxCard,
+} from "@/components/landing/showcase";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 // Below-the-fold heavy sections: code-split so the initial bundle that
 // hydrates the hero stays small. SSR stays on (default), so content is still
 // server-rendered for SEO and no-JS; only the client chunk is deferred.
-const FeatureWall = dynamic(() => import("@/components/landing/feature-wall").then((m) => m.FeatureWall));
-const PinnedSteps = dynamic(() => import("@/components/landing/pinned-steps").then((m) => m.PinnedSteps));
+const FeatureWall = dynamic(() =>
+  import("@/components/landing/feature-wall").then((m) => m.FeatureWall),
+);
+const PinnedSteps = dynamic(() =>
+  import("@/components/landing/pinned-steps").then((m) => m.PinnedSteps),
+);
 
 const managerPoints = [
   "Attendance exceptions, leave, remote, and complaints land in one queue, grouped by the decision they need.",
@@ -37,13 +45,36 @@ const employeePoints = [
 ];
 
 const steps: Step[] = [
-  { n: "01", title: "Invite the team", body: "Add employees, approve memberships, and assign roles from one panel.", icon: Building2 },
-  { n: "02", title: "Set the office", body: "Define the organization, office locations, workspaces, and daily operating rules.", icon: MapPin },
-  { n: "03", title: "Run the workday", body: "Track attendance, approvals, tasks, meetings, and issues as they happen.", icon: Workflow },
+  {
+    n: "01",
+    title: "Invite the team",
+    body: "Add employees, approve memberships, and assign roles from one panel.",
+    icon: Building2,
+  },
+  {
+    n: "02",
+    title: "Set the office",
+    body: "Define the organization, office locations, workspaces, and daily operating rules.",
+    icon: MapPin,
+  },
+  {
+    n: "03",
+    title: "Run the workday",
+    body: "Track attendance, approvals, tasks, meetings, and issues as they happen.",
+    icon: Workflow,
+  },
 ];
 
 const capabilityLine = ["Attendance", "Approvals", "Tasks", "Notices", "Performance"];
-const marqueeItems = ["Attendance", "Approvals", "Tasks", "Notices", "Meetings", "Complaints", "Performance"];
+const marqueeItems = [
+  "Attendance",
+  "Approvals",
+  "Tasks",
+  "Notices",
+  "Meetings",
+  "Complaints",
+  "Performance",
+];
 
 export default function LandingPage() {
   const reduce = useReducedMotion();
@@ -109,7 +140,12 @@ export default function LandingPage() {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
           <BrandMark className="text-white" />
           <nav className="flex items-center gap-1.5 sm:gap-2">
-            <Button variant="ghost" size="sm" className="text-white/85 hover:bg-white/10 hover:text-white" asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-white/85 hover:bg-white/10 hover:text-white"
+              asChild
+            >
               <Link href="/login">Log in</Link>
             </Button>
             <Button
@@ -125,7 +161,10 @@ export default function LandingPage() {
 
       <main>
         {/* ── Hero (vertical: title over dashboard) ─────────── */}
-        <section ref={heroRef} className="relative flex min-h-[100svh] flex-col overflow-hidden bg-[var(--color-office-navy)] text-white">
+        <section
+          ref={heroRef}
+          className="relative flex min-h-[100svh] flex-col overflow-hidden bg-[var(--color-office-navy)] text-white"
+        >
           {/* WebGL aurora (falls back to the CSS glows below under reduced
               motion or no-WebGL). Then a drifting grid for structure. */}
           <ShaderBg className="pointer-events-none absolute inset-0" />
@@ -156,9 +195,24 @@ export default function LandingPage() {
                 Daily operations, one record
               </div>
 
-              <h1 className="mt-6 max-w-4xl text-balance text-[2.85rem] font-bold leading-[1.0] tracking-[-0.035em] text-white sm:text-6xl lg:text-7xl" aria-label="Clarity, codified.">
-                <span className="hero-word" style={{ "--d": "0.12s" } as React.CSSProperties} aria-hidden="true">Clarity,</span>{" "}
-                <span className="hero-word" style={{ "--d": "0.21s" } as React.CSSProperties} aria-hidden="true">codified.</span>
+              <h1
+                className="mt-6 max-w-4xl text-balance text-[2.85rem] font-bold leading-[1.0] tracking-[-0.035em] text-white sm:text-6xl lg:text-7xl"
+                aria-label="Clarity, codified."
+              >
+                <span
+                  className="hero-word"
+                  style={{ "--d": "0.12s" } as React.CSSProperties}
+                  aria-hidden="true"
+                >
+                  Clarity,
+                </span>{" "}
+                <span
+                  className="hero-word"
+                  style={{ "--d": "0.21s" } as React.CSSProperties}
+                  aria-hidden="true"
+                >
+                  codified.
+                </span>
               </h1>
 
               <p
@@ -199,7 +253,9 @@ export default function LandingPage() {
               >
                 {capabilityLine.map((c, i) => (
                   <li key={c} className="flex items-center gap-3">
-                    {i > 0 && <span className="h-1 w-1 rounded-full bg-white/25" aria-hidden="true" />}
+                    {i > 0 && (
+                      <span className="h-1 w-1 rounded-full bg-white/25" aria-hidden="true" />
+                    )}
                     {c}
                   </li>
                 ))}
@@ -247,7 +303,10 @@ export default function LandingPage() {
                 </h3>
                 <ul className="mt-6 space-y-3.5">
                   {managerPoints.map((point) => (
-                    <li key={point} className="flex items-start gap-3 text-[var(--color-muted-foreground)]">
+                    <li
+                      key={point}
+                      className="flex items-start gap-3 text-[var(--color-muted-foreground)]"
+                    >
                       <CheckIcon />
                       <span>{point}</span>
                     </li>
@@ -283,7 +342,10 @@ export default function LandingPage() {
                 </h3>
                 <ul className="mt-6 space-y-3.5">
                   {employeePoints.map((point) => (
-                    <li key={point} className="flex items-start gap-3 text-[var(--color-muted-foreground)]">
+                    <li
+                      key={point}
+                      className="flex items-start gap-3 text-[var(--color-muted-foreground)]"
+                    >
                       <CheckIcon />
                       <span>{point}</span>
                     </li>
@@ -339,8 +401,8 @@ export default function LandingPage() {
                 Replace scattered updates with one accountable record.
               </h2>
               <p className="mt-5 max-w-xl text-lg text-white/70">
-                Start with attendance and approvals. Bring notices, tasks, issues, and performance into
-                the same workspace as you go.
+                Start with attendance and approvals. Bring notices, tasks, issues, and performance
+                into the same workspace as you go.
               </p>
               <div className="mt-9 flex flex-col gap-3 sm:flex-row">
                 <Button
@@ -374,17 +436,42 @@ export default function LandingPage() {
       <footer className="relative overflow-hidden bg-[var(--color-office-navy)] px-4 py-10 text-white sm:px-6 lg:px-8">
         <div className="relative mx-auto max-w-7xl">
           <div className="flex flex-col items-center justify-between gap-6 sm:flex-row">
-            <Link href="https://ledgercross.com" className="flex items-center gap-5 transition-opacity hover:opacity-85">
+            <Link
+              href="https://ledgercross.com"
+              className="flex items-center gap-5 transition-opacity hover:opacity-85"
+            >
               <span className="flex items-center gap-2.5">
-                <Image src="/office-ledger-icon-v2.png" alt="" width={40} height={40} className="h-10 w-10 rounded-lg object-contain" />
+                <Image
+                  src="/office-ledger-icon-v2.png"
+                  alt=""
+                  width={40}
+                  height={40}
+                  className="h-10 w-10 rounded-lg object-contain"
+                />
                 <span className="text-sm font-semibold text-white">Office Ledger</span>
               </span>
               <span className="text-xs text-white/35">by</span>
-              <Image src="/ledgercross-logo.svg" alt="Ledgercross" width={40} height={40} className="h-10 w-10 object-contain opacity-90" />
+              <Image
+                src="/ledgercross-logo.svg"
+                alt="Ledgercross"
+                width={40}
+                height={40}
+                className="h-10 w-10 object-contain opacity-90"
+              />
             </Link>
             <div className="flex items-center gap-5">
-              <Link href="/login" className="text-sm text-white/60 transition-colors hover:text-white">Log in</Link>
-              <Link href="/register" className="text-sm text-white/60 transition-colors hover:text-white">Sign up</Link>
+              <Link
+                href="/login"
+                className="text-sm text-white/60 transition-colors hover:text-white"
+              >
+                Log in
+              </Link>
+              <Link
+                href="/register"
+                className="text-sm text-white/60 transition-colors hover:text-white"
+              >
+                Sign up
+              </Link>
             </div>
           </div>
           <div className="mt-8 border-t border-white/10 pt-6 text-center text-xs text-white/40">
@@ -466,7 +553,17 @@ function CreateWorkspaceDemo() {
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
         )}
         {done && (
-          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path className="animate-draw-check" d="M20 6 9 17l-5-5" /></svg>
+          <svg
+            viewBox="0 0 24 24"
+            className="h-4 w-4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path className="animate-draw-check" d="M20 6 9 17l-5-5" />
+          </svg>
         )}
         {done ? "Workspace ready" : phase === "creating" ? "Creating…" : "Create workspace"}
       </motion.button>
@@ -505,7 +602,16 @@ function AnimatePresenceLite({ show, children }: { show: boolean; children: Reac
 
 function CheckIcon() {
   return (
-    <svg viewBox="0 0 24 24" className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-success-text)]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      viewBox="0 0 24 24"
+      className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-success-text)]"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M20 6 9 17l-5-5" />
     </svg>
   );

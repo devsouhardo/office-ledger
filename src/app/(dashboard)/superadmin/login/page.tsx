@@ -1,9 +1,9 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, ShieldCheck } from "lucide-react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { AuthLayout } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +21,8 @@ function SuperadminLoginContent() {
 
   const nextPath = useMemo(() => {
     const requested = searchParams.get("next") || "/superadmin";
-    if (!requested.startsWith("/superadmin") || requested.startsWith("/superadmin/login")) return "/superadmin";
+    if (!requested.startsWith("/superadmin") || requested.startsWith("/superadmin/login"))
+      return "/superadmin";
     return requested;
   }, [searchParams]);
 
@@ -73,7 +74,10 @@ function SuperadminLoginContent() {
       title="Superadmin sign in"
       description="Access protected platform operations"
       footer={
-        <Link href="/login" className="font-semibold text-white/80 hover:text-white hover:underline">
+        <Link
+          href="/login"
+          className="font-semibold text-white/80 hover:text-white hover:underline"
+        >
           Return to workspace sign in
         </Link>
       }

@@ -9,12 +9,24 @@
  * no script, so the demo must look correct in its resting state on its own.
  */
 
-import { useEffect, useState } from "react";
-import { animate, motion, useMotionTemplate, useMotionValue, useReducedMotion } from "framer-motion";
+import {
+  animate,
+  motion,
+  useMotionTemplate,
+  useMotionValue,
+  useReducedMotion,
+} from "framer-motion";
 import { MousePointer2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { EASE_EXPO } from "./primitives";
 
-export type CursorStep = { x: number; y: number; hold?: number; onClick?: () => void; travel?: number };
+export type CursorStep = {
+  x: number;
+  y: number;
+  hold?: number;
+  onClick?: () => void;
+  travel?: number;
+};
 
 export function AutoCursor({ steps, active = true }: { steps: CursorStep[]; active?: boolean }) {
   const reduce = useReducedMotion();
@@ -78,7 +90,11 @@ export function AutoCursor({ steps, active = true }: { steps: CursorStep[]; acti
   if (reduce || !active) return null;
 
   return (
-    <motion.div style={{ left, top }} className="pointer-events-none absolute z-30" aria-hidden="true">
+    <motion.div
+      style={{ left, top }}
+      className="pointer-events-none absolute z-30"
+      aria-hidden="true"
+    >
       <motion.span
         animate={{ scale: clicking ? 0.82 : 1 }}
         transition={{ duration: 0.18, ease: EASE_EXPO }}

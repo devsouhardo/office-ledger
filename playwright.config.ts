@@ -1,4 +1,4 @@
-import { defineConfig } from "@playwright/test"
+import { defineConfig } from "@playwright/test";
 
 // The suite drives real flows against the Supabase project in .env.local, so it is
 // strictly serial: specs are numbered and share state (accounts, org, invite code).
@@ -23,4 +23,4 @@ export default defineConfig({
     reuseExistingServer: true,
     timeout: 180_000,
   },
-})
+});
