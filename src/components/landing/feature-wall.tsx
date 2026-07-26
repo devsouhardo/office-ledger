@@ -6,9 +6,10 @@
  * on scroll-into-view; all have a sensible resting state for reduced motion.
  */
 
-import { AnimatePresence, motion, useInView, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useInView } from "framer-motion";
 import { Bell, CalendarDays, Check, FileText, ListChecks } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { AutoCursor } from "./auto-cursor";
 import { DemoTag, EASE_EXPO, Reveal, useStartTrigger } from "./primitives";
 

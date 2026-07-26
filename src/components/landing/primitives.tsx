@@ -10,15 +10,9 @@
  * visibility behind a transition.
  */
 
-import {
-  animate,
-  motion,
-  useInView,
-  useMotionValue,
-  useReducedMotion,
-  useSpring,
-} from "framer-motion";
+import { animate, motion, useInView, useMotionValue, useSpring } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 
 /* Confident exponential deceleration — mirrors --ease-out-expo in globals.css */
 export const EASE_EXPO = [0.16, 1, 0.3, 1] as const;

@@ -8,8 +8,8 @@
  * fallback, so nothing ever ships blank).
  */
 
-import { useReducedMotion } from "framer-motion";
 import { useEffect, useRef } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { scrollProgress, scrollVelocity } from "./scroll-engine";
 
 const VERT = `

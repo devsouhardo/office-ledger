@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
+import { motion, useScroll, useTransform } from "framer-motion";
 import { ArrowRight, Building2, ListChecks, MapPin, ShieldCheck, Workflow } from "lucide-react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
@@ -20,6 +20,7 @@ import {
   ManagerInboxCard,
 } from "@/components/landing/showcase";
 import { Button } from "@/components/ui/button";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { cn } from "@/lib/utils";
 
 // Below-the-fold heavy sections: code-split so the initial bundle that

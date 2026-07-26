@@ -12,12 +12,12 @@ import {
   useAnimationFrame,
   useInView,
   useMotionValue,
-  useReducedMotion,
   useSpring,
   useTransform,
   wrap,
 } from "framer-motion";
 import { useEffect, useRef } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { scrollVelocity } from "./scroll-engine";
 
 export function Marquee({ items, baseSpeed = 36 }: { items: string[]; baseSpeed?: number }) {

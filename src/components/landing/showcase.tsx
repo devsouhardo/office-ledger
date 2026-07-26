@@ -10,9 +10,10 @@
  * for no-JS / reduced-motion.
  */
 
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle2, Clock3, ListChecks, MapPin } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { CountUp, EASE_EXPO, Gauge, TrendChart, useStartTrigger } from "./primitives";
 

@@ -14,9 +14,10 @@
  * progress is read from native scroll so the bar still tracks.
  */
 
-import { motion, motionValue, useReducedMotion, useSpring } from "framer-motion";
+import { motion, motionValue, useSpring } from "framer-motion";
 import Lenis from "lenis";
 import { useEffect } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 
 export const scrollProgress = motionValue(0);
 export const scrollVelocity = motionValue(0);

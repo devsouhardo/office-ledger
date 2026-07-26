@@ -8,7 +8,7 @@
  * reduced motion the clouds simply sit still.
  */
 
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 
 // Cheap deterministic pseudo-random in [0,1) from an integer seed.
 function rnd(seed: number) {

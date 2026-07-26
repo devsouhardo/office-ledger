@@ -16,7 +16,7 @@
  * prefers-reduced-motion.
  */
 
-import { AnimatePresence, motion, useInView, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useInView } from "framer-motion";
 import {
   CalendarOff,
   CheckCircle2,
@@ -27,6 +27,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { CountUp, EASE_EXPO, Gauge, type LedgerStatus, LiveDot, StatusBadge } from "./primitives";
 

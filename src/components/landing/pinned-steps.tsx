@@ -12,12 +12,12 @@ import {
   AnimatePresence,
   motion,
   useMotionValueEvent,
-  useReducedMotion,
   useScroll,
   useTransform,
 } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { DemoTag, EASE_EXPO, StatusBadge } from "./primitives";
 
 export type Step = { n: string; title: string; body: string; icon: LucideIcon };

@@ -9,15 +9,10 @@
  * no script, so the demo must look correct in its resting state on its own.
  */
 
-import {
-  animate,
-  motion,
-  useMotionTemplate,
-  useMotionValue,
-  useReducedMotion,
-} from "framer-motion";
+import { animate, motion, useMotionTemplate, useMotionValue } from "framer-motion";
 import { MousePointer2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { EASE_EXPO } from "./primitives";
 
 export type CursorStep = {
