@@ -9,6 +9,7 @@ import {
   noStoreHeaders,
   resolveRequestIp,
 } from "@/server/services/request-ip";
+import { clearUserRecordsCache } from "@/server/services/user-records";
 
 type AnyRecord = Record<string, any>;
 
@@ -626,6 +627,8 @@ export async function updateOfficeNetworkPolicy(context: DomainContext, body: An
     .single();
 
   if (error) throw new Error(error.message);
+  // Every other route reads this flag off the cached auth context.
+  clearUserRecordsCache();
 
   const action = enabled ? "office_network_policy.enabled" : "office_network_policy.disabled";
   await audit(context, {

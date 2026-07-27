@@ -1070,6 +1070,10 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
   const auth = await requireActiveContext();
   if (!auth.ok) return auth.response;
 
+  // requireActiveContext already loaded both rows; a GET serves them as-is.
+  let organization = auth.context.organization;
+  let location = auth.context.location;
+
   try {
     if (req.method === "PATCH") {
       if (!isOwner(auth.context))
@@ -1111,20 +1115,32 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
         locPatch.scheduled_breaks = sanitizeScheduledBreaks(body.scheduledBreaks);
 
       const admin = db();
-      if (Object.keys(orgPatch).length > 0) {
-        const { error } = await admin
-          .from("organizations")
-          .update(orgPatch)
-          .eq("id", auth.context.organization?.id);
-        if (error) throw new Error(error.message);
-      }
-      if (Object.keys(locPatch).length > 0) {
-        const { error } = await admin
-          .from("locations")
-          .update(locPatch)
-          .eq("id", auth.context.location?.id);
-        if (error) throw new Error(error.message);
-      }
+      // The updates return the new rows, so the response never needs a re-read.
+      const [orgRes, locRes] = await Promise.all([
+        Object.keys(orgPatch).length > 0
+          ? admin
+              .from("organizations")
+              .update(orgPatch)
+              .eq("id", auth.context.organization?.id)
+              .select("*")
+              .single()
+          : Promise.resolve({ data: null, error: null }),
+        Object.keys(locPatch).length > 0
+          ? admin
+              .from("locations")
+              .update(locPatch)
+              .eq("id", auth.context.location?.id)
+              .select("*")
+              .single()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+      if (orgRes.error) throw new Error(orgRes.error.message);
+      if (locRes.error) throw new Error(locRes.error.message);
+      if (orgRes.data) organization = orgRes.data;
+      if (locRes.data) location = locRes.data;
+      // Every other route reads the org/location off the cached auth context.
+      clearUserRecordsCache();
+
       await audit(auth.context, {
         action: "settings.updated",
         targetType: "location",
@@ -1133,16 +1149,6 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       });
     }
 
-    const { data: organization } = await db()
-      .from("organizations")
-      .select("*")
-      .eq("id", auth.context.organization?.id)
-      .maybeSingle();
-    const { data: location } = await db()
-      .from("locations")
-      .select("*")
-      .eq("id", auth.context.location?.id)
-      .maybeSingle();
     return NextResponse.json({ workspace: serializeLocation(location, organization) });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to load workspace."), 500);
@@ -1162,6 +1168,7 @@ export async function handleRefreshInviteCode() {
       .select("*")
       .single();
     if (error) throw new Error(error.message);
+    clearUserRecordsCache();
     await audit(auth.context, {
       action: "invite.regenerated",
       targetType: "location",
