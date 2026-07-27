@@ -67,6 +67,7 @@ export default function SettingsPage() {
   const [form, setForm] = useState(snapshot.settings);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [hasLocalChanges, setHasLocalChanges] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [auditItems, setAuditItems] = useState<AuditItem[]>([]);
@@ -77,7 +78,11 @@ export default function SettingsPage() {
   const isOwner = Boolean(
     session?.user?.isSupermanager || session?.user?.systemRole === "superadmin",
   );
-  const fieldsLocked = !isManager || !isEditing;
+  // PATCH /api/workspaces/current is owner-only (handleWorkspaceCurrent). Gate the
+  // edit affordances on the same authority so a non-owner manager isn't invited to
+  // type into a form the server will 403.
+  const canEditSettings = isOwner;
+  const fieldsLocked = !canEditSettings || !isEditing;
 
   useEffect(() => {
     if (!hasLocalChanges) setForm(snapshot.settings);
@@ -118,7 +123,7 @@ export default function SettingsPage() {
     event.preventDefault();
     setSaving(true);
     try {
-      if (isManager) {
+      if (canEditSettings) {
         const response = await fetch("/api/workspaces/current", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -156,11 +161,13 @@ export default function SettingsPage() {
       }
       setHasLocalChanges(false);
       setIsEditing(false);
+      setSaveError("");
       setSaveStatus("success");
       setTimeout(() => setSaveStatus(""), 2500);
-    } catch {
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "");
       setSaveStatus("error");
-      setTimeout(() => setSaveStatus(""), 2500);
+      setTimeout(() => setSaveStatus(""), 6000);
     } finally {
       setSaving(false);
     }
@@ -252,13 +259,15 @@ export default function SettingsPage() {
         description="Manage office hours, remote policy, and break schedules."
       />
 
-      {!isManager && (
+      {!canEditSettings && (
         <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-muted)] px-4 py-3 text-sm text-[var(--color-warning-text)]">
-          You are viewing settings in read-only mode because you are an employee.
+          {isManager
+            ? "You are viewing settings in read-only mode. Only the organization owner can change office settings."
+            : "You are viewing settings in read-only mode because you are an employee."}
         </div>
       )}
 
-      {isManager && (
+      {canEditSettings && (
         <Card>
           <CardContent className="p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -406,7 +415,7 @@ export default function SettingsPage() {
               </div>
             </SectionCard>
 
-            {isManager && (
+            {canEditSettings && (
               <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3">
                 <span
                   className={cn(
@@ -423,7 +432,7 @@ export default function SettingsPage() {
                   {saveStatus === "success"
                     ? "Saved successfully"
                     : saveStatus === "error"
-                      ? "Failed to save settings"
+                      ? saveError || "Failed to save settings"
                       : hasLocalChanges
                         ? "Unsaved changes"
                         : isEditing
@@ -496,7 +505,7 @@ export default function SettingsPage() {
               title="Prayer reference times"
               description="Windows used by the schedule view to flag meeting overlaps."
               action={
-                isManager && isEditing ? (
+                canEditSettings && isEditing ? (
                   <Button type="button" variant="outline" size="sm" onClick={addPrayerTime}>
                     <Plus className="h-3.5 w-3.5" />
                     Add prayer time
@@ -545,7 +554,7 @@ export default function SettingsPage() {
                             onChange={(e) => updateSchedule(index, "end", e.target.value)}
                           />
                         </div>
-                        {isManager && isEditing && (
+                        {canEditSettings && isEditing && (
                           <div className="md:col-span-1 flex items-end">
                             <Button
                               type="button"
@@ -570,7 +579,7 @@ export default function SettingsPage() {
               title="Scheduled breaks"
               description="Define recurring lunch, focus, or custom break windows."
               action={
-                isManager && isEditing ? (
+                canEditSettings && isEditing ? (
                   <Button type="button" variant="outline" size="sm" onClick={addSchedule}>
                     <Plus className="h-3.5 w-3.5" />
                     Add break
@@ -632,7 +641,7 @@ export default function SettingsPage() {
                             onChange={(e) => updateSchedule(index, "end", e.target.value)}
                           />
                         </div>
-                        {isManager && isEditing && (
+                        {canEditSettings && isEditing && (
                           <div className="md:col-span-1 flex items-end">
                             <Button
                               type="button"
@@ -653,7 +662,7 @@ export default function SettingsPage() {
               )}
             </SectionCard>
 
-            {isManager && (
+            {canEditSettings && (
               <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3">
                 <span
                   className={cn(
@@ -670,7 +679,7 @@ export default function SettingsPage() {
                   {saveStatus === "success"
                     ? "Saved successfully"
                     : saveStatus === "error"
-                      ? "Failed to save settings"
+                      ? saveError || "Failed to save settings"
                       : hasLocalChanges
                         ? "Unsaved changes"
                         : isEditing
