@@ -47,6 +47,25 @@ if (!SUPABASE_URL || !SERVICE_ROLE_KEY) {
   process.exit(1);
 }
 
+// This script deletes rows and auth users with the service-role key. .env.local normally
+// points at the live cloud project, so without this guard the documented
+// `pnpm tsx scripts/seed-local.mjs` seeds production and wipes real data.
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "host.docker.internal", "kong"]);
+const isLocal = (() => {
+  try {
+    return LOCAL_HOSTS.has(new URL(SUPABASE_URL).hostname);
+  } catch {
+    return false;
+  }
+})();
+
+if (!isLocal && !process.argv.includes("--yes-i-mean-production")) {
+  console.error(`Refusing to seed: ${SUPABASE_URL} is not a local Supabase instance.`);
+  console.error("Point .env.local at `supabase start` (http://127.0.0.1:54321) first.");
+  console.error("If you really mean it, re-run with --yes-i-mean-production.");
+  process.exit(1);
+}
+
 const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
@@ -78,7 +97,6 @@ const LEGACY_USER_IDS = [
 const LOCATION_ID = "c0000000-0000-4000-8000-000000000001";
 const JOHN_MEMBERSHIP_ID = "d0000000-0000-4000-8000-000000000001";
 const JANE_MEMBERSHIP_ID = "d0000000-0000-4000-8000-000000000002";
-const PLAN_ID = "e0000000-0000-4000-8000-000000000001";
 const SUB_ID = "f0000000-0000-4000-8000-000000000001";
 const ATTENDANCE_ID = "10000000-0000-4000-8000-000000000001";
 
@@ -138,13 +156,12 @@ async function seed() {
 
   grantPermissions();
 
-  // Clear purge test artifacts from prior runs
+  // Clear this seed's purge artifacts from prior runs. Scoped to the seed orgs: the
+  // unscoped .neq() forms this replaces emptied both tables for every tenant.
   console.log("0/8  Clearing purge test tables...");
-  await supabase
-    .from("deletion_cleanup_tasks")
-    .delete()
-    .neq("id", "00000000-0000-4000-8000-000000000000");
-  await supabase.from("used_purge_tokens").delete().neq("token_hash", "");
+  const seedOrgIds = [ORG_ID, LEGACY_ORG_ID];
+  await supabase.from("deletion_cleanup_tasks").delete().in("organization_id", seedOrgIds);
+  await supabase.from("used_purge_tokens").delete().in("organization_id", seedOrgIds);
   console.log("   purge tables cleared");
 
   if (LEGACY_ORG_ID !== ORG_ID) {
@@ -306,21 +323,26 @@ async function seed() {
 
   // 6. Insert billing plan
   console.log("6/8  Inserting billing plan...");
-  const { error: e5 } = await supabase.from("billing_plans").upsert(
-    {
-      id: PLAN_ID,
-      code: "workspace_monthly",
-      name: "Workspace Monthly",
-      description: "Monthly subscription",
-      amount: 1000.0,
-      currency: "BDT",
-      interval: "month",
-      interval_count: 1,
-      interval_unit: "month",
-      is_active: true,
-    },
-    { onConflict: "code" },
-  );
+  const { data: plan, error: e5 } = await supabase
+    .from("billing_plans")
+    .upsert(
+      {
+        // No `id`: the conflict target is `code`, so sending one tries to repoint the
+        // primary key of whatever workspace_monthly plan already exists.
+        code: "workspace_monthly",
+        name: "Workspace Monthly",
+        description: "Monthly subscription",
+        amount: 1000.0,
+        currency: "BDT",
+        interval: "month",
+        interval_count: 1,
+        interval_unit: "month",
+        is_active: true,
+      },
+      { onConflict: "code", ignoreDuplicates: false },
+    )
+    .select("id")
+    .single();
   if (e5) {
     console.error("   billing_plans:", e5.message);
     process.exit(1);
@@ -335,7 +357,7 @@ async function seed() {
     {
       id: SUB_ID,
       organization_id: ORG_ID,
-      plan_id: PLAN_ID,
+      plan_id: plan.id,
       status: "active",
       current_period_start: now.toISOString(),
       current_period_end: periodEnd.toISOString(),
