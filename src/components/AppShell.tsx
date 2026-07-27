@@ -867,14 +867,18 @@ export default function AppShell({
   ]);
 
   // ── Realtime subscriptions ─────────────────────────────────
-  useRealtimeSync(hasWorkspaceContext && status === "authenticated" && hasAcceptedSession, {
-    onAttendanceChange: syncAttendance,
-    onNotificationsChange: syncNotificationCount,
-    onTasksChange: syncTasks,
-    onMeetingsChange: syncMeetings,
-    onComplaintsChange: syncComplaints,
-    onNoticesChange: syncNotices,
-  });
+  useRealtimeSync(
+    hasWorkspaceContext && status === "authenticated" && hasAcceptedSession,
+    { locationId: currentLocationId, membershipId: currentMembershipId },
+    {
+      onAttendanceChange: syncAttendance,
+      onNotificationsChange: syncNotificationCount,
+      onTasksChange: syncTasks,
+      onMeetingsChange: syncMeetings,
+      onComplaintsChange: syncComplaints,
+      onNoticesChange: syncNotices,
+    },
+  );
 
   useEffect(() => {
     if (!isPublicRoute && requiresWorkspaceSetup && pathname !== "/setup-office") {
