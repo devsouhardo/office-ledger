@@ -2198,7 +2198,7 @@ export function serializeTask(
     deadline: row.deadline,
     assignedToMembershipId: row.assigned_to_membership_id,
     assignedByMembershipId: row.assigned_by_membership_id,
-    assignedToName: assignee?.name ?? "Unassigned",
+    assignedToName: assignee?.name ?? "Workspace team",
     assignedByName: assigner?.name ?? "Manager",
     archivedAt: row.archived_at,
     createdAt: row.created_at,
@@ -2242,8 +2242,12 @@ export async function handleTasks(req: NextRequest) {
         .eq("location_id", auth.context.membership?.location_id)
         .order("created_at", { ascending: false });
       query = archived ? query.not("archived_at", "is", null) : query.is("archived_at", null);
+      // Employees see their own tasks plus NULL-assigned ones — that null is the
+      // composer's default "Workspace team" (whole-team) state, not "hidden".
       if (!auth.context.isManager)
-        query = query.eq("assigned_to_membership_id", auth.context.membership?.id);
+        query = query.or(
+          `assigned_to_membership_id.eq.${auth.context.membership?.id},assigned_to_membership_id.is.null`,
+        );
       const { data, error } = await query;
       if (error) throw new Error(error.message);
       const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, [
@@ -2328,6 +2332,7 @@ export async function handleTaskById(req: Request, taskId: string) {
     if (!original) return jsonError("Task not found.", 404);
     if (
       !auth.context.isManager &&
+      original.assigned_to_membership_id !== null &&
       original.assigned_to_membership_id !== auth.context.membership?.id
     )
       return jsonError("You cannot update this task.", 403);
