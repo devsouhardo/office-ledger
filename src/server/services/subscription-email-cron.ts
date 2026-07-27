@@ -3,6 +3,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { sendSubscriptionLifecycleEmail } from "@/server/services/email/workflows";
 import { safeEqual } from "@/server/services/purge-token";
 import {
+  GRACE_EXPIRED_SUSPENSION_REASON,
   graceEndsAt,
   lifecycleIdempotencyKey,
   type SubscriptionLifecycleEventType,
@@ -110,7 +111,7 @@ async function suspendExpiredOrganization(
       platform_status: "suspended",
       suspended_at: now,
       suspended_by_user_id: null,
-      suspension_reason: "Subscription grace period expired.",
+      suspension_reason: GRACE_EXPIRED_SUSPENSION_REASON,
       updated_at: now,
     })
     .eq("id", organization.id)

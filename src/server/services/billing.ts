@@ -7,6 +7,7 @@ import {
   sendSubscriptionReactivatedEmail,
 } from "@/server/services/email/workflows";
 import { verifyIpnSignature } from "@/server/services/sslcommerz-signature";
+import { GRACE_EXPIRED_SUSPENSION_REASON } from "@/server/services/subscription-lifecycle";
 
 type AnyRecord = Record<string, any>;
 
@@ -482,11 +483,13 @@ export async function activateSubscription(
 
   if (error) throw new Error(error.message);
 
-  // Fix 5.2 (issue #138): a wrongful suspension — by the cron's TOCTOU race, or a
-  // manual superadmin action — must not survive a successful payment. isOrganizationBillingActive
-  // short-circuits on platform_status === "suspended" before ever checking the subscription,
-  // so without this the customer stays permanently locked out despite a valid payment. Guarded
-  // by .eq("platform_status", "suspended") so purging/deleted orgs are never touched here.
+  // Fix 5.2 (issue #138): a billing suspension must not survive a successful payment.
+  // isOrganizationBillingActive short-circuits on platform_status === "suspended" before ever
+  // checking the subscription, so without this the customer stays permanently locked out
+  // despite a valid payment. Scoped to suspensions the billing cron itself wrote:
+  // .eq("platform_status", "suspended") keeps purging/deleted orgs untouched, and matching
+  // the cron's reason keeps a superadmin suspension (abuse, fraud) from being cleared by
+  // the suspended customer simply paying.
   const { error: reactivateError } = await admin
     .from("organizations")
     .update({
@@ -497,7 +500,8 @@ export async function activateSubscription(
       updated_at: now.toISOString(),
     })
     .eq("id", transaction.organization_id)
-    .eq("platform_status", "suspended");
+    .eq("platform_status", "suspended")
+    .eq("suspension_reason", GRACE_EXPIRED_SUSPENSION_REASON);
 
   if (reactivateError) throw new Error(reactivateError.message);
 

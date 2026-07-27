@@ -1,6 +1,11 @@
 export const DEFAULT_SUBSCRIPTION_GRACE_PERIOD_SECONDS = 3 * 24 * 60 * 60;
 export const DEFAULT_SUBSCRIPTION_REMINDER_BEFORE_SECONDS = 3 * 24 * 60 * 60;
 
+// Written by the billing cron when it suspends a grace-expired organization, and matched
+// by activateSubscription so a payment only clears *this* suspension — a superadmin
+// suspension (abuse, fraud) must survive the customer paying.
+export const GRACE_EXPIRED_SUSPENSION_REASON = "Subscription grace period expired.";
+
 export type SubscriptionLifecycleEventType =
   | "subscription_ends_in_3_days"
   | "subscription_ends_today"

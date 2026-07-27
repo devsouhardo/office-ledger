@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { activateSubscription, type BillingAdminClient } from "../src/server/services/billing.ts";
+import { GRACE_EXPIRED_SUSPENSION_REASON } from "../src/server/services/subscription-lifecycle.ts";
 
 type AnyRecord = Record<string, any>;
 
@@ -159,7 +160,7 @@ test("Issue #138 fix 5.2: activateSubscription clears a stale suspended platform
     platform_status: "suspended",
     suspended_at: "2026-07-20T00:00:00.000Z",
     suspended_by_user_id: null,
-    suspension_reason: "Subscription grace period expired.",
+    suspension_reason: GRACE_EXPIRED_SUSPENSION_REASON,
   };
   const staleSubscription = {
     id: "sub-x",
@@ -283,6 +284,26 @@ test("wasCancelled is true when the previous subscription had status cancelled",
     "wasCancelled must be true when the prior subscription was cancelled",
   );
   assert.equal(result.subscription.status, "active");
+});
+
+test("a superadmin suspension survives a payment — only the billing cron's own suspension is cleared", async () => {
+  const organization = {
+    id: "org-abuse",
+    platform_status: "suspended",
+    suspended_at: "2026-07-20T00:00:00.000Z",
+    suspended_by_user_id: "superadmin-1",
+    suspension_reason: "Fraudulent chargebacks under investigation.",
+  };
+  const { admin, organizationsStore } = createMockAdmin({ organizations: [organization] });
+
+  const transaction = { id: "txn-abuse", organization_id: "org-abuse", plan_id: PLAN.id };
+  await activateSubscription(transaction, PLAN, admin);
+
+  assert.deepEqual(
+    organizationsStore.get("org-abuse"),
+    organization,
+    "paying must not lift a suspension a superadmin applied",
+  );
 });
 
 test("activateSubscription does not touch a deleted organization row", async () => {
