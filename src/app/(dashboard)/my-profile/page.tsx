@@ -21,6 +21,11 @@ type MembershipInfo = {
 
 const bloodGroupOptions = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
+type SavedFields = { phone: string; address: string; bloodGroup: string };
+type ProfileForm = SavedFields & { name: string };
+const EMPTY_FORM: ProfileForm = { name: "", phone: "", address: "", bloodGroup: "" };
+const SAVED_KEYS = ["phone", "address", "bloodGroup"] as const;
+
 function ProfileField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
@@ -37,27 +42,40 @@ export default function MyProfilePage() {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ name: "", phone: "", address: "", bloodGroup: "" });
+  const [form, setForm] = useState<ProfileForm>(EMPTY_FORM);
   const [membership, setMembership] = useState<MembershipInfo>(null);
+  // What the server last told us these fields were. Saving diffs against this so an
+  // untouched field is never sent -- an omitted field is left alone by the PATCH route.
+  // `name` is not here: it lives on the session, so it diffs against that directly.
+  const [saved, setSaved] = useState<SavedFields | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const savedName = session?.user?.name ?? "";
 
   useEffect(() => {
-    setForm((current) => ({ ...current, name: session?.user?.name ?? "" }));
-  }, [session?.user?.name]);
+    setForm((current) => ({ ...current, name: savedName }));
+  }, [savedName]);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const response = await fetch("/api/memberships/current", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = await response.json();
-      if (!cancelled) {
-        setMembership(data.membership ?? null);
-        setForm((current) => ({
-          ...current,
-          phone: data.user?.phone ?? current.phone,
+      try {
+        const response = await fetch("/api/memberships/current", { cache: "no-store" });
+        if (!response.ok) throw new Error(String(response.status));
+        const data = await response.json();
+        if (cancelled) return;
+        const loaded: SavedFields = {
+          phone: data.user?.phone ?? "",
           address: data.membership?.address ?? "",
           bloodGroup: data.membership?.bloodGroup ?? "",
-        }));
+        };
+        setMembership(data.membership ?? null);
+        setLoadError("");
+        setForm((current) => ({ ...current, ...loaded }));
+        setSaved(loaded);
+      } catch {
+        // Leaving the form blank here used to be indistinguishable from genuinely empty
+        // fields, and saving then wrote those blanks over the stored values.
+        if (!cancelled) setLoadError("Could not load your profile. Reload before editing.");
       }
     })();
     return () => {
@@ -66,13 +84,27 @@ export default function MyProfilePage() {
   }, []);
 
   const saveProfile = async () => {
+    if (!saved) return;
+
+    // Only send what actually changed. The PATCH route leaves any omitted field untouched,
+    // so a user editing their phone can no longer blank out their address and blood group.
+    const patch: Partial<ProfileForm> = {};
+    if (form.name !== savedName) patch.name = form.name;
+    for (const key of SAVED_KEYS) {
+      if (form[key] !== saved[key]) patch[key] = form[key];
+    }
+    if (Object.keys(patch).length === 0) {
+      setEditing(false);
+      return;
+    }
+
     setSaving(true);
     setError("");
     try {
       const response = await fetch("/api/me/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(patch),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -81,6 +113,7 @@ export default function MyProfilePage() {
       }
       await update?.({ name: data.user?.full_name ?? data.user?.name ?? form.name });
       if (data.membership) setMembership(data.membership);
+      setSaved({ phone: form.phone, address: form.address, bloodGroup: form.bloodGroup });
       setEditing(false);
     } catch {
       setError("Failed to update profile.");
@@ -102,12 +135,14 @@ export default function MyProfilePage() {
         description="You can edit your own name and phone. Email stays read-only."
         action={
           !editing ? (
-            <Button size="sm" onClick={() => setEditing(true)}>
+            // Editing before the load lands would diff against values we never read.
+            <Button size="sm" disabled={!saved} onClick={() => setEditing(true)}>
               Edit profile
             </Button>
           ) : null
         }
       >
+        {loadError && <p className="mb-4 text-sm text-[var(--color-danger-text)]">{loadError}</p>}
         <div className="grid gap-5 md:grid-cols-2">
           <ProfileField label="Name">
             {editing ? (

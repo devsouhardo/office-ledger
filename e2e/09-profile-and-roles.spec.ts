@@ -29,6 +29,27 @@ test.describe
       });
     });
 
+    test("editing only the phone leaves address and blood group intact", async () => {
+      await employee.goto("/my-profile");
+      await employee.getByRole("button", { name: "Edit profile" }).click();
+      await employee.locator("select").first().selectOption("B+");
+      await employee.getByRole("button", { name: "Save changes" }).click();
+      await expect(employee.getByText("B+").first()).toBeVisible({ timeout: 30_000 });
+
+      // The form used to PATCH every field on every save, so a phone-only edit sent
+      // address:"" and bloodGroup:"" and the server wrote null over both.
+      await employee.reload();
+      await employee.getByRole("button", { name: "Edit profile" }).click();
+      await employee.getByPlaceholder("Contact number").fill("01799999999");
+      await employee.getByRole("button", { name: "Save changes" }).click();
+
+      await employee.reload();
+      await expect(employee.getByText("E2E updated address, Dhaka").first()).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(employee.getByText("B+").first()).toBeVisible();
+    });
+
     test("employee is blocked from manager-only pages", async () => {
       for (const route of [
         "/settings",
