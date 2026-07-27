@@ -534,9 +534,13 @@ export async function audit(
     });
 }
 
+// Recipients are passed unawaited (a promise) so that a failed recipient lookup
+// lands in the same try/catch as the insert. A notification is always a follow-up
+// to an already-committed write, so neither failure may fail the request — but
+// neither may be invisible either, or the queue silently stops moving.
 export async function notifyMembers(
   context: DomainContext,
-  membershipIds: string[],
+  membershipIds: string[] | Promise<string[]>,
   input: {
     title: string;
     message: string;
@@ -545,23 +549,33 @@ export async function notifyMembers(
     href?: string;
   },
 ) {
-  const unique = Array.from(new Set(membershipIds.filter(Boolean)));
-  if (unique.length === 0) return;
+  try {
+    const unique = Array.from(new Set((await membershipIds).filter(Boolean)));
+    if (unique.length === 0) return;
 
-  const rows = unique.map((recipient) => ({
-    organization_id: context.membership?.organization_id ?? context.organization?.id,
-    location_id: context.membership?.location_id ?? context.location?.id,
-    recipient_membership_id: recipient,
-    source_type: input.sourceType,
-    source_id: isUuid(input.sourceId) ? input.sourceId : null,
-    title: input.title,
-    message: input.message,
-    href: input.href ?? null,
-  }));
+    const rows = unique.map((recipient) => ({
+      organization_id: context.membership?.organization_id ?? context.organization?.id,
+      location_id: context.membership?.location_id ?? context.location?.id,
+      recipient_membership_id: recipient,
+      source_type: input.sourceType,
+      source_id: isUuid(input.sourceId) ? input.sourceId : null,
+      title: input.title,
+      message: input.message,
+      href: input.href ?? null,
+    }));
 
-  await db().from("notifications").insert(rows);
+    const { error } = await db().from("notifications").insert(rows);
+    if (error) throw new Error(error.message);
+  } catch (error) {
+    console.error(
+      `[notify] nobody was notified for ${input.sourceType} ${input.sourceId ?? "(no id)"}`,
+      error,
+    );
+  }
 }
 
+// Throws on a lookup failure so "the query broke" is distinguishable from
+// "this location genuinely has no manager" — notifyMembers logs either way.
 export async function managerMembershipIds(
   locationId: string | null | undefined,
   includeOwners = true,
@@ -573,7 +587,7 @@ export async function managerMembershipIds(
     .eq("location_id", locationId)
     .eq("status", "active")
     .eq("role", "manager");
-  if (error) return [];
+  if (error) throw new Error(error.message);
   return (data ?? [])
     .filter((m: AnyRecord) => includeOwners || !m.is_owner)
     .map((m: AnyRecord) => m.id);
@@ -588,7 +602,7 @@ export async function ownerMembershipIds(locationId: string | null | undefined) 
     .eq("status", "active")
     .eq("role", "manager")
     .eq("is_owner", true);
-  if (error) return [];
+  if (error) throw new Error(error.message);
   return (data ?? []).map((m: AnyRecord) => m.id);
 }
 
@@ -1333,10 +1347,9 @@ export async function handleJoinWorkspace(req: NextRequest) {
     }
     clearUserRecordsCache();
 
-    const managerIds = await managerMembershipIds(location.id);
     await notifyMembers(
       { ...auth.context, membership, organization, location, role: "onboarding" },
-      managerIds,
+      managerMembershipIds(location.id),
       {
         title: "New join request",
         message: `${auth.context.appUser.full_name} requested access.`,
@@ -1802,16 +1815,19 @@ export async function handleAttendance(req: NextRequest) {
       }
 
       if (remoteNeedsApproval || lateNeedsReview) {
-        const ids = await managerMembershipIds(auth.context.membership?.location_id);
-        await notifyMembers(auth.context, ids, {
-          title: remoteNeedsApproval
-            ? "Remote check-in needs review"
-            : "Late check-in needs review",
-          message: `${auth.context.appUser?.full_name ?? "A team member"} submitted an attendance exception.`,
-          sourceType: remoteNeedsApproval ? "attendance_remote" : "attendance_late",
-          sourceId: data.id,
-          href: "/inbox",
-        });
+        await notifyMembers(
+          auth.context,
+          managerMembershipIds(auth.context.membership?.location_id),
+          {
+            title: remoteNeedsApproval
+              ? "Remote check-in needs review"
+              : "Late check-in needs review",
+            message: `${auth.context.appUser?.full_name ?? "A team member"} submitted an attendance exception.`,
+            sourceType: remoteNeedsApproval ? "attendance_remote" : "attendance_late",
+            sourceId: data.id,
+            href: "/inbox",
+          },
+        );
       }
 
       return NextResponse.json(
@@ -2030,7 +2046,7 @@ export async function handleLeaveRequests(req: NextRequest) {
       if (error) throw new Error(error.message);
       await notifyMembers(
         auth.context,
-        await managerMembershipIds(auth.context.membership?.location_id),
+        managerMembershipIds(auth.context.membership?.location_id),
         {
           title: "Half-day request",
           message: `${auth.context.appUser?.full_name ?? "A team member"} requested a half-day.`,
@@ -2073,17 +2089,13 @@ export async function handleLeaveRequests(req: NextRequest) {
       .select("*")
       .single();
     if (error) throw new Error(error.message);
-    await notifyMembers(
-      auth.context,
-      await managerMembershipIds(auth.context.membership?.location_id),
-      {
-        title: "Leave request",
-        message: `${auth.context.appUser?.full_name ?? "A team member"} requested leave.`,
-        sourceType: "leave_request",
-        sourceId: data.id,
-        href: "/inbox",
-      },
-    );
+    await notifyMembers(auth.context, managerMembershipIds(auth.context.membership?.location_id), {
+      title: "Leave request",
+      message: `${auth.context.appUser?.full_name ?? "A team member"} requested leave.`,
+      sourceType: "leave_request",
+      sourceId: data.id,
+      href: "/inbox",
+    });
     return NextResponse.json(
       {
         leaveRequest: (await serializeLeaveRows(auth.context, null)).find(
@@ -2819,7 +2831,7 @@ export async function handleComplaints(req: Request) {
       if (error) throw new Error(error.message);
       await notifyMembers(
         auth.context,
-        await managerMembershipIds(auth.context.membership?.location_id),
+        managerMembershipIds(auth.context.membership?.location_id),
         {
           title: "New complaint",
           message: "A complaint needs review.",
@@ -2977,17 +2989,13 @@ export async function handleOfficeHolidays(req: NextRequest) {
       .select("*")
       .single();
     if (error) throw new Error(error.message);
-    await notifyMembers(
-      auth.context,
-      await ownerMembershipIds(auth.context.membership?.location_id),
-      {
-        title: "Holiday change request",
-        message: "A holiday request needs owner review.",
-        sourceType: "holiday_change_request",
-        sourceId: data.id,
-        href: "/inbox",
-      },
-    );
+    await notifyMembers(auth.context, ownerMembershipIds(auth.context.membership?.location_id), {
+      title: "Holiday change request",
+      message: "A holiday request needs owner review.",
+      sourceType: "holiday_change_request",
+      sourceId: data.id,
+      href: "/inbox",
+    });
     return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to process holiday."), 500);
@@ -3078,17 +3086,13 @@ export async function handleHolidayById(req: Request, holidayId: string) {
       .select("*")
       .single();
     if (error) throw new Error(error.message);
-    await notifyMembers(
-      auth.context,
-      await ownerMembershipIds(auth.context.membership?.location_id),
-      {
-        title: "Holiday change request",
-        message: "A holiday request needs owner review.",
-        sourceType: "holiday_change_request",
-        sourceId: data.id,
-        href: "/inbox",
-      },
-    );
+    await notifyMembers(auth.context, ownerMembershipIds(auth.context.membership?.location_id), {
+      title: "Holiday change request",
+      message: "A holiday request needs owner review.",
+      sourceType: "holiday_change_request",
+      sourceId: data.id,
+      href: "/inbox",
+    });
     return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) }, { status: 201 });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to update holiday."), 500);
