@@ -164,11 +164,37 @@ function positivePage(value: string | null, fallback: number) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
-function dateDiffDays(startDate: string, endDate: string) {
-  const start = new Date(`${startDate}T00:00:00Z`).getTime();
-  const end = new Date(`${endDate}T00:00:00Z`).getTime();
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 1;
-  return Math.floor((end - start) / 86400000) + 1;
+// A single leave request cannot be longer than this, or start further than this
+// from today. Postgres happily stores whatever it can coerce to a date, and the
+// performance RPCs credit every approved leave day, so an unbounded span quietly
+// collapses a member's expected working days to zero.
+const MAX_LEAVE_SPAN_DAYS = 366;
+const MAX_LEAVE_DATE_DRIFT_DAYS = 366;
+const ISO_DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Accepts only a real calendar day written as YYYY-MM-DD.
+ *
+ * The regex alone is not enough — `new Date("2026-02-30T00:00:00Z")` silently
+ * rolls forward to March 2 — and without the regex `new Date("01/02/2026T…")` is
+ * Invalid, which is how a 364-day leave got stored with a day count of 1.
+ */
+export function parseIsoDateKey(value: string): Date | null {
+  if (!ISO_DATE_KEY.test(value)) return null;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10) === value ? parsed : null;
+}
+
+function daysBetween(start: Date, end: Date) {
+  return Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
+}
+
+export function dateDiffDays(startDate: string, endDate: string) {
+  const start = parseIsoDateKey(startDate);
+  const end = parseIsoDateKey(endDate);
+  if (!start || !end || end < start) return 1;
+  return daysBetween(start, end);
 }
 
 function arrayUnique(values: Array<string | null | undefined>) {
@@ -2121,8 +2147,20 @@ export async function handleLeaveRequests(req: NextRequest) {
     }
 
     const body = await req.json();
-    if (auth.context.isOwner)
-      return jsonError("Organization owners do not need to request leave.", 400);
+    // Matches the policy the page already states ("Organization owners and managers
+    // do not submit leave requests for themselves") and the form, which only renders
+    // for employees. The gate used to stop at isOwner, so a manager could POST a
+    // request that no non-owner manager could then review — a 403 dead-end sitting in
+    // every inbox and badge until the owner happened to notice.
+    if (auth.context.isManager)
+      return jsonError("Organization owners and managers do not submit leave requests.", 400);
+
+    const officeToday = parseIsoDateKey(
+      dateKeyInTimeZone(new Date(), auth.context.location?.timezone),
+    );
+    const tooFarFromToday = (date: Date) =>
+      Boolean(officeToday) &&
+      Math.abs(daysBetween(officeToday as Date, date)) > MAX_LEAVE_DATE_DRIFT_DAYS;
 
     const kind = normalizedText(
       body.requestKind || (body.halfDayPeriod ? "half_day_request" : "full_day_leave"),
@@ -2132,6 +2170,11 @@ export async function handleLeaveRequests(req: NextRequest) {
       const half = normalizedText(body.halfDayPeriod);
       if (!requestDate || !["first_half", "second_half"].includes(half))
         return jsonError("Date and half-day period are required.");
+      const parsedRequestDate = parseIsoDateKey(requestDate);
+      if (!parsedRequestDate)
+        return jsonError("Enter the date as a real calendar day in YYYY-MM-DD format.");
+      if (tooFarFromToday(parsedRequestDate))
+        return jsonError(`Choose a date within ${MAX_LEAVE_DATE_DRIFT_DAYS} days of today.`);
 
       const { data, error } = await db()
         .from("half_day_requests")
@@ -2173,9 +2216,22 @@ export async function handleLeaveRequests(req: NextRequest) {
     const leaveType = normalizedText(body.leaveType || "casual");
     if (!startDate || !endDate || !["sick", "casual"].includes(leaveType))
       return jsonError("Valid leave type, start date, and end date are required.");
-    if (endDate < startDate) return jsonError("End date must be on or after the start date.");
+    // The range used to be ordered by raw string compare and the day count derived
+    // from an unvalidated `new Date(...)`. "01/02/2026".."12/31/2026" passed the
+    // compare, Postgres coerced it to a 364-day range, and the Invalid Date made
+    // dateDiffDays fall back to 1 — so a manager approved "1 day" of leave that the
+    // performance RPCs then credited as most of the year.
+    const start = parseIsoDateKey(startDate);
+    const end = parseIsoDateKey(endDate);
+    if (!start || !end)
+      return jsonError("Enter both dates as real calendar days in YYYY-MM-DD format.");
+    if (end < start) return jsonError("End date must be on or after the start date.");
+    if (tooFarFromToday(start) || tooFarFromToday(end))
+      return jsonError(`Choose dates within ${MAX_LEAVE_DATE_DRIFT_DAYS} days of today.`);
 
-    const days = dateDiffDays(startDate, endDate);
+    const days = daysBetween(start, end);
+    if (days > MAX_LEAVE_SPAN_DAYS)
+      return jsonError(`A leave request cannot cover more than ${MAX_LEAVE_SPAN_DAYS} days.`);
     const { data, error } = await db()
       .from("leave_requests")
       .insert({
@@ -2219,26 +2275,30 @@ export async function handleLeaveRequestAction(req: Request, requestId: string) 
   try {
     const body = await req.json().catch(() => ({}));
     const action = normalizedText(body.action);
-    const table =
-      normalizedText(body.requestKind) === "half_day_request"
-        ? "half_day_requests"
-        : "leave_requests";
-    const idColumn =
-      table === "half_day_requests" ? "requester_membership_id" : "requester_membership_id";
+    if (!isUuid(requestId)) return jsonError("Request not found.", 404);
 
     const admin = db();
-    const { data: original, error: readError } = await admin
-      .from(table)
-      .select("*")
-      .eq("id", requestId)
-      .maybeSingle();
-    if (readError) throw new Error(readError.message);
+    // The table used to come from a client-supplied `requestKind`, which the
+    // leave-requests page never sends — so every half-day review from that page
+    // looked the id up in leave_requests, missed, and 404'd. Resolve it from the
+    // record instead: an id lives in exactly one of the two tables, so every
+    // caller is covered, not just the inbox that happened to send the field.
+    const [leaveRow, halfDayRow] = await Promise.all([
+      admin.from("leave_requests").select("*").eq("id", requestId).maybeSingle(),
+      admin.from("half_day_requests").select("*").eq("id", requestId).maybeSingle(),
+    ]);
+    if (leaveRow.error) throw new Error(leaveRow.error.message);
+    if (halfDayRow.error) throw new Error(halfDayRow.error.message);
+
+    const table = halfDayRow.data ? "half_day_requests" : "leave_requests";
+    const original = halfDayRow.data ?? leaveRow.data;
     if (!original) return jsonError("Request not found.", 404);
     // Terminal-state guard: a settled request must not be re-transitioned by a replayed PATCH.
     if ((action === "approve" || action === "reject") && original.status !== "pending")
       return jsonError("This request has already been reviewed.", 409);
 
-    const targetMembershipId = original[idColumn];
+    // Both tables name the requester the same way.
+    const targetMembershipId = original.requester_membership_id;
     const { data: targetMembership, error: targetError } = await admin
       .from("memberships")
       .select("*")
@@ -3498,12 +3558,24 @@ export async function handleInbox() {
     const failed = queryResults.find((result) => result.error);
     if (failed?.error) throw new Error(failed.error.message);
 
+    // `canManageTarget` only lets a non-owner manager act on an employee, so a
+    // manager's own leave/half-day is owner-only to settle. Don't offer an
+    // Approve/Reject that is guaranteed to 403. Managers can no longer submit
+    // leave at all, so this is about rows created before that gate existed.
+    const ownerOnlyRequesters = isOwner(auth.context)
+      ? new Set<string>()
+      : new Set(await managerMembershipIds(locationId));
+    const reviewable = (rows: AnyRecord[] | null) =>
+      (rows ?? []).filter((row) => !ownerOnlyRequesters.has(row.requester_membership_id));
+    const reviewableLeaves = reviewable(leaves.data);
+    const reviewableHalves = reviewable(halves.data);
+
     const membershipIds = arrayUnique([
       ...(remote.data ?? []).map((r: AnyRecord) => r.membership_id),
       ...(late.data ?? []).map((r: AnyRecord) => r.membership_id),
       ...(missing.data ?? []).map((r: AnyRecord) => r.membership_id),
-      ...(leaves.data ?? []).map((r: AnyRecord) => r.requester_membership_id),
-      ...(halves.data ?? []).map((r: AnyRecord) => r.requester_membership_id),
+      ...reviewableLeaves.map((r: AnyRecord) => r.requester_membership_id),
+      ...reviewableHalves.map((r: AnyRecord) => r.requester_membership_id),
       ...(holidays.data ?? []).map((r: AnyRecord) => r.requested_by_membership_id),
       ...(complaints.data ?? []).map((r: AnyRecord) => r.created_by_membership_id),
       ...(memberships.data ?? []).map((m: AnyRecord) => m.id),
@@ -3578,7 +3650,7 @@ export async function handleInbox() {
         actions: ["review_missing_checkout"],
         member: memberSummary(r.membership_id),
       })),
-      ...(leaves.data ?? []).map((r: AnyRecord) => ({
+      ...reviewableLeaves.map((r: AnyRecord) => ({
         id: r.id,
         sourceType: "leave_request",
         title: "Leave request",
@@ -3588,7 +3660,7 @@ export async function handleInbox() {
         actions: ["approve", "reject"],
         member: memberSummary(r.requester_membership_id),
       })),
-      ...(halves.data ?? []).map((r: AnyRecord) => ({
+      ...reviewableHalves.map((r: AnyRecord) => ({
         id: r.id,
         sourceType: "half_day_request",
         title: "Half-day request",
@@ -3652,6 +3724,16 @@ export async function handleInboxSummary() {
           .eq("status", "pending")
       : Promise.resolve({ count: 0, error: null });
 
+    // Mirror handleInbox: a non-owner manager's badge must not count leave they
+    // are not allowed to settle, or it never reaches zero for them.
+    const ownerOnlyRequesters = isOwner(auth.context) ? [] : await managerMembershipIds(locationId);
+    const excludeOwnerOnly = <T extends { not: (a: string, b: string, c: string) => T }>(
+      query: T,
+    ) =>
+      ownerOnlyRequesters.length
+        ? query.not("requester_membership_id", "in", `(${ownerOnlyRequesters.join(",")})`)
+        : query;
+
     const results = await Promise.all([
       admin
         .from("memberships")
@@ -3673,16 +3755,20 @@ export async function handleInboxSummary() {
         .select("id", { count: "exact", head: true })
         .eq("location_id", locationId)
         .eq("missing_checkout_status", "pending"),
-      admin
-        .from("leave_requests")
-        .select("id", { count: "exact", head: true })
-        .eq("location_id", locationId)
-        .eq("status", "pending"),
-      admin
-        .from("half_day_requests")
-        .select("id", { count: "exact", head: true })
-        .eq("location_id", locationId)
-        .eq("status", "pending"),
+      excludeOwnerOnly(
+        admin
+          .from("leave_requests")
+          .select("id", { count: "exact", head: true })
+          .eq("location_id", locationId)
+          .eq("status", "pending"),
+      ),
+      excludeOwnerOnly(
+        admin
+          .from("half_day_requests")
+          .select("id", { count: "exact", head: true })
+          .eq("location_id", locationId)
+          .eq("status", "pending"),
+      ),
       holidayPromise,
       admin
         .from("complaints")
