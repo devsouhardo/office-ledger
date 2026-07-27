@@ -590,7 +590,7 @@ async function uniqueInviteCode() {
     const { data, error } = await admin
       .from("locations")
       .select("id")
-      .ilike("invite_code", code)
+      .eq("invite_code", code)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) return code;
@@ -1191,7 +1191,7 @@ export async function handleJoinPreview(req: Request) {
     const { data: location, error } = await db()
       .from("locations")
       .select("*")
-      .ilike("invite_code", inviteCode)
+      .eq("invite_code", inviteCode)
       .eq("is_active", true)
       .maybeSingle();
     if (error) throw new Error(error.message);
@@ -1249,7 +1249,7 @@ export async function handleJoinWorkspace(req: Request) {
     const { data: location, error: locError } = await admin
       .from("locations")
       .select("*")
-      .ilike("invite_code", inviteCode)
+      .eq("invite_code", inviteCode)
       .eq("is_active", true)
       .maybeSingle();
     if (locError) throw new Error(locError.message);

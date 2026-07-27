@@ -781,7 +781,7 @@ async function uniqueInviteCode() {
     const { data, error } = await admin
       .from("locations")
       .select("id")
-      .ilike("invite_code", code)
+      .eq("invite_code", code)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) return code;

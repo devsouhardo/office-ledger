@@ -50,6 +50,15 @@ test.describe
       await expect(employeePage.getByText(/No organization found|Could not preview/i)).toBeVisible({
         timeout: 20_000,
       });
+
+      // The lookup used to be `ilike`, so six LIKE wildcards matched the first active
+      // workspace and leaked its name + address (and a prefix walk reached any target).
+      await employeePage.locator("#invite-code").fill("______");
+      await employeePage.getByRole("button", { name: "Preview organization" }).click();
+      await expect(employeePage.getByText(/No organization found|Could not preview/i)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(employeePage.getByText(ORG_NAME)).toBeHidden();
     });
 
     test("valid code previews the org and creates a pending join request", async () => {
