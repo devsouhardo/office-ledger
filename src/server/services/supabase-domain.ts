@@ -503,6 +503,18 @@ async function getRawMembershipsForLocation(
   return data ?? [];
 }
 
+// A complaint row carries `created_by_membership_id`, which deanonymizes an
+// anonymous reporter the moment it lands in an audit payload — owners read those
+// payloads raw via /api/audit-log and superadmins via the org detail. Strip it on
+// write (here) AND on read (rows written before this guard still carry it). It is
+// stripped unconditionally: the actor is already recorded in `actor_membership_id`,
+// and a non-anonymous reporter is shown by name on the complaints page anyway.
+export function scrubAuditPayload(targetType: string | null | undefined, payload: unknown) {
+  if (targetType !== "complaint" || !payload || typeof payload !== "object") return payload;
+  const { created_by_membership_id: _reporter, ...rest } = payload as AnyRecord;
+  return rest;
+}
+
 export async function audit(
   context: DomainContext,
   input: {
@@ -528,8 +540,8 @@ export async function audit(
       action: input.action,
       target_type: input.targetType,
       target_id: isUuid(input.targetId) ? input.targetId : null,
-      before_payload: input.before ?? null,
-      after_payload: input.after ?? null,
+      before_payload: scrubAuditPayload(input.targetType, input.before) ?? null,
+      after_payload: scrubAuditPayload(input.targetType, input.after) ?? null,
       reason: normalizedText(input.note) || null,
     });
 }
@@ -3575,8 +3587,8 @@ export async function handleAuditLog() {
         targetId: row.target_id,
         note: row.reason ?? "",
         createdAt: row.created_at,
-        before: row.before_payload,
-        after: row.after_payload,
+        before: scrubAuditPayload(row.target_type, row.before_payload),
+        after: scrubAuditPayload(row.target_type, row.after_payload),
       })),
     });
   } catch (error) {

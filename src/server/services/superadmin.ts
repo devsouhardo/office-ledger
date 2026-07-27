@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { after, type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows";
-import { generateInviteCode } from "@/server/services/supabase-domain";
+import { generateInviteCode, scrubAuditPayload } from "@/server/services/supabase-domain";
 import { cleanupAuthUsers } from "./purge-auth-cleanup";
 import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron";
 import { purgePlatformStatusError } from "./purge-organization-rules";
@@ -526,7 +526,11 @@ export async function handleSuperadminOrganizationDetail(
         subscription: subscriptionMap.get(organizationId),
       }),
       notes: notes.data ?? [],
-      audit: auditRows.data ?? [],
+      audit: ((auditRows.data ?? []) as AnyRecord[]).map((row) => ({
+        ...row,
+        before_payload: scrubAuditPayload(row.target_type, row.before_payload),
+        after_payload: scrubAuditPayload(row.target_type, row.after_payload),
+      })),
     });
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Failed to load organization.", 500);
