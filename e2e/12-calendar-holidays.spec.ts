@@ -28,8 +28,11 @@ test.describe
 
     test("manager marks and unmarks an office holiday", async () => {
       await owner.goto("/calendar?tab=holidays");
-      // Day 15 is unique in the 6-week grid (adjacent-month spill never includes mid-month)
-      const day = owner.getByRole("button", { name: "15", exact: true });
+      // Day 15 is unique in the 6-week grid (adjacent-month spill never includes mid-month).
+      // Matched on the leading day number, not the whole accessible name: once the day is
+      // marked, the cell also renders the holiday title, so `exact` stopped matching and the
+      // toggle-off click below waited out the whole test timeout.
+      const day = owner.getByRole("button", { name: /^15\b/ });
       await expect(day).toBeEnabled({ timeout: 30_000 });
       await day.click();
 

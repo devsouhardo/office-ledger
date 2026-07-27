@@ -63,9 +63,13 @@ export default async function proxy(request: NextRequest) {
   // and redirects correctly, and route handlers enforce authorization regardless.
   if (isPrefetchRequest(request)) return response;
 
-  // Shares the cached lookup with the route handlers, so a navigation plus the API
-  // calls it triggers derive this once instead of a dozen times.
-  const loaded = await loadUserRecords(user.id, true);
+  // Deliberately uncached. The middleware is bundled separately from the route handlers,
+  // so it gets its own module instance of the cache -- one that clearUserRecordsCache()
+  // can never reach. A cached read here meant that for up to the TTL after
+  // POST /api/organizations/setup the middleware still saw "no active membership" and
+  // bounced the new owner from /billing back to /setup-office. Same for any role change.
+  // Route handlers keep the cache; this is one extra lookup per navigation, not per call.
+  const loaded = await loadUserRecords(user.id, true, undefined, { skipCache: true });
   if (!loaded.ok) return response;
   const { appUser, membership } = loaded.records;
   const completeProfile = Boolean(appUser?.full_name && appUser?.phone);

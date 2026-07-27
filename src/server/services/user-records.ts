@@ -29,8 +29,14 @@ const MAX_ENTRIES = 5_000;
 
 const cache = new Map<string, { at: number; records: UserRecords }>();
 
+// Bumped on every invalidation. A load that started before a clear finishes holding rows
+// that are already stale, and writing them back would defeat the clear for a whole TTL --
+// which is how an approved member could stay "pending" for 30s after the approval landed.
+let generation = 0;
+
 export function clearUserRecordsCache() {
   cache.clear();
+  generation += 1;
 }
 
 /**
@@ -42,10 +48,14 @@ export async function loadUserRecords(
   authUserId: string,
   includePending: boolean,
   admin: any = createSupabaseAdminClient(),
+  options: { skipCache?: boolean } = {},
 ): Promise<UserRecordsResult> {
   const key = `${authUserId}:${includePending ? "pending" : "active"}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return { ok: true, records: hit.records };
+  const startedAt = generation;
+  if (!options.skipCache) {
+    const hit = cache.get(key);
+    if (hit && Date.now() - hit.at < TTL_MS) return { ok: true, records: hit.records };
+  }
 
   const { data: appUser, error: appUserError } = await admin
     .from("app_users")
@@ -102,9 +112,14 @@ export async function loadUserRecords(
     location: locRes.data,
   };
 
-  // Crude bound so a long-lived process can't grow the map without limit.
-  if (cache.size >= MAX_ENTRIES) cache.clear();
-  cache.set(key, { at: Date.now(), records });
+  // A skipCache caller is one whose module instance clearUserRecordsCache() cannot reach,
+  // so there is nothing to gain from warming an entry only it would ever read. Nor is there
+  // anything to gain from caching rows an invalidation has already overtaken.
+  if (!options.skipCache && generation === startedAt) {
+    // Crude bound so a long-lived process can't grow the map without limit.
+    if (cache.size >= MAX_ENTRIES) cache.clear();
+    cache.set(key, { at: Date.now(), records });
+  }
 
   return { ok: true, records };
 }

@@ -198,14 +198,18 @@ function canManageTarget(context: DomainContext, target: AnyRecord) {
   );
 }
 
-export async function requireContext(options: { allowPending?: boolean } = {}): Promise<any> {
+export async function requireContext(
+  options: { allowPending?: boolean; skipCache?: boolean } = {},
+): Promise<any> {
   try {
     const supabase = await createSupabaseServerClient();
     const user = await getVerifiedAuthUser(supabase);
 
     if (!user) return { ok: false, response: jsonError("Please sign in to continue.", 401) };
 
-    const loaded = await loadUserRecords(user.id, Boolean(options.allowPending));
+    const loaded = await loadUserRecords(user.id, Boolean(options.allowPending), undefined, {
+      skipCache: options.skipCache,
+    });
     if (!loaded.ok) return { ok: false, response: jsonError(loaded.error, 500) };
 
     const { appUser, membership, organization, location } = loaded.records;
@@ -300,8 +304,10 @@ export async function requireOwnerContext() {
   return auth;
 }
 
-export async function getSessionPayload(): Promise<AppSession | null> {
-  const auth = await requireContext({ allowPending: true });
+export async function getSessionPayload(
+  options: { skipCache?: boolean } = {},
+): Promise<AppSession | null> {
+  const auth = await requireContext({ allowPending: true, skipCache: options.skipCache });
   if (!auth.ok) return null;
 
   const { authUser, appUser, membership, isOwner, role } = auth.context;

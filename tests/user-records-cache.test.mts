@@ -138,3 +138,69 @@ test("a query error is reported instead of being cached", async () => {
   await loadUserRecords("auth-1", true, admin);
   assert.ok(admin.calls.length > 1, "a failed load must not be cached");
 });
+
+// A read that starts before a mutation can finish after it. If it writes its own
+// already-stale snapshot into the cache, clearUserRecordsCache() is defeated and the
+// stale record survives for the whole TTL -- e.g. an employee stays "pending" for 30s
+// after their join request was approved.
+function gatedAdmin(rows: Record<string, any>, gate: Promise<void>) {
+  return {
+    from(table: string) {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => chain,
+        order: () => chain,
+        limit: () => chain,
+        maybeSingle: async () => {
+          await gate;
+          return { data: rows[table] ?? null, error: null };
+        },
+      };
+      return chain;
+    },
+  };
+}
+
+test("a read in flight across clearUserRecordsCache() must not repopulate the stale entry", async () => {
+  clearUserRecordsCache();
+
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  const stale = gatedAdmin(
+    {
+      app_users: APP_USER,
+      memberships: { ...MEMBERSHIP, status: "pending" },
+      organizations: { id: "o1" },
+      locations: { id: "l1" },
+    },
+    gate,
+  );
+
+  // Read starts and stalls mid-flight, holding the pre-approval rows.
+  const inFlight = loadUserRecords("auth-1", true, stale);
+
+  // The approval commits and invalidates the cache while that read is still open.
+  clearUserRecordsCache();
+
+  release();
+  await inFlight;
+
+  const fresh = fakeAdmin({
+    app_users: APP_USER,
+    memberships: { ...MEMBERSHIP, status: "active" },
+    organizations: { id: "o1" },
+    locations: { id: "l1" },
+  });
+  const after = await loadUserRecords("auth-1", true, fresh);
+
+  assert.equal(after.ok, true);
+  assert.equal(
+    after.ok && after.records.membership?.status,
+    "active",
+    "the in-flight read must not have re-cached the pre-approval membership",
+  );
+});
