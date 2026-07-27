@@ -562,7 +562,12 @@ export async function notifyMembers(
   },
 ) {
   try {
-    const unique = Array.from(new Set((await membershipIds).filter(Boolean)));
+    // Never notify the actor about their own action — a manager reviewing their
+    // own remote check-in, or assigning themselves a task, does not need telling.
+    const actor = context.membership?.id;
+    const unique = Array.from(
+      new Set((await membershipIds).filter((id) => Boolean(id) && id !== actor)),
+    );
     if (unique.length === 0) return;
 
     const rows = unique.map((recipient) => ({
@@ -1517,6 +1522,26 @@ export async function handleMembershipAction(req: Request, membershipId: string)
       note: normalizedText(body.reviewNote ?? body.note),
     });
     await markSourceNotificationsRead("membership", updated.id);
+    // Tell the member what was decided about them. A rejected/deactivated member is
+    // deliberately skipped: every notification read path goes through
+    // requireActiveContext, which 403s them, so the row would be write-only — their
+    // status is shown on /setup-office instead.
+    if (action === "approve")
+      await notifyMembers(auth.context, [updated.id], {
+        title: "Join request approved",
+        message: `You were approved to join ${auth.context.location?.name ?? "the workspace"}.`,
+        sourceType: "membership",
+        sourceId: updated.id,
+        href: "/employee-dashboard",
+      });
+    else if (["promote", "demote", "grant_owner", "revoke_owner"].includes(action))
+      await notifyMembers(auth.context, [updated.id], {
+        title: "Your access changed",
+        message: `You are now ${updated.is_owner ? "an owner" : updated.role === "manager" ? "a manager" : "an employee"} in this workspace.`,
+        sourceType: "membership",
+        sourceId: updated.id,
+        href: "/my-profile",
+      });
     const users = await getAppUsersById([updated.user_id]);
     return NextResponse.json({
       membership: serializeMembership(updated, users.get(updated.user_id)),
@@ -1606,6 +1631,14 @@ function calculateLateMinutes(location: AnyRecord | null, now = new Date()) {
   const minutes = currentMinutes - startMinutes;
   return minutes > threshold ? minutes : 0;
 }
+
+const ATTENDANCE_REVIEW_OUTCOME: Record<string, string> = {
+  approve_remote: "remote work approved",
+  reject_remote: "remote work rejected",
+  excuse_late: "late arrival excused",
+  keep_late: "kept as late",
+  review_missing_checkout: "missing checkout reviewed",
+};
 
 export async function handleAttendance(req: NextRequest) {
   const auth = await requireActiveContext();
@@ -1940,6 +1973,13 @@ export async function handleAttendance(req: NextRequest) {
             ? "attendance_late"
             : "attendance_missing_checkout";
       await markSourceNotificationsRead(sourceType, data.id);
+      await notifyMembers(auth.context, [data.membership_id], {
+        title: "Attendance reviewed",
+        message: `Your ${data.attendance_date} record was reviewed: ${ATTENDANCE_REVIEW_OUTCOME[body.action] ?? "updated"}.`,
+        sourceType,
+        sourceId: data.id,
+        href: "/attendance",
+      });
       return NextResponse.json({ attendance: serializeAttendance(data) });
     }
 
@@ -2200,6 +2240,18 @@ export async function handleLeaveRequestAction(req: Request, requestId: string) 
       table === "half_day_requests" ? "half_day_request" : "leave_request",
       data.id,
     );
+    await notifyMembers(auth.context, [targetMembershipId], {
+      title: table === "half_day_requests" ? "Half-day request reviewed" : "Leave request reviewed",
+      message:
+        patch.status === "approved"
+          ? "Your request was approved."
+          : patch.status === "rejected"
+            ? `Your request was rejected. ${patch.rejection_note}`
+            : "Your request was cancelled.",
+      sourceType: table === "half_day_requests" ? "half_day_request" : "leave_request",
+      sourceId: data.id,
+      href: "/leave-requests",
+    });
     return NextResponse.json({ leaveRequest: data });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to review request."), 500);
@@ -2319,6 +2371,13 @@ export async function handleTasks(req: NextRequest) {
       targetId: data.id,
       after: data,
     });
+    await notifyMembers(auth.context, [data.assigned_to_membership_id], {
+      title: "New task assigned to you",
+      message: title,
+      sourceType: "task",
+      sourceId: data.id,
+      href: "/taskboard",
+    });
     const members = await getMembershipsForLocation(auth.context.membership?.location_id, [
       "active",
       "deactivated",
@@ -2419,6 +2478,14 @@ export async function handleTaskById(req: Request, taskId: string) {
       before: original,
       after: data,
     });
+    if (data.assigned_to_membership_id !== original.assigned_to_membership_id)
+      await notifyMembers(auth.context, [data.assigned_to_membership_id], {
+        title: "A task was reassigned to you",
+        message: data.title,
+        sourceType: "task",
+        sourceId: data.id,
+        href: "/taskboard",
+      });
     const members = await getMembershipsForLocation(auth.context.membership?.location_id, [
       "active",
       "deactivated",
@@ -2901,6 +2968,14 @@ export async function handleComplaints(req: Request) {
         after: data,
       });
       await markSourceNotificationsRead("complaint", data.id);
+      await notifyMembers(auth.context, [data.created_by_membership_id], {
+        title:
+          status === "resolved" ? "Your complaint was resolved" : "Your complaint is in review",
+        message: data.resolution_note || data.title || "A manager updated your complaint.",
+        sourceType: "complaint",
+        sourceId: data.id,
+        href: "/complaints",
+      });
       return NextResponse.json({ complaint: serializeComplaint(data) });
     }
 
@@ -3219,6 +3294,13 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
       after: data,
     });
     await markSourceNotificationsRead("holiday_change_request", data.id);
+    await notifyMembers(auth.context, [data.requested_by_membership_id], {
+      title: `Holiday request ${decision}`,
+      message: `Your request to ${request.action} "${request.requested_title ?? "a holiday"}" was ${decision}.`,
+      sourceType: "holiday_change_request",
+      sourceId: data.id,
+      href: "/calendar",
+    });
     return NextResponse.json({ holidayRequest: serializeHolidayRequest(data) });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to review holiday request."), 500);
@@ -4353,6 +4435,14 @@ export async function handlePerformanceCorrection(req: NextRequest) {
         after_payload: afterPayload,
         reason,
       });
+
+    await notifyMembers(auth.context, [membershipId], {
+      title: "Your attendance record was corrected",
+      message: `An owner filed an official correction for ${correctionDate}: ${reason}`,
+      sourceType: "attendance_correction",
+      sourceId: correction.id,
+      href: "/attendance",
+    });
 
     const { data: updatedRows } = await db().rpc("get_member_day_status", {
       p_location_id: sourceRow.location_id,
