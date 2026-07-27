@@ -5,11 +5,8 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Office Ledger",
   description: "Modern multi-office operations, people, and workspace management.",
-  icons: {
-    icon: "/office-ledger-icon-v2.png?v=20260603",
-    shortcut: "/office-ledger-icon-v2.png?v=20260603",
-    apple: "/office-ledger-icon-v2.png?v=20260603",
-  },
+  // ponytail: icons come from the app/ file conventions (favicon.ico, icon.png,
+  // apple-icon.png) — an `icons` entry here would override and un-hash them.
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
