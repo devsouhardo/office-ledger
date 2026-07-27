@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { after, type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows";
+import { generateInviteCode } from "@/server/services/supabase-domain";
 import { cleanupAuthUsers } from "./purge-auth-cleanup";
 import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron";
 import { purgePlatformStatusError } from "./purge-organization-rules";
@@ -763,15 +764,6 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
       500,
     );
   }
-}
-
-const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-function generateInviteCode() {
-  return Array.from(
-    { length: 6 },
-    () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)],
-  ).join("");
 }
 
 async function uniqueInviteCode() {

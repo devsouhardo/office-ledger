@@ -11,6 +11,7 @@ import {
   type getOfficeNetworkStatus,
   logCheckInAttempt,
 } from "@/server/services/office-network";
+import { hitRateLimit } from "@/server/services/rate-limit";
 import { maskIp, resolveRequestIp } from "@/server/services/request-ip";
 import { clearUserRecordsCache, loadUserRecords } from "@/server/services/user-records";
 
@@ -33,6 +34,11 @@ const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 const SIGNUP_OTP_EXPIRES_MINUTES = 3;
 const SIGNUP_OTP_RESEND_SECONDS = 60;
+// Invite lookups are the only routes a logged-in stranger can aim at another tenant, so cap
+// how fast one account (or one address) can walk the code space.
+const INVITE_LOOKUP_WINDOW_MS = 60_000;
+const INVITE_LOOKUP_PER_USER = 10;
+const INVITE_LOOKUP_PER_IP = 30;
 
 type RequestLike = Request | NextRequest;
 
@@ -141,10 +147,11 @@ function isUniqueConstraintError(error: unknown, constraint?: string) {
 }
 
 export function generateInviteCode() {
-  return Array.from(
-    { length: 6 },
-    () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)],
-  ).join("");
+  // randomInt, not Math.random: an invite code is a bearer credential for joining a
+  // workspace, and Math.random's state is recoverable from a handful of prior outputs.
+  return Array.from({ length: 6 }, () => INVITE_ALPHABET[randomInt(INVITE_ALPHABET.length)]).join(
+    "",
+  );
 }
 
 function numberValue(value: unknown, fallback = 0) {
@@ -390,6 +397,28 @@ export function sanitizeScheduledBreaks(value: unknown): AnyRecord[] {
       end: normalizedText(s.end),
       category: normalizedText(s.category),
     }));
+}
+
+/**
+ * Throttles the invite preview/join routes. Keyed by account first -- that is the identity an
+ * attacker cannot cheaply rotate -- and additionally by source address when one is resolvable.
+ * Returns a 429 response, or null when the caller is under the limit.
+ */
+function throttleInviteLookup(req: NextRequest, action: string, callerId: string) {
+  const keys = [`invite:${action}:user:${callerId}`];
+  const { ip, usable } = resolveRequestIp(req);
+  if (usable && ip) keys.push(`invite:${action}:ip:${ip}`);
+
+  for (const [index, key] of keys.entries()) {
+    const limit = index === 0 ? INVITE_LOOKUP_PER_USER : INVITE_LOOKUP_PER_IP;
+    const { allowed, retryAfterSeconds } = hitRateLimit(key, limit, INVITE_LOOKUP_WINDOW_MS);
+    if (!allowed)
+      return jsonError(
+        `Too many invite code attempts. Try again in ${retryAfterSeconds} seconds.`,
+        429,
+      );
+  }
+  return null;
 }
 
 export function serializeLocation(location: AnyRecord | null, organization?: AnyRecord | null) {
@@ -1181,9 +1210,11 @@ export async function handleRefreshInviteCode() {
   }
 }
 
-export async function handleJoinPreview(req: Request) {
+export async function handleJoinPreview(req: NextRequest) {
   const auth = await requireContext({ allowPending: true });
   if (!auth.ok) return auth.response;
+  const throttled = throttleInviteLookup(req, "preview", auth.context.authUser.id);
+  if (throttled) return throttled;
 
   try {
     const body = await req.json();
@@ -1206,10 +1237,11 @@ export async function handleJoinPreview(req: Request) {
     if (!organization) return jsonError("Organization not found.", 404);
 
     return NextResponse.json({
+      // No address: confirming the workspace by name is enough to decide whether to join,
+      // and this route is reachable by any signed-in account with no membership.
       preview: {
         organizationName: organization.name,
         workspaceName: location.name,
-        address: location.address ?? "",
       },
     });
   } catch (error) {
@@ -1217,11 +1249,13 @@ export async function handleJoinPreview(req: Request) {
   }
 }
 
-export async function handleJoinWorkspace(req: Request) {
+export async function handleJoinWorkspace(req: NextRequest) {
   const auth = await requireContext({ allowPending: true });
   if (!auth.ok) return auth.response;
   if (!auth.context.appUser?.id || !auth.context.appUser?.full_name || !auth.context.appUser?.phone)
     return jsonError("Complete your profile before requesting workspace access.", 403);
+  const throttled = throttleInviteLookup(req, "join", auth.context.authUser.id);
+  if (throttled) return throttled;
 
   try {
     const body = await req.json();
