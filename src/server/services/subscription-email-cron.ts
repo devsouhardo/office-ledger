@@ -11,7 +11,9 @@ import {
 
 type AnyRecord = Record<string, any>;
 
-function db() {
+export type SubscriptionCronAdminClient = { from: (table: string) => any };
+
+function defaultAdmin(): SubscriptionCronAdminClient {
   return createSupabaseAdminClient() as any;
 }
 
@@ -28,15 +30,19 @@ function cronAuthorized(req: NextRequest) {
     : { ok: false as const, status: 401, error: "Unauthorized cron request." };
 }
 
-async function logEmailCronIssue(input: {
-  organizationId?: string | null;
-  subscriptionId?: string | null;
-  eventType: string;
-  error: unknown;
-}) {
-  await db()
-    .from("payment_events")
-    .insert({
+// ponytail: best-effort audit log — a failure here must never abort the cron run,
+// so callers already catch around it; wrapping here as defense-in-depth.
+async function logEmailCronIssue(
+  admin: SubscriptionCronAdminClient,
+  input: {
+    organizationId?: string | null;
+    subscriptionId?: string | null;
+    eventType: string;
+    error: unknown;
+  },
+) {
+  try {
+    await admin.from("payment_events").insert({
       organization_id: input.organizationId ?? null,
       transaction_id: null,
       event_type: `email.${input.eventType}_failed`,
@@ -45,6 +51,9 @@ async function logEmailCronIssue(input: {
         error: input.error instanceof Error ? input.error.message : "Subscription email failed.",
       },
     });
+  } catch {
+    // swallow — audit log failure must not kill the cron loop
+  }
 }
 
 async function sendLifecycleEmail(input: {
@@ -74,7 +83,12 @@ async function sendLifecycleEmail(input: {
   });
 }
 
-async function suspendExpiredOrganization(organization: AnyRecord, subscription: AnyRecord) {
+async function suspendExpiredOrganization(
+  admin: SubscriptionCronAdminClient,
+  organization: AnyRecord,
+  subscription: AnyRecord,
+  plansById: Map<string, AnyRecord>,
+) {
   if (
     organization.platform_status === "suspended" ||
     organization.platform_status === "purging" ||
@@ -82,8 +96,15 @@ async function suspendExpiredOrganization(organization: AnyRecord, subscription:
   ) {
     return false;
   }
+
+  // Close the narrow TOCTOU between the caller's first fresh re-read and this write:
+  // a payment can renew current_period_end while platform_status is still "active".
+  // Re-verify immediately before mutating; if no longer past grace, skip.
+  const stillShutdown = await freshShutdownSubscriptionOrNull(admin, subscription, plansById);
+  if (!stillShutdown) return false;
+
   const now = new Date().toISOString();
-  const { error } = await db()
+  const { data: updatedRows, error } = await admin
     .from("organizations")
     .update({
       platform_status: "suspended",
@@ -92,29 +113,76 @@ async function suspendExpiredOrganization(organization: AnyRecord, subscription:
       suspension_reason: "Subscription grace period expired.",
       updated_at: now,
     })
-    .eq("id", organization.id);
+    .eq("id", organization.id)
+    // Guard against concurrent activation: if a payment callback cleared
+    // platform_status back to "active" between our stale snapshot read and
+    // this write, the .eq ensures we don't overwrite it.  (issue #138)
+    .eq("platform_status", "active")
+    // PostgREST returns error:null for 0-row updates — require a matched row
+    // before treating this as a successful suspension.
+    .select("id");
 
   if (error) throw new Error(error.message);
+  if (!updatedRows?.length) return false;
 
-  await db()
-    .from("payment_events")
-    .insert({
-      organization_id: organization.id,
-      transaction_id: subscription.latest_transaction_id ?? null,
-      event_type: "subscription.grace_expired_suspended",
-      payload: {
-        subscriptionId: subscription.id,
-        currentPeriodEnd: subscription.current_period_end,
-      },
-    });
+  await admin.from("payment_events").insert({
+    organization_id: organization.id,
+    transaction_id: stillShutdown.latest_transaction_id ?? null,
+    event_type: "subscription.grace_expired_suspended",
+    payload: {
+      subscriptionId: stillShutdown.id,
+      currentPeriodEnd: stillShutdown.current_period_end,
+    },
+  });
   return true;
 }
 
-export async function handleSubscriptionEmailCron(req: NextRequest) {
+/**
+ * Defense at the mutation point (issue #138 fix 5.1): the subscription in `subs` is a
+ * point-in-time snapshot taken at the top of the cron run. A payment callback can renew
+ * the subscription in the (seconds-to-minutes) window between that snapshot and the
+ * moment this loop iteration reaches it. Re-read the row fresh and recompute lifecycle
+ * events with the current wall clock immediately before suspending; if the subscription
+ * no longer shows `subscription_shutdown`, it was renewed since the snapshot — skip.
+ * Returns the fresh subscription row to suspend with, or null when suspension should
+ * be skipped (renewed, or the row disappeared between reads — safer to not suspend).
+ */
+async function freshShutdownSubscriptionOrNull(
+  admin: SubscriptionCronAdminClient,
+  subscription: AnyRecord,
+  plansById: Map<string, AnyRecord>,
+): Promise<AnyRecord | null> {
+  const { data: freshSub, error } = await admin
+    .from("organization_subscriptions")
+    .select("*")
+    .eq("id", subscription.id)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!freshSub) return null;
+
+  const freshPlan = freshSub.plan_id ? (plansById.get(freshSub.plan_id) ?? null) : null;
+  const freshEvents = subscriptionLifecycleEvents(
+    {
+      id: String(freshSub.id),
+      status: String(freshSub.status),
+      current_period_end: freshSub.current_period_end ?? null,
+      grace_period_seconds: freshPlan?.grace_period_seconds ?? null,
+      reminder_before_seconds: freshPlan?.reminder_before_seconds ?? null,
+    },
+    new Date(),
+  );
+
+  return freshEvents.includes("subscription_shutdown") ? freshSub : null;
+}
+
+export async function handleSubscriptionEmailCron(
+  req: NextRequest,
+  admin: SubscriptionCronAdminClient = defaultAdmin(),
+) {
   const authorized = cronAuthorized(req);
   if (!authorized.ok) return jsonError(authorized.error, authorized.status);
 
-  const now = new Date();
   const summary = {
     scanned: 0,
     sent: 0,
@@ -124,7 +192,7 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
   };
 
   try {
-    const { data: subscriptions, error } = await db()
+    const { data: subscriptions, error } = await admin
       .from("organization_subscriptions")
       .select("*")
       .eq("status", "active")
@@ -138,7 +206,7 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
     const planIds = [...new Set(subs.map((s) => s.plan_id).filter(Boolean))];
     const plansById = new Map<string, AnyRecord>();
     if (planIds.length) {
-      const { data, error: planError } = await db()
+      const { data, error: planError } = await admin
         .from("billing_plans")
         .select("*")
         .in("id", planIds);
@@ -149,7 +217,7 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
     const orgIds = [...new Set(subs.map((s) => s.organization_id).filter(Boolean))];
     const orgsById = new Map<string, AnyRecord>();
     if (orgIds.length) {
-      const { data, error: orgError } = await db()
+      const { data, error: orgError } = await admin
         .from("organizations")
         .select("*")
         .in("id", orgIds);
@@ -163,7 +231,7 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
     ];
     const ownersById = new Map<string, AnyRecord>();
     if (ownerIds.length) {
-      const { data, error: ownerError } = await db()
+      const { data, error: ownerError } = await admin
         .from("app_users")
         .select("*")
         .in("id", ownerIds);
@@ -174,6 +242,8 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
     for (const subscription of subs) {
       summary.scanned += 1;
       const plan = subscription.plan_id ? (plansById.get(subscription.plan_id) ?? null) : null;
+      // Fix 5.4: use a fresh wall clock per iteration instead of a frozen startup `now`
+      // — reduces time-drift over a long-running loop of many subscriptions.
       const events = subscriptionLifecycleEvents(
         {
           id: String(subscription.id),
@@ -182,7 +252,7 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
           grace_period_seconds: plan?.grace_period_seconds ?? null,
           reminder_before_seconds: plan?.reminder_before_seconds ?? null,
         },
-        now,
+        new Date(),
       );
       if (events.length === 0) continue;
 
@@ -211,7 +281,7 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
           else summary.skipped += 1;
         } catch (emailError) {
           summary.failed += 1;
-          await logEmailCronIssue({
+          await logEmailCronIssue(admin, {
             organizationId: organization.id,
             subscriptionId: subscription.id,
             eventType,
@@ -221,11 +291,22 @@ export async function handleSubscriptionEmailCron(req: NextRequest) {
 
         if (eventType === "subscription_shutdown") {
           try {
-            const suspended = await suspendExpiredOrganization(organization, subscription);
+            // Fix 5.1: re-verify against a fresh DB read before suspending. Closes the
+            // TOCTOU window where a payment callback renewed the subscription after the
+            // snapshot at the top of this run but before this iteration was reached.
+            const freshSub = await freshShutdownSubscriptionOrNull(admin, subscription, plansById);
+            if (!freshSub) continue;
+
+            const suspended = await suspendExpiredOrganization(
+              admin,
+              organization,
+              freshSub,
+              plansById,
+            );
             if (suspended) summary.suspended += 1;
           } catch (suspensionError) {
             summary.failed += 1;
-            await logEmailCronIssue({
+            await logEmailCronIssue(admin, {
               organizationId: organization.id,
               subscriptionId: subscription.id,
               eventType: "subscription_shutdown_suspend",

@@ -10,6 +10,8 @@ import { verifyIpnSignature } from "@/server/services/sslcommerz-signature";
 
 type AnyRecord = Record<string, any>;
 
+export type BillingAdminClient = { from: (table: string) => any };
+
 // Falls back to the real monthly plan, never the 5-minute test plan, so a fresh prod deploy
 // with DEFAULT_BILLING_PLAN_CODE unset can't subscribe a customer to a test plan.
 const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_monthly";
@@ -251,9 +253,12 @@ async function getPlanByCode(planCode: unknown) {
   return data;
 }
 
-async function planForSubscription(subscription?: AnyRecord | null) {
+async function planForSubscription(
+  subscription?: AnyRecord | null,
+  admin: BillingAdminClient = db(),
+) {
   if (!subscription?.plan_id) return null;
-  const { data, error } = await db()
+  const { data, error } = await admin
     .from("billing_plans")
     .select("*")
     .eq("id", subscription.plan_id)
@@ -292,8 +297,11 @@ export async function isOrganizationBillingActive(
   return subscriptionAccess(subscription, new Date(), plan).isActive;
 }
 
-async function getOrganizationSubscription(organizationId: string) {
-  const { data, error } = await db()
+async function getOrganizationSubscription(
+  organizationId: string,
+  admin: BillingAdminClient = db(),
+) {
+  const { data, error } = await admin
     .from("organization_subscriptions")
     .select("*")
     .eq("organization_id", organizationId)
@@ -430,10 +438,20 @@ async function validateWithSslcommerz(valId: string) {
   return data as AnyRecord;
 }
 
-async function activateSubscription(transaction: AnyRecord, plan: AnyRecord) {
+/**
+ * Activates (or renews) an organization's subscription after a validated payment.
+ * Exported (and admin-injectable) so tests can exercise it directly without going
+ * through the full SSLCommerz network + signature-verification flow in
+ * `finalizeValidatedPayment`.
+ */
+export async function activateSubscription(
+  transaction: AnyRecord,
+  plan: AnyRecord,
+  admin: BillingAdminClient = db(),
+) {
   const now = new Date();
-  const currentSubscription = await getOrganizationSubscription(transaction.organization_id);
-  const currentPlan = await planForSubscription(currentSubscription);
+  const currentSubscription = await getOrganizationSubscription(transaction.organization_id, admin);
+  const currentPlan = await planForSubscription(currentSubscription, admin);
   const currentAccess = subscriptionAccess(currentSubscription, now, currentPlan);
   const currentPeriodEndTime = currentSubscription?.current_period_end
     ? new Date(currentSubscription.current_period_end).getTime()
@@ -456,13 +474,33 @@ async function activateSubscription(transaction: AnyRecord, plan: AnyRecord) {
     updated_at: now.toISOString(),
   };
 
-  const { data: subscription, error } = await db()
+  const { data: subscription, error } = await admin
     .from("organization_subscriptions")
     .upsert(payload, { onConflict: "organization_id" })
     .select("*")
     .single();
 
   if (error) throw new Error(error.message);
+
+  // Fix 5.2 (issue #138): a wrongful suspension — by the cron's TOCTOU race, or a
+  // manual superadmin action — must not survive a successful payment. isOrganizationBillingActive
+  // short-circuits on platform_status === "suspended" before ever checking the subscription,
+  // so without this the customer stays permanently locked out despite a valid payment. Guarded
+  // by .eq("platform_status", "suspended") so purging/deleted orgs are never touched here.
+  const { error: reactivateError } = await admin
+    .from("organizations")
+    .update({
+      platform_status: "active",
+      suspended_at: null,
+      suspended_by_user_id: null,
+      suspension_reason: null,
+      updated_at: now.toISOString(),
+    })
+    .eq("id", transaction.organization_id)
+    .eq("platform_status", "suspended");
+
+  if (reactivateError) throw new Error(reactivateError.message);
+
   return {
     subscription,
     wasCancelled: currentSubscription?.status === "cancelled",
