@@ -19,6 +19,8 @@ export type ResolvedRequestIp = {
   message: string;
 };
 
+// Collected only so the owner's office-network diagnostics panel can show what
+// arrived. Never used to pick the client IP — see resolveRequestIp.
 const IP_HEADERS = [
   "x-vercel-forwarded-for",
   "x-forwarded-for",
@@ -28,6 +30,16 @@ const IP_HEADERS = [
   "x-real-ip",
   "forwarded",
 ] as const;
+
+// How many reverse proxies of ours sit in front of the app. Each one appends the
+// address it saw to X-Forwarded-For, so with N trusted hops the client is the Nth
+// entry from the right; everything further left was supplied by the client.
+// Default 1 = a single ingress (the Dokploy/Traefik target). Set to 2 if you put
+// something like Cloudflare in front of it.
+function trustedProxyHops() {
+  const configured = Number(process.env.TRUSTED_PROXY_HOPS);
+  return Number.isInteger(configured) && configured > 0 ? configured : 1;
+}
 
 function cleanIpToken(value: string) {
   let token = value.trim();
@@ -153,6 +165,39 @@ export function ipToSingleHostCidr(ip: string) {
   return null;
 }
 
+/**
+ * The client address that a forged header cannot change.
+ *
+ * This value decides the office-network geofence, so it is taken from exactly one
+ * source that our own infrastructure writes:
+ *
+ * - Vercel stamps `x-vercel-forwarded-for` at the edge, after discarding any copy
+ *   the client sent, so its first entry is the real peer.
+ * - Self-hosted (Dokploy/Traefik), the rightmost entries of `x-forwarded-for` are
+ *   appended by our own proxies; `TRUSTED_PROXY_HOPS` says how many.
+ *
+ * Everything else a client can set — `cf-connecting-ip`, `true-client-ip`,
+ * `x-client-ip`, `x-real-ip`, `forwarded`, and the left-hand part of
+ * `x-forwarded-for` — is attacker input on at least one of those targets and is
+ * never selected. A chain shorter than the configured hop count fails closed
+ * rather than falling back to a forgeable entry.
+ */
+function trustedClientIp(req: NextRequest): { ip: string | null; source: string | null } {
+  const vercel = req.headers.get("x-vercel-forwarded-for");
+  if (vercel) {
+    const chain = headerIps("x-vercel-forwarded-for", vercel);
+    return { ip: chain[0] ?? null, source: "x-vercel-forwarded-for" };
+  }
+
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (!forwarded) return { ip: null, source: null };
+
+  const chain = headerIps("x-forwarded-for", forwarded);
+  const hops = trustedProxyHops();
+  if (chain.length < hops) return { ip: null, source: "x-forwarded-for" };
+  return { ip: chain[chain.length - hops] ?? null, source: "x-forwarded-for" };
+}
+
 export function resolveRequestIp(req: NextRequest): ResolvedRequestIp {
   const candidates: IpCandidate[] = [];
 
@@ -165,37 +210,31 @@ export function resolveRequestIp(req: NextRequest): ResolvedRequestIp {
     }
   }
 
-  const publicCandidate = candidates.find((candidate) => candidate.usable);
-  if (publicCandidate) {
+  const { ip, source } = trustedClientIp(req);
+  if (!ip) {
     return {
-      ip: publicCandidate.ip,
-      source: publicCandidate.header,
-      kind: publicCandidate.kind,
-      usable: true,
-      candidates,
-      message: "Public client IP detected.",
-    };
-  }
-
-  const firstCandidate = candidates[0];
-  if (firstCandidate) {
-    return {
-      ip: firstCandidate.ip,
-      source: firstCandidate.header,
-      kind: firstCandidate.kind,
+      ip: null,
+      source,
+      kind: "missing",
       usable: false,
       candidates,
-      message: "Only a local, private, proxy, or reserved IP was detected.",
+      message: source
+        ? "The forwarded-for chain is shorter than this deployment's trusted proxy count. Check TRUSTED_PROXY_HOPS."
+        : "No forwarded client IP was detected.",
     };
   }
 
+  const kind = classifyIp(ip);
   return {
-    ip: null,
-    source: null,
-    kind: "missing",
-    usable: false,
+    ip,
+    source,
+    kind,
+    usable: kind === "public",
     candidates,
-    message: "No forwarded client IP was detected.",
+    message:
+      kind === "public"
+        ? "Public client IP detected."
+        : "Only a local, private, proxy, or reserved IP was detected.",
   };
 }
 

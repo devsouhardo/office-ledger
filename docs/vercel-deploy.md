@@ -48,3 +48,24 @@ Supabase Vault (`cron_secret`).
   Vercel as the primary host.
 - Middleware (`src/proxy.ts`), `runtime = "nodejs"` API routes, and `next/image` all work on Vercel's
   default (Fluid) compute — no changes needed.
+
+## Client IP / office-network geofence (`TRUSTED_PROXY_HOPS`)
+
+The office-network geofence decides "is this request on the office WiFi" from the client IP, so
+that IP must come from a header **our own infrastructure writes** — never one a browser can set.
+
+- **On Vercel**: `x-vercel-forwarded-for` is stamped at the edge after any client-sent copy is
+  discarded. Nothing to configure.
+- **Self-hosted (Dokploy/Traefik)**: the rightmost entries of `X-Forwarded-For` are the ones our
+  proxies appended. `TRUSTED_PROXY_HOPS` says how many proxies sit in front of the app, and the
+  client IP is taken as the Nth entry from the right.
+  - `1` (default) — a single ingress, i.e. the current Dokploy/Traefik setup.
+  - `2` — one more proxy in front of it (Cloudflare, a load balancer, …).
+
+Set it too high and the app **fails closed**: office check-in is refused with "the forwarded-for
+chain is shorter than this deployment's trusted proxy count" rather than trusting a forgeable hop.
+Set it too low and an employee can spoof the office IP from home, so err high, not low.
+
+`cf-connecting-ip`, `true-client-ip`, `x-client-ip`, `x-real-ip` and `Forwarded` are still shown in
+the owner's office-network diagnostics panel, but are never used to pick the IP — none of them is
+authenticated on either target.

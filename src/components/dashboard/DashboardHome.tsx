@@ -1136,7 +1136,11 @@ export default function DashboardHome() {
       const existing = snapshot.attendance.find(
         (r) => r.date === today && r.userId === currentUserId,
       );
-      if (existing) throw new Error("Already checked in today.");
+      // A rejected remote day is re-checkable on site — the server converts the row.
+      // Blocking here would keep the day locked as absent regardless.
+      const rejectedRemote = existing?.remoteApprovalStatus === "rejected";
+      if (existing && !(rejectedRemote && status !== "remote"))
+        throw new Error("Already checked in today.");
       const response = await fetch("/api/attendance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

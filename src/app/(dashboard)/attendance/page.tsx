@@ -179,6 +179,33 @@ export default function AttendancePage() {
     }
   };
 
+  const handleCheckOut = async (attendanceId: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/attendance", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attendanceId, action: "checkout" }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error || "Failed to check out.");
+        return;
+      }
+      setSnapshot((current) => ({
+        ...current,
+        attendance: current.attendance.map((r) =>
+          r.id === attendanceId ? (data.attendance as AttendanceRecord) : r,
+        ),
+      }));
+    } catch {
+      setError("Failed to check out.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleReview = async (
     attendanceId: string,
     action:
@@ -279,6 +306,8 @@ export default function AttendancePage() {
   const lateCount = todayRecords.filter((r) => r.status === "late").length;
   const remoteCount = todayRecords.filter((r) => r.status === "remote").length;
   const checkedOutCount = todayRecords.filter((r) => Boolean(r.checkOut)).length;
+  // A rejected remote day is re-checkable on site — the server rewrites the row.
+  const rejectedRemoteToday = myTodayRecord?.remoteApprovalStatus === "rejected";
   const officeCheckInDisabled =
     busy || networkLoading || networkStatus?.officeCheckInAvailable !== true;
   const remoteCheckInDisabled =
@@ -377,7 +406,14 @@ export default function AttendancePage() {
           description="Choose Office or Remote. The system decides whether the check-in is on time or late."
         >
           {myTodayRecord ? (
-            <div className="rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] p-4 space-y-2">
+            <div
+              className={cn(
+                "rounded-lg border p-4 space-y-3",
+                rejectedRemoteToday
+                  ? "border-[var(--color-danger-border)] bg-[var(--color-danger-muted)]"
+                  : "border-[var(--color-success-border)] bg-[var(--color-success-muted)]",
+              )}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge
                   label={STATUS_LABEL[myTodayRecord.status] ?? myTodayRecord.status}
@@ -385,6 +421,9 @@ export default function AttendancePage() {
                 />
                 <p className="text-sm text-[var(--color-success-text)]">
                   Checked in at {formatTime(myTodayRecord.checkIn)}
+                  {myTodayRecord.checkOut
+                    ? ` · Checked out at ${formatTime(myTodayRecord.checkOut)}`
+                    : null}
                 </p>
               </div>
               {myTodayRecord.remoteApprovalStatus === "pending" && (
@@ -392,6 +431,33 @@ export default function AttendancePage() {
                   Remote check-in is waiting for manager approval.
                 </p>
               )}
+              {rejectedRemoteToday ? (
+                <>
+                  <p className="text-sm text-[var(--color-danger-text)]">
+                    Your remote check-in was rejected, so today does not count as worked. Check in
+                    from the office to replace it.
+                  </p>
+                  <Button
+                    className="h-10"
+                    disabled={officeCheckInDisabled}
+                    onClick={() => void handleCheckIn("office")}
+                  >
+                    <Building2 className="h-4 w-4" />
+                    Check in Office
+                  </Button>
+                </>
+              ) : myTodayRecord.checkOut ? null : (
+                <Button
+                  variant="outline"
+                  className="h-10"
+                  disabled={busy}
+                  onClick={() => void handleCheckOut(myTodayRecord.id)}
+                >
+                  <LogOut className="h-4 w-4" />
+                  {busy ? "Checking out..." : "Check out"}
+                </Button>
+              )}
+              {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
             </div>
           ) : (
             <div className="space-y-4">

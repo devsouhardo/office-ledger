@@ -1698,7 +1698,15 @@ export async function handleAttendance(req: NextRequest) {
 
       const { data: existing, error: existingError } = await existingQuery.maybeSingle();
       if (existingError) throw new Error(existingError.message);
-      if (existing) {
+      // A rejected remote check-in is not a finished day — rejection means "don't work
+      // remote, come in", so an office check-in has to be able to replace it. Without
+      // this the day is locked as absent even after the employee shows up on site.
+      const convertingRejectedRemote =
+        Boolean(existing) &&
+        checkInMode === "office" &&
+        existing.check_in_mode === "remote" &&
+        existing.remote_approval_status === "rejected";
+      if (existing && !convertingRejectedRemote) {
         return NextResponse.json({
           attendance: serializeAttendance(existing, auth.context.appUser, auth.context.membership),
           alreadyCheckedIn: true,
@@ -1797,11 +1805,17 @@ export async function handleAttendance(req: NextRequest) {
       const remoteNeedsApproval =
         checkInMode === "remote" && auth.context.location?.require_remote_approval !== false;
       const lateNeedsReview = lateByMinutes > 0;
+      // "not_checked" rather than a made-up "protection_disabled": the column's CHECK
+      // constraint (202606100001_office_network_checkin_vercel.sql) only accepts
+      // not_checked / approved_office_network / not_approved_office_network /
+      // remote_allowed / remote_blocked / owner_exempt, so the old value made every
+      // office check-in 500 whenever office-network protection was turned off. The
+      // human explanation is already carried by network_verification_message.
       const networkVerificationStatus =
         checkInMode === "office"
           ? officeNetworkStatus?.officeNetworkCheckinEnabled
             ? "approved_office_network"
-            : "protection_disabled"
+            : "not_checked"
           : "remote_allowed";
       const networkVerificationMessage =
         checkInMode === "office"
@@ -1830,6 +1844,33 @@ export async function handleAttendance(req: NextRequest) {
         network_verification_message: networkVerificationMessage,
         check_in_user_agent: req.headers.get("user-agent"),
       };
+
+      if (convertingRejectedRemote) {
+        // Rewrite the rejected remote row as today's office check-in. `row` already
+        // clears the remote reason/approval fields; the reviewer's verdict metadata
+        // and any stale checkout have to go too, or the day still resolves as
+        // remote_rejected. The status filter is a CAS guard so a manager approving
+        // the remote day in the same instant is not silently overwritten.
+        const { data: converted, error: convertError } = await admin
+          .from("attendance_records")
+          .update({
+            ...row,
+            remote_reviewed_by_membership_id: null,
+            remote_reviewed_at: null,
+            remote_rejection_note: null,
+            check_out_at: null,
+          })
+          .eq("id", existing.id)
+          .eq("remote_approval_status", "rejected")
+          .select("*")
+          .maybeSingle();
+        if (convertError) throw new Error(convertError.message);
+        if (!converted)
+          return jsonError("This record was just updated by a manager. Reload and try again.", 409);
+        return NextResponse.json({
+          attendance: serializeAttendance(converted, auth.context.appUser, auth.context.membership),
+        });
+      }
 
       const { data, error } = await admin
         .from("attendance_records")
@@ -1904,6 +1945,16 @@ export async function handleAttendance(req: NextRequest) {
       if (body.action === "checkout" || !body.action) {
         if (original.membership_id !== auth.context.membership?.id)
           return jsonError("You can only check out your own attendance.", 403);
+        // Idempotent: a double-tap on the new Check out button must not push the
+        // recorded checkout time later and silently lengthen the day.
+        if (original.check_out_at)
+          return NextResponse.json({
+            attendance: serializeAttendance(
+              original,
+              auth.context.appUser,
+              auth.context.membership,
+            ),
+          });
         const { data, error } = await admin
           .from("attendance_records")
           .update({

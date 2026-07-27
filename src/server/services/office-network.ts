@@ -378,7 +378,7 @@ export async function createOfficeNetwork(
     const resolved = resolveRequestIp(req);
     if (!resolved.ip || !resolved.usable) {
       return jsonError(
-        "The backend cannot see a public office IP for this request. Deploy to Vercel, connect to the physical office WiFi, then try again.",
+        "The backend cannot see a public office IP for this request. Connect to the physical office WiFi and try again; if that does not help, the deployment's TRUSTED_PROXY_HOPS may not match the reverse proxies in front of the app.",
         400,
       );
     }
