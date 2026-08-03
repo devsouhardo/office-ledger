@@ -537,6 +537,395 @@ export async function handleSuperadminOrganizationDetail(
   }
 }
 
+const MEMBERSHIP_STATUSES = new Set(["pending", "active", "rejected", "deactivated"]);
+const BLOOD_GROUPS = new Set(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
+const MEMBERSHIP_SELECT_COLUMNS =
+  "id, user_id, organization_id, location_id, employee_id, role, status, is_owner, department, designation, joining_date, address, blood_group, created_at, approved_at, deactivated_at";
+
+function normalizeBloodGroup(value: unknown) {
+  const group = normalizedText(value).toUpperCase();
+  if (!group) return "";
+  return BLOOD_GROUPS.has(group) ? group : null;
+}
+
+function isUniqueConstraintError(error: unknown) {
+  const record = error as AnyRecord | null;
+  const message = typeof record?.message === "string" ? record.message : "";
+  return (
+    record?.code === "23505" || message.includes("duplicate key value violates unique constraint")
+  );
+}
+
+function serializeSuperadminMember(
+  row: AnyRecord,
+  user?: AnyRecord | null,
+  location?: AnyRecord | null,
+) {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    name: user?.full_name ?? "Workspace user",
+    email: user?.email ?? "",
+    phone: user?.phone ?? "",
+    employeeId: row.employee_id ?? "",
+    role: row.role,
+    status: row.status,
+    isOwner: Boolean(row.is_owner),
+    department: row.department ?? "",
+    designation: row.designation ?? "",
+    joiningDate: row.joining_date ?? null,
+    address: row.address ?? "",
+    bloodGroup: row.blood_group ?? "",
+    locationId: row.location_id ?? null,
+    locationName: location?.name ?? "",
+    createdAt: row.created_at,
+    approvedAt: row.approved_at ?? null,
+    deactivatedAt: row.deactivated_at ?? null,
+  };
+}
+
+async function loadSuperadminMemberDetail(organizationId: string, membershipId: string) {
+  const { data: membership, error: membershipError } = await db()
+    .from("memberships")
+    .select(MEMBERSHIP_SELECT_COLUMNS)
+    .eq("id", membershipId)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+  if (membershipError) throw new Error(membershipError.message);
+  if (!membership) return null;
+
+  const [{ data: user, error: userError }, { data: location, error: locationError }] =
+    await Promise.all([
+      membership.user_id
+        ? db()
+            .from("app_users")
+            .select("id, full_name, email, phone")
+            .eq("id", membership.user_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      membership.location_id
+        ? db()
+            .from("locations")
+            .select("id, name")
+            .eq("id", membership.location_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+  if (userError) throw new Error(userError.message);
+  if (locationError) throw new Error(locationError.message);
+
+  return {
+    membership,
+    user: user ?? null,
+    location: location ?? null,
+    serialized: serializeSuperadminMember(membership, user, location),
+  };
+}
+
+export async function handleSuperadminOrganizationMembers(
+  req: NextRequest,
+  organizationId: string,
+) {
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400);
+
+  try {
+    const url = new URL(req.url);
+    const search = normalizedText(url.searchParams.get("search"));
+    const statusFilter = normalizedText(url.searchParams.get("status"));
+    const page = positivePage(url.searchParams.get("page"), 1);
+    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 20), 100);
+    const from = (page - 1) * pageSize;
+    const to = from + pageSize - 1;
+
+    if (statusFilter && statusFilter !== "all" && !MEMBERSHIP_STATUSES.has(statusFilter)) {
+      return jsonError("Invalid membership status filter.", 400);
+    }
+
+    const { data: organization, error: orgError } = await db()
+      .from("organizations")
+      .select("id, name")
+      .eq("id", organizationId)
+      .maybeSingle();
+    if (orgError) throw new Error(orgError.message);
+    if (!organization) return jsonError("Organization not found.", 404);
+
+    const { data: statusRows, error: statusError } = await db()
+      .from("memberships")
+      .select("status")
+      .eq("organization_id", organizationId);
+    if (statusError) throw new Error(statusError.message);
+
+    const byStatus: Record<string, number> = {
+      active: 0,
+      pending: 0,
+      deactivated: 0,
+      rejected: 0,
+    };
+    for (const row of statusRows ?? []) {
+      const key = String(row.status ?? "");
+      if (key in byStatus) byStatus[key] += 1;
+    }
+    const totalMembers = (statusRows ?? []).length;
+
+    let matchedUserIds: string[] | null = null;
+    const safeSearch = search.replace(/[(),]/g, " ").trim();
+    if (safeSearch) {
+      // Scope name/email matches to this org's members only — avoid scanning global app_users.
+      const { data: orgMemberUsers, error: orgUsersError } = await db()
+        .from("memberships")
+        .select("user_id")
+        .eq("organization_id", organizationId);
+      if (orgUsersError) throw new Error(orgUsersError.message);
+      const orgUserIds = Array.from(
+        new Set((orgMemberUsers ?? []).map((row: AnyRecord) => row.user_id).filter(Boolean)),
+      );
+
+      if (orgUserIds.length > 0) {
+        const { data: matchedUsers, error: usersSearchError } = await db()
+          .from("app_users")
+          .select("id")
+          .in("id", orgUserIds)
+          .or(`full_name.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%`);
+        if (usersSearchError) throw new Error(usersSearchError.message);
+        matchedUserIds = (matchedUsers ?? []).map((user: AnyRecord) => user.id);
+      } else {
+        matchedUserIds = [];
+      }
+    }
+
+    let query = db()
+      .from("memberships")
+      .select(MEMBERSHIP_SELECT_COLUMNS, { count: "exact" })
+      .eq("organization_id", organizationId)
+      .order("is_owner", { ascending: false })
+      .order("created_at", { ascending: true });
+
+    if (statusFilter && statusFilter !== "all") {
+      query = query.eq("status", statusFilter);
+    }
+
+    if (safeSearch) {
+      const orParts: string[] = [`employee_id.ilike.%${safeSearch}%`];
+      if (matchedUserIds && matchedUserIds.length > 0) {
+        orParts.push(`user_id.in.(${matchedUserIds.join(",")})`);
+      }
+      query = query.or(orParts.join(","));
+    }
+
+    const { data: membershipRows, error: membershipError, count } = await query.range(from, to);
+    if (membershipError) throw new Error(membershipError.message);
+
+    const rows = membershipRows ?? [];
+    const userIds = Array.from(new Set(rows.map((row: AnyRecord) => row.user_id).filter(Boolean)));
+    const locationIds = Array.from(
+      new Set(rows.map((row: AnyRecord) => row.location_id).filter(Boolean)),
+    );
+
+    const [{ data: users, error: usersError }, { data: locations, error: locationsError }] =
+      await Promise.all([
+        userIds.length
+          ? db().from("app_users").select("id, full_name, email, phone").in("id", userIds)
+          : Promise.resolve({ data: [], error: null }),
+        locationIds.length
+          ? db().from("locations").select("id, name").in("id", locationIds)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+    if (usersError) throw new Error(usersError.message);
+    if (locationsError) throw new Error(locationsError.message);
+
+    const usersById = new Map((users ?? []).map((user: AnyRecord) => [user.id, user]));
+    const locationsById = new Map(
+      (locations ?? []).map((location: AnyRecord) => [location.id, location]),
+    );
+    const totalItems = count ?? rows.length;
+
+    return NextResponse.json({
+      organization: { id: organization.id, name: organization.name },
+      members: rows.map((row: AnyRecord) =>
+        serializeSuperadminMember(
+          row,
+          usersById.get(row.user_id) ?? null,
+          locationsById.get(row.location_id) ?? null,
+        ),
+      ),
+      pagination: {
+        page,
+        pageSize,
+        totalItems,
+        totalPages: Math.max(1, Math.ceil(totalItems / pageSize)),
+      },
+      summary: { totalMembers, byStatus },
+    });
+  } catch (error) {
+    return jsonError(
+      error instanceof Error ? error.message : "Failed to load organization members.",
+      500,
+    );
+  }
+}
+
+export async function handleSuperadminOrganizationMemberDetail(
+  _req: NextRequest,
+  organizationId: string,
+  membershipId: string,
+) {
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400);
+  if (!isUuid(membershipId)) return jsonError("Invalid membership id.", 400);
+
+  try {
+    const { data: organization, error: orgError } = await db()
+      .from("organizations")
+      .select("id, name")
+      .eq("id", organizationId)
+      .maybeSingle();
+    if (orgError) throw new Error(orgError.message);
+    if (!organization) return jsonError("Organization not found.", 404);
+
+    const detail = await loadSuperadminMemberDetail(organizationId, membershipId);
+    if (!detail) return jsonError("Member not found.", 404);
+
+    return NextResponse.json({
+      organization: { id: organization.id, name: organization.name },
+      member: detail.serialized,
+    });
+  } catch (error) {
+    return jsonError(
+      error instanceof Error ? error.message : "Failed to load organization member.",
+      500,
+    );
+  }
+}
+
+export async function handleSuperadminOrganizationMemberUpdate(
+  req: NextRequest,
+  organizationId: string,
+  membershipId: string,
+) {
+  const auth = await superadminContext();
+  if (!auth.ok) return jsonError(auth.error, auth.status);
+  if (!isUuid(organizationId)) return jsonError("Invalid organization id.", 400);
+  if (!isUuid(membershipId)) return jsonError("Invalid membership id.", 400);
+
+  try {
+    const body = await req.json().catch(() => ({}));
+    const detail = await loadSuperadminMemberDetail(organizationId, membershipId);
+    if (!detail) return jsonError("Member not found.", 404);
+
+    const before = detail.serialized;
+    const userPatch: AnyRecord = {};
+    const membershipPatch: AnyRecord = {};
+
+    if (body.name !== undefined || body.fullName !== undefined) {
+      const fullName = normalizedText(body.name ?? body.fullName);
+      if (!fullName) return jsonError("Full name cannot be empty.", 400);
+      userPatch.full_name = fullName;
+    }
+    if (body.phone !== undefined) {
+      const phone = normalizedText(body.phone);
+      if (!phone) return jsonError("Phone number cannot be empty.", 400);
+      userPatch.phone = phone;
+    }
+    if (body.employeeId !== undefined) {
+      membershipPatch.employee_id =
+        normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "") || null;
+    }
+    if (body.department !== undefined) {
+      membershipPatch.department = normalizedText(body.department) || null;
+    }
+    if (body.designation !== undefined) {
+      membershipPatch.designation = normalizedText(body.designation) || null;
+    }
+    if (body.joiningDate !== undefined) {
+      const joiningDate = normalizedText(body.joiningDate);
+      if (joiningDate && !/^\d{4}-\d{2}-\d{2}$/.test(joiningDate)) {
+        return jsonError("Joining date must be YYYY-MM-DD.", 400);
+      }
+      membershipPatch.joining_date = joiningDate || null;
+    }
+    if (body.address !== undefined) {
+      membershipPatch.address = normalizedText(body.address) || null;
+    }
+    if (body.bloodGroup !== undefined || body.blood_group !== undefined) {
+      const bloodGroup = normalizeBloodGroup(body.bloodGroup ?? body.blood_group);
+      if (bloodGroup === null) return jsonError("Select a valid blood group.", 400);
+      membershipPatch.blood_group = bloodGroup || null;
+    }
+
+    if (Object.keys(userPatch).length === 0 && Object.keys(membershipPatch).length === 0) {
+      return jsonError("No editable fields provided.", 400);
+    }
+
+    let user = detail.user;
+    let membership = detail.membership;
+
+    if (Object.keys(userPatch).length > 0) {
+      if (!membership.user_id) return jsonError("Member has no linked user.", 400);
+      const { data: updatedUser, error: userError } = await db()
+        .from("app_users")
+        .update(userPatch)
+        .eq("id", membership.user_id)
+        .select("id, full_name, email, phone")
+        .single();
+      if (userError) {
+        // Best-effort rollback is not needed yet — membership untouched.
+        throw new Error(userError.message);
+      }
+      user = updatedUser;
+    }
+
+    if (Object.keys(membershipPatch).length > 0) {
+      const { data: updatedMembership, error: membershipError } = await db()
+        .from("memberships")
+        .update(membershipPatch)
+        .eq("id", membershipId)
+        .eq("organization_id", organizationId)
+        .select(MEMBERSHIP_SELECT_COLUMNS)
+        .single();
+      if (membershipError) {
+        if (Object.keys(userPatch).length > 0 && detail.user) {
+          await db()
+            .from("app_users")
+            .update({
+              full_name: detail.user.full_name,
+              phone: detail.user.phone,
+            })
+            .eq("id", membership.user_id);
+        }
+        if (isUniqueConstraintError(membershipError)) {
+          return jsonError("That employee ID is already assigned in this organization.", 409);
+        }
+        throw new Error(membershipError.message);
+      }
+      membership = updatedMembership;
+    }
+
+    clearUserRecordsCache();
+
+    const after = serializeSuperadminMember(membership, user, detail.location);
+    await writePlatformAudit({
+      actorUserId: auth.context.appUser?.id ?? null,
+      organizationId,
+      action: "superadmin.member.update",
+      targetType: "membership",
+      targetId: membershipId,
+      reason: "Superadmin updated member profile fields.",
+      before,
+      after,
+    });
+
+    return NextResponse.json({ member: after });
+  } catch (error) {
+    return jsonError(
+      error instanceof Error ? error.message : "Failed to update organization member.",
+      500,
+    );
+  }
+}
+
 export async function handleSuperadminOrganizationAction(req: NextRequest, organizationId: string) {
   const auth = await superadminContext();
   if (!auth.ok) return jsonError(auth.error, auth.status);

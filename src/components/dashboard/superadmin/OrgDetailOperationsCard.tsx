@@ -1,11 +1,13 @@
 // src/components/dashboard/superadmin/OrgDetailOperationsCard.tsx
 "use client";
 
-import { Users } from "lucide-react";
+import { ChevronRight, Users } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { EmptyState, SectionCard } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import MembersHoverPreview from "./MembersHoverPreview";
 import type { AuditLogRow, OrgRow, SupportNoteRow } from "./org-types";
 
 export default function OrgDetailOperationsCard({
@@ -24,6 +26,7 @@ export default function OrgDetailOperationsCard({
   onSaveOrgNote: (note: string) => void;
 }) {
   const [draft, setDraft] = useState("");
+  const membersHref = `/superadmin/organizations/${org.id}/members`;
 
   return (
     <SectionCard
@@ -34,14 +37,30 @@ export default function OrgDetailOperationsCard({
     >
       <div className="space-y-4 text-sm">
         <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-3 py-2">
-            <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">
-              Members
-            </p>
-            <p className="text-lg font-semibold text-[var(--color-foreground)]">
-              {org.memberCount}
-            </p>
-          </div>
+          <MembersHoverPreview
+            organizationId={org.id}
+            memberCount={org.memberCount}
+            href={membersHref}
+          >
+            <Link
+              href={membersHref}
+              aria-label={`View ${org.memberCount} members`}
+              className="group block rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-3 py-2 transition-all hover:border-[var(--color-primary)]/40 hover:bg-[var(--color-primary-muted)]/35 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">
+                  Members
+                </p>
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[var(--color-primary-text)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                  View all
+                  <ChevronRight className="h-3 w-3" />
+                </span>
+              </div>
+              <p className="text-lg font-semibold text-[var(--color-foreground)]">
+                {org.memberCount}
+              </p>
+            </Link>
+          </MembersHoverPreview>
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/25 px-3 py-2">
             <p className="text-xs uppercase tracking-wide text-[var(--color-muted-foreground)]">
               Offices
