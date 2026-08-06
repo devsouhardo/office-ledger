@@ -1723,6 +1723,7 @@ function attendanceUiStatus(row: AnyRecord) {
   if (row.remote_approval_status === "pending") return "remote";
   if (row.remote_approval_status === "rejected") return "absent";
   if (row.check_in_mode === "remote") return "remote";
+  if (row.late_review_status === "excused") return "present";
   if (row.late_by_minutes > 0 || ["pending", "kept_late"].includes(row.late_review_status))
     return "late";
   return "present";
