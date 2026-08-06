@@ -2600,6 +2600,8 @@ export function serializeTask(
   };
 }
 
+class InvalidAssigneeError extends Error {}
+
 // The composer submits a membership id when a member is picked; older/free-text callers
 // send `assignedToName`. Resolve to a membership id (unique active-member name match),
 // falling back to null (unassigned / whole team) for "Workspace team", blanks, or ambiguity.
@@ -2609,7 +2611,15 @@ async function resolveAssigneeMembershipId(
   members?: AnyRecord[],
 ): Promise<string | null> {
   const explicit = body.assignedToMembershipId ?? body.assignedTo;
-  if (isUuid(explicit)) return explicit;
+  if (isUuid(explicit)) {
+    // A membership id is client-supplied and must be re-checked against this location's
+    // roster -- otherwise a manager could assign a task to a membership from another org/location.
+    const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
+    const target = roster.find((m: AnyRecord) => m.id === explicit);
+    if (!target || target.locationId !== locationId || target.status !== "active")
+      throw new InvalidAssigneeError("Assignee must be an active member of this location.");
+    return explicit;
+  }
   const name = normalizedText(body.assignedToName);
   if (!name || name.toLowerCase() === "workspace team") return null;
   const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
@@ -2717,6 +2727,7 @@ export async function handleTasks(req: NextRequest) {
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof InvalidAssigneeError) return jsonError(error.message, 400);
     return jsonError(safeMessage(error, "Failed to process task."), 500);
   }
 }
@@ -2828,6 +2839,7 @@ export async function handleTaskById(req: Request, taskId: string) {
       ),
     });
   } catch (error) {
+    if (error instanceof InvalidAssigneeError) return jsonError(error.message, 400);
     return jsonError(safeMessage(error, "Failed to update task."), 500);
   }
 }
