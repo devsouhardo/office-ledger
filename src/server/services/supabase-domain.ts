@@ -228,6 +228,22 @@ export function dateDiffDays(startDate: string, endDate: string) {
   return daysBetween(start, end);
 }
 
+function countWorkingDays(
+  start: Date,
+  end: Date,
+  weekendDays: number[],
+  holidayDates: Set<string>,
+) {
+  let count = 0;
+  for (let time = start.getTime(); time <= end.getTime(); time += 86400000) {
+    const day = new Date(time);
+    if (weekendDays.includes(day.getUTCDay())) continue;
+    if (holidayDates.has(day.toISOString().slice(0, 10))) continue;
+    count += 1;
+  }
+  return Math.max(count, 0);
+}
+
 function arrayUnique(values: Array<string | null | undefined>) {
   return Array.from(new Set(values.map((value) => normalizedText(value)).filter(Boolean))).sort(
     (a, b) => a.localeCompare(b),
@@ -2412,6 +2428,19 @@ export async function handleLeaveRequests(req: NextRequest) {
     const days = daysBetween(start, end);
     if (days > MAX_LEAVE_SPAN_DAYS)
       return jsonError(`A leave request cannot cover more than ${MAX_LEAVE_SPAN_DAYS} days.`);
+    const weekendDays = auth.context.location?.weekend_days ?? [5, 6];
+    const { data: holidayRows, error: holidayError } = await db()
+      .from("office_holidays")
+      .select("holiday_date")
+      .eq("location_id", auth.context.membership?.location_id)
+      .eq("is_active", true)
+      .gte("holiday_date", startDate)
+      .lte("holiday_date", endDate);
+    if (holidayError) throw new Error(holidayError.message);
+    const holidayDates = new Set<string>(
+      (holidayRows ?? []).map((r: AnyRecord) => String(r.holiday_date)),
+    );
+    const requestedDayCount = countWorkingDays(start, end, weekendDays, holidayDates);
     const { data, error } = await db()
       .from("leave_requests")
       .insert({
@@ -2421,7 +2450,7 @@ export async function handleLeaveRequests(req: NextRequest) {
         leave_type: leaveType,
         start_date: startDate,
         end_date: endDate,
-        requested_day_count: days,
+        requested_day_count: requestedDayCount,
         reason: normalizedText(body.reason) || "Leave request",
         status: "pending",
       })
