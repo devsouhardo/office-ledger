@@ -263,11 +263,37 @@ export default function SetupOfficePage() {
     }
   };
 
+  const numericStepError = () => {
+    const lateThreshold = Number(createForm.lateThresholdMinutes);
+    if (!Number.isFinite(lateThreshold) || lateThreshold < 0)
+      return { step: 1, message: "Enter a late threshold of 0 minutes or more." };
+    if (createForm.remoteWorkAllowed) {
+      const remoteDays = Number(createForm.remoteDaysPerWeek);
+      if (!Number.isFinite(remoteDays) || remoteDays < 0)
+        return { step: 2, message: "Enter a remote days per week value of 0 or more." };
+    }
+    if (createForm.paidLeaveEnabled) {
+      const sickLeaves = Number(createForm.paidSickLeavesPerYear);
+      if (!Number.isFinite(sickLeaves) || sickLeaves < 0)
+        return { step: 3, message: "Enter a sick leaves per year value of 0 or more." };
+      const casualLeaves = Number(createForm.paidCasualLeavesPerYear);
+      if (!Number.isFinite(casualLeaves) || casualLeaves < 0)
+        return { step: 3, message: "Enter a casual leaves per year value of 0 or more." };
+    }
+    return null;
+  };
+
   const submitCreate = async () => {
     const stepError = companyStepError();
     if (stepError) {
       setError(stepError);
       setCreateStep(0);
+      return;
+    }
+    const numError = numericStepError();
+    if (numError) {
+      setError(numError.message);
+      setCreateStep(numError.step);
       return;
     }
     setError("");
@@ -686,6 +712,8 @@ export default function SetupOfficePage() {
                       <Input
                         id={f.id}
                         type={f.type}
+                        min={f.type === "number" ? 0 : undefined}
+                        max={f.id === "late-thresh" ? 1440 : undefined}
                         value={f.val}
                         onChange={(e) => updateCreateForm({ [f.key]: e.target.value })}
                       />
@@ -730,6 +758,8 @@ export default function SetupOfficePage() {
                     <Input
                       id="rem-days"
                       type="number"
+                      min={0}
+                      max={7}
                       value={createForm.remoteDaysPerWeek}
                       onChange={(e) => updateCreateForm({ remoteDaysPerWeek: e.target.value })}
                     />
@@ -768,6 +798,8 @@ export default function SetupOfficePage() {
                       <Input
                         id="sick-leaves"
                         type="number"
+                        min={0}
+                        max={365}
                         value={createForm.paidSickLeavesPerYear}
                         onChange={(e) =>
                           updateCreateForm({ paidSickLeavesPerYear: e.target.value })
@@ -779,6 +811,8 @@ export default function SetupOfficePage() {
                       <Input
                         id="casual-leaves"
                         type="number"
+                        min={0}
+                        max={365}
                         value={createForm.paidCasualLeavesPerYear}
                         onChange={(e) =>
                           updateCreateForm({ paidCasualLeavesPerYear: e.target.value })

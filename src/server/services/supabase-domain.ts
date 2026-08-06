@@ -190,6 +190,14 @@ function numberValue(value: unknown, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+// Policy numbers persisted to Postgres and later used as loop/comparison bounds
+// (e.g. remote_days_per_week drives a day-of-week loop) — clamp so a negative or
+// absurdly large value can't silently disable enforcement or blow up a loop.
+function clampedNumberValue(value: unknown, fallback: number, min: number, max: number) {
+  const parsed = numberValue(value, fallback);
+  return Math.min(max, Math.max(min, parsed));
+}
+
 function positivePage(value: string | null, fallback: number) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
@@ -1139,14 +1147,14 @@ export async function handleSetupOrganization(req: Request) {
         office_start_time: normalizedText(body.officeStartTime) || "09:00",
         office_end_time: normalizedText(body.officeEndTime) || "17:00",
         weekend_days: sanitizeWeekendDays(body.weekendDays) ?? [5, 6],
-        late_threshold_minutes: numberValue(body.lateThresholdMinutes, 15),
+        late_threshold_minutes: clampedNumberValue(body.lateThresholdMinutes, 15, 0, 1440),
         require_late_reason: Boolean(body.requireLateReason ?? true),
         remote_work_allowed: Boolean(body.remoteWorkAllowed ?? body.remoteWorkEnabled ?? false),
-        remote_days_per_week: numberValue(body.remoteDaysPerWeek, 0),
+        remote_days_per_week: clampedNumberValue(body.remoteDaysPerWeek, 0, 0, 7),
         require_remote_approval: Boolean(body.requireManagerApproval ?? true),
         require_remote_reason: Boolean(body.requireRemoteReason ?? false),
-        paid_sick_leaves_per_year: numberValue(body.paidSickLeavesPerYear, 0),
-        paid_casual_leaves_per_year: numberValue(body.paidCasualLeavesPerYear, 0),
+        paid_sick_leaves_per_year: clampedNumberValue(body.paidSickLeavesPerYear, 0, 0, 365),
+        paid_casual_leaves_per_year: clampedNumberValue(body.paidCasualLeavesPerYear, 0, 0, 365),
         invite_code: code,
         is_active: true,
       })
@@ -1288,9 +1296,9 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (Array.isArray(body.weekendDays))
         locPatch.weekend_days = sanitizeWeekendDays(body.weekendDays);
       if (body.lateThresholdMinutes !== undefined)
-        locPatch.late_threshold_minutes = numberValue(body.lateThresholdMinutes, 15);
+        locPatch.late_threshold_minutes = clampedNumberValue(body.lateThresholdMinutes, 15, 0, 1440);
       if (body.remoteDaysPerWeek !== undefined)
-        locPatch.remote_days_per_week = numberValue(body.remoteDaysPerWeek, 0);
+        locPatch.remote_days_per_week = clampedNumberValue(body.remoteDaysPerWeek, 0, 0, 7);
       if (body.remoteWorkAllowed !== undefined)
         locPatch.remote_work_allowed = Boolean(body.remoteWorkAllowed);
       if (body.requireManagerApproval !== undefined)
@@ -1300,9 +1308,9 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (body.requireLateReason !== undefined)
         locPatch.require_late_reason = Boolean(body.requireLateReason);
       if (body.paidSickLeavesPerYear !== undefined)
-        locPatch.paid_sick_leaves_per_year = numberValue(body.paidSickLeavesPerYear, 0);
+        locPatch.paid_sick_leaves_per_year = clampedNumberValue(body.paidSickLeavesPerYear, 0, 0, 365);
       if (body.paidCasualLeavesPerYear !== undefined)
-        locPatch.paid_casual_leaves_per_year = numberValue(body.paidCasualLeavesPerYear, 0);
+        locPatch.paid_casual_leaves_per_year = clampedNumberValue(body.paidCasualLeavesPerYear, 0, 0, 365);
       if (Array.isArray(body.scheduledBreaks))
         locPatch.scheduled_breaks = sanitizeScheduledBreaks(body.scheduledBreaks);
 
