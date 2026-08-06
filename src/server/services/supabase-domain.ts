@@ -1702,6 +1702,20 @@ function normalizeComplaintCategory(value: unknown) {
   return map[category] ?? "general";
 }
 
+// Day-statuses returned by get_member_day_status that don't represent an expected
+// working day for the member (weekend/holiday/not-yet-joined) — excluded from rosters.
+const NON_ROSTER_DAY_STATUSES = new Set(["not_active", "weekend", "holiday"]);
+
+// Maps get_member_day_status's day_status to the tracker's five-bucket status used
+// by the daily tracker and employee profile attendance counts.
+function trackerStatusFromDayStatus(dayStatus: string): "present" | "late" | "remote" | "on_leave" | "absent" {
+  if (["late", "late_pending"].includes(dayStatus)) return "late";
+  if (["remote_pending", "remote_approved"].includes(dayStatus)) return "remote";
+  if (dayStatus === "approved_leave") return "on_leave";
+  if (["absent", "remote_rejected", "half_day_absent"].includes(dayStatus)) return "absent";
+  return "present";
+}
+
 function attendanceUiStatus(row: AnyRecord) {
   if (!row) return "absent";
   if (row.remote_approval_status === "pending") return "remote";
@@ -4676,43 +4690,61 @@ export async function handleDailyTracker(req: NextRequest) {
     const department = normalizedText(url.searchParams.get("department"));
     const designation = normalizedText(url.searchParams.get("designation"));
 
-    const [rawMembers, { data: attendance, error }] = await Promise.all([
-      getMembershipsForLocation(auth.context.membership?.location_id, ["active"]),
-      db()
-        .from("attendance_records")
-        .select("*")
-        .eq("location_id", auth.context.membership?.location_id)
-        .eq("attendance_date", selectedDate),
-    ]);
+    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
+    const [rawMembers, { data: attendance, error: attendanceError }, { data: dailyStatusRows, error }] =
+      await Promise.all([
+        getMembershipsForLocation(auth.context.membership?.location_id, ["active"]),
+        db()
+          .from("attendance_records")
+          .select("*")
+          .eq("location_id", auth.context.membership?.location_id)
+          .eq("attendance_date", selectedDate),
+        db().rpc("get_member_day_status", {
+          p_location_id: auth.context.membership?.location_id,
+          p_start_date: selectedDate,
+          p_end_date: selectedDate,
+          p_segment: segment,
+        }),
+      ]);
+    if (attendanceError) throw new Error(attendanceError.message);
     if (error) throw new Error(error.message);
     const members = rawMembers.filter((m: AnyRecord) => !m.isOwner);
     const aMap = new Map<string, AnyRecord>(
       ((attendance ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]),
     );
+    const dMap = new Map<string, AnyRecord>(
+      ((dailyStatusRows ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]),
+    );
 
-    let rows = members.map((m: AnyRecord) => {
-      const record = aMap.get(m.id);
-      const status = record ? attendanceUiStatus(record) : "absent";
-      return {
-        userId: m.appUserId,
-        membershipId: m.id,
-        employeeId: m.employeeId || "—",
-        name: m.name,
-        role: m.role,
-        designation: m.designation || null,
-        department: m.department || null,
-        checkIn: record?.check_in_at ?? null,
-        checkOut: record?.check_out_at ?? null,
-        status,
-        managerApproved: !["pending", "rejected"].includes(
-          record?.remote_approval_status ?? "not_required",
-        ),
-        approvalRequired: ["pending"].includes(record?.remote_approval_status ?? "not_required"),
-        note: record?.remote_reason ?? record?.late_reason ?? null,
-        remoteApprovalStatus: record?.remote_approval_status ?? null,
-        lateExcuseStatus: record?.late_review_status ?? null,
-      };
-    });
+    let rows = members
+      .map((m: AnyRecord) => {
+        const daily = dMap.get(m.id);
+        // No roster row (or weekend/holiday/not-yet-joined) — the member had no
+        // expected working day, so they don't belong on this date's tracker.
+        if (!daily || NON_ROSTER_DAY_STATUSES.has(daily.day_status)) return null;
+        const record = aMap.get(m.id);
+        const status = trackerStatusFromDayStatus(daily.day_status);
+        return {
+          userId: m.appUserId,
+          membershipId: m.id,
+          employeeId: m.employeeId || "—",
+          name: m.name,
+          role: m.role,
+          designation: m.designation || null,
+          department: m.department || null,
+          checkIn: daily.check_in_at ?? null,
+          checkOut: daily.check_out_at ?? null,
+          status,
+          managerApproved: !["pending", "rejected"].includes(
+            daily.remote_approval_status ?? "not_required",
+          ),
+          approvalRequired: daily.remote_approval_status === "pending",
+          note: record?.remote_reason ?? record?.late_reason ?? null,
+          remoteApprovalStatus: daily.remote_approval_status ?? null,
+          lateExcuseStatus: daily.late_review_status ?? null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
 
     if (search)
       rows = rows.filter((row) =>
