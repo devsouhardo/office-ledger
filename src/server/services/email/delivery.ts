@@ -112,6 +112,26 @@ export async function sendEmailEvent(input: EmailEventInput) {
 
   if (!event?.id) throw new Error("Could not create email event.");
 
+  // Claim the send by conditionally stamping sent_at: only the caller whose
+  // UPDATE actually matches a row (status still pending/failed, not yet
+  // claimed) proceeds to call the provider. A concurrent loser sees no row
+  // returned and backs off instead of sending a duplicate email.
+  const { data: claimed, error: claimError } = await db()
+    .from("email_events")
+    .update({ sent_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq("id", event.id)
+    .in("status", ["pending", "failed"])
+    .is("sent_at", null)
+    .select("*")
+    .maybeSingle();
+
+  if (claimError) throw new Error(claimError.message);
+  if (!claimed) {
+    const latest = await existingEvent(input.idempotencyKey);
+    if (latest?.status === "sent") return { status: "skipped" as const, event: latest };
+    return { status: "skipped" as const, event: latest ?? event };
+  }
+
   try {
     const providerResponse = await sendTransactionalEmail({
       to: { email: input.recipientEmail, name: input.recipientName },
@@ -143,6 +163,7 @@ export async function sendEmailEvent(input: EmailEventInput) {
         status: "failed",
         error_message: message,
         provider_response: serializeErrorPayload(error),
+        sent_at: null,
         updated_at: new Date().toISOString(),
       })
       .eq("id", event.id);
