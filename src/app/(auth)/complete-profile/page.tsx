@@ -12,7 +12,10 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 function CompleteProfileContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const next = searchParams.get("next") || "/setup-office";
+  const requestedNext = searchParams.get("next");
+  // Only relative, same-origin paths are allowed here -- an unchecked `next` is an open
+  // redirect (e.g. //evil.com or https://evil.com bypass a bare startsWith("/") check).
+  const next = requestedNext && /^\/(?!\/)/.test(requestedNext) ? requestedNext : "/setup-office";
   const [form, setForm] = useState({ fullName: "", phone: "" });
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");

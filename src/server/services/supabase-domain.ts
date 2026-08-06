@@ -494,7 +494,11 @@ function throttleInviteLookup(req: NextRequest, action: string, callerId: string
   return null;
 }
 
-export function serializeLocation(location: AnyRecord | null, organization?: AnyRecord | null) {
+export function serializeLocation(
+  location: AnyRecord | null,
+  organization?: AnyRecord | null,
+  isOwnerCaller = false,
+) {
   if (!location) return null;
   return {
     id: location.id,
@@ -503,10 +507,10 @@ export function serializeLocation(location: AnyRecord | null, organization?: Any
     name: organization?.name ?? location.name,
     workspaceName: location.name,
     companyName: organization?.name ?? location.name,
-    billingEmail: organization?.billing_email ?? "",
+    billingEmail: isOwnerCaller ? (organization?.billing_email ?? "") : "",
     address: location.address ?? "",
     timezone: location.timezone ?? "Asia/Dhaka",
-    inviteCode: location.invite_code ?? "",
+    inviteCode: isOwnerCaller ? (location.invite_code ?? "") : "",
     capacity: 0,
     officeStartTime: location.office_start_time ?? "09:00",
     officeEndTime: location.office_end_time ?? "17:00",
@@ -1231,7 +1235,7 @@ export async function handleSetupOrganization(req: Request) {
       after: organization,
     });
 
-    const workspace = serializeLocation(location, organization);
+    const workspace = serializeLocation(location, organization, true);
     return NextResponse.json(
       {
         workspace: {
@@ -1253,6 +1257,7 @@ export async function handleCurrentMembership() {
   const auth = await requireContext({ allowPending: true });
   if (!auth.ok) return auth.response;
   const user = auth.context.appUser;
+  const membershipActive = auth.context.membership?.status === "active";
   return NextResponse.json({
     user: user
       ? {
@@ -1264,14 +1269,18 @@ export async function handleCurrentMembership() {
       : null,
     membership: serializeMembership(auth.context.membership, user),
     organization: auth.context.organization
-      ? {
-          id: auth.context.organization.id,
-          name: auth.context.organization.name,
-          billingEmail: auth.context.organization.billing_email,
-        }
+      ? membershipActive
+        ? {
+            id: auth.context.organization.id,
+            name: auth.context.organization.name,
+            billingEmail: auth.context.isOwner ? auth.context.organization.billing_email : "",
+          }
+        : { id: auth.context.organization.id, name: auth.context.organization.name }
       : null,
     location: auth.context.location
-      ? serializeLocation(auth.context.location, auth.context.organization)
+      ? membershipActive
+        ? serializeLocation(auth.context.location, auth.context.organization, auth.context.isOwner)
+        : { id: auth.context.location.id, name: auth.context.location.name }
       : null,
   });
 }
@@ -1380,7 +1389,9 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ workspace: serializeLocation(location, organization) });
+    return NextResponse.json({
+      workspace: serializeLocation(location, organization, isOwner(auth.context)),
+    });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to load workspace."), 500);
   }
@@ -1657,18 +1668,22 @@ export async function handleMembershipAction(req: Request, membershipId: string)
         patch.joining_date = normalizedText(body.joiningDate) || null;
     }
 
-    const { data: updated, error: updateError } = await admin
-      .from("memberships")
-      .update(patch)
-      .eq("id", membershipId)
-      .select("*")
-      .single();
+    // Approve/reject are compare-and-set on the pending status: the guard above can pass for
+    // two concurrent requests before either commits, so the update itself must re-check
+    // status = "pending" and no-op (409) for the loser rather than blindly overwriting
+    // whatever the winner already committed.
+    const isPendingDecision = action === "approve" || action === "reject";
+    let updateQuery = admin.from("memberships").update(patch).eq("id", membershipId);
+    if (isPendingDecision) updateQuery = updateQuery.eq("status", "pending");
+    const { data: updated, error: updateError } = await updateQuery.select("*").maybeSingle();
     if (updateError) {
       if (isUniqueConstraintError(updateError)) {
         return jsonError("That employee ID is already assigned in this organization.", 409);
       }
       throw new Error(updateError.message);
     }
+    if (!updated)
+      return jsonError("Only pending join requests can be approved or rejected.", 409);
 
     if (updated.status === "active")
       await admin
@@ -2743,6 +2758,8 @@ export function serializeTask(
   };
 }
 
+class InvalidAssigneeError extends Error {}
+
 // The composer submits a membership id when a member is picked; older/free-text callers
 // send `assignedToName`. Resolve to a membership id (unique active-member name match),
 // falling back to null (unassigned / whole team) for "Workspace team", blanks, or ambiguity.
@@ -2752,7 +2769,15 @@ async function resolveAssigneeMembershipId(
   members?: AnyRecord[],
 ): Promise<string | null> {
   const explicit = body.assignedToMembershipId ?? body.assignedTo;
-  if (isUuid(explicit)) return explicit;
+  if (isUuid(explicit)) {
+    // A membership id is client-supplied and must be re-checked against this location's
+    // roster -- otherwise a manager could assign a task to a membership from another org/location.
+    const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
+    const target = roster.find((m: AnyRecord) => m.id === explicit);
+    if (!target || target.locationId !== locationId || target.status !== "active")
+      throw new InvalidAssigneeError("Assignee must be an active member of this location.");
+    return explicit;
+  }
   const name = normalizedText(body.assignedToName);
   if (!name || name.toLowerCase() === "workspace team") return null;
   const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
@@ -2860,6 +2885,7 @@ export async function handleTasks(req: NextRequest) {
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof InvalidAssigneeError) return jsonError(error.message, 400);
     return jsonError(safeMessage(error, "Failed to process task."), 500);
   }
 }
@@ -2971,6 +2997,7 @@ export async function handleTaskById(req: Request, taskId: string) {
       ),
     });
   } catch (error) {
+    if (error instanceof InvalidAssigneeError) return jsonError(error.message, 400);
     return jsonError(safeMessage(error, "Failed to update task."), 500);
   }
 }
@@ -4369,7 +4396,7 @@ export async function handleLocations() {
   if (!auth.ok) return auth.response;
   return NextResponse.json({
     locations: auth.context.location
-      ? [serializeLocation(auth.context.location, auth.context.organization)]
+      ? [serializeLocation(auth.context.location, auth.context.organization, auth.context.isOwner)]
       : [],
   });
 }
