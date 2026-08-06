@@ -46,6 +46,8 @@ const dayOptions: Array<{ value: WeekendDay; label: string }> = [
 
 const bloodGroupOptions = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
+const timeZoneOptions = Intl.supportedValuesOf("timeZone");
+
 export default function SetupOfficePage() {
   const { data: session, status, update } = useSession();
   const setSnapshot = updateWorkspaceSnapshot;
@@ -263,11 +265,37 @@ export default function SetupOfficePage() {
     }
   };
 
+  const numericStepError = () => {
+    const lateThreshold = Number(createForm.lateThresholdMinutes);
+    if (!Number.isFinite(lateThreshold) || lateThreshold < 0)
+      return { step: 1, message: "Enter a late threshold of 0 minutes or more." };
+    if (createForm.remoteWorkAllowed) {
+      const remoteDays = Number(createForm.remoteDaysPerWeek);
+      if (!Number.isFinite(remoteDays) || remoteDays < 0)
+        return { step: 2, message: "Enter a remote days per week value of 0 or more." };
+    }
+    if (createForm.paidLeaveEnabled) {
+      const sickLeaves = Number(createForm.paidSickLeavesPerYear);
+      if (!Number.isFinite(sickLeaves) || sickLeaves < 0)
+        return { step: 3, message: "Enter a sick leaves per year value of 0 or more." };
+      const casualLeaves = Number(createForm.paidCasualLeavesPerYear);
+      if (!Number.isFinite(casualLeaves) || casualLeaves < 0)
+        return { step: 3, message: "Enter a casual leaves per year value of 0 or more." };
+    }
+    return null;
+  };
+
   const submitCreate = async () => {
     const stepError = companyStepError();
     if (stepError) {
       setError(stepError);
       setCreateStep(0);
+      return;
+    }
+    const numError = numericStepError();
+    if (numError) {
+      setError(numError.message);
+      setCreateStep(numError.step);
       return;
     }
     setError("");
@@ -638,11 +666,18 @@ export default function SetupOfficePage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="c-tz">Timezone</Label>
-                  <Input
+                  <select
                     id="c-tz"
                     value={createForm.timezone}
                     onChange={(e) => updateCreateForm({ timezone: e.target.value })}
-                  />
+                    className="h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] shadow-sm outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
+                  >
+                    {timeZoneOptions.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div className="space-y-1.5 md:col-span-2">
                   <Label htmlFor="c-addr">Address</Label>
@@ -686,6 +721,8 @@ export default function SetupOfficePage() {
                       <Input
                         id={f.id}
                         type={f.type}
+                        min={f.type === "number" ? 0 : undefined}
+                        max={f.id === "late-thresh" ? 1440 : undefined}
                         value={f.val}
                         onChange={(e) => updateCreateForm({ [f.key]: e.target.value })}
                       />
@@ -730,6 +767,8 @@ export default function SetupOfficePage() {
                     <Input
                       id="rem-days"
                       type="number"
+                      min={0}
+                      max={7}
                       value={createForm.remoteDaysPerWeek}
                       onChange={(e) => updateCreateForm({ remoteDaysPerWeek: e.target.value })}
                     />
@@ -768,6 +807,8 @@ export default function SetupOfficePage() {
                       <Input
                         id="sick-leaves"
                         type="number"
+                        min={0}
+                        max={365}
                         value={createForm.paidSickLeavesPerYear}
                         onChange={(e) =>
                           updateCreateForm({ paidSickLeavesPerYear: e.target.value })
@@ -779,6 +820,8 @@ export default function SetupOfficePage() {
                       <Input
                         id="casual-leaves"
                         type="number"
+                        min={0}
+                        max={365}
                         value={createForm.paidCasualLeavesPerYear}
                         onChange={(e) =>
                           updateCreateForm({ paidCasualLeavesPerYear: e.target.value })

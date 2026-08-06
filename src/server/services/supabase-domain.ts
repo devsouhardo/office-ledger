@@ -70,6 +70,12 @@ export function normalizedText(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+const IANA_TIME_ZONES = new Set(Intl.supportedValuesOf("timeZone"));
+
+export function isValidTimeZone(value: string) {
+  return IANA_TIME_ZONES.has(value);
+}
+
 const FIELD_CAPS: Record<string, number> = { title: 200, name: 120, fullName: 120, phone: 32 };
 
 // Everything else a user types (description/content/reason/note) shares the default cap.
@@ -188,6 +194,14 @@ export function generateInviteCode() {
 function numberValue(value: unknown, fallback = 0) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+// Policy numbers persisted to Postgres and later used as loop/comparison bounds
+// (e.g. remote_days_per_week drives a day-of-week loop) — clamp so a negative or
+// absurdly large value can't silently disable enforcement or blow up a loop.
+function clampedNumberValue(value: unknown, fallback: number, min: number, max: number) {
+  const parsed = numberValue(value, fallback);
+  return Math.min(max, Math.max(min, parsed));
 }
 
 function positivePage(value: string | null, fallback: number) {
@@ -1105,6 +1119,12 @@ export async function handleSetupOrganization(req: Request) {
         `Please provide the ${formatList(missing)} before creating the organization.`,
       );
     if (!isValidEmail(billingEmail)) return jsonError("Enter a valid billing email address.");
+    if (
+      body.timezone !== undefined &&
+      normalizedText(body.timezone) &&
+      !isValidTimeZone(normalizedText(body.timezone))
+    )
+      return jsonError("Enter a valid IANA timezone.");
 
     const admin = db();
     const { data: existingOpen, error: existingError } = await admin
@@ -1139,14 +1159,14 @@ export async function handleSetupOrganization(req: Request) {
         office_start_time: normalizedText(body.officeStartTime) || "09:00",
         office_end_time: normalizedText(body.officeEndTime) || "17:00",
         weekend_days: sanitizeWeekendDays(body.weekendDays) ?? [5, 6],
-        late_threshold_minutes: numberValue(body.lateThresholdMinutes, 15),
+        late_threshold_minutes: clampedNumberValue(body.lateThresholdMinutes, 15, 0, 1440),
         require_late_reason: Boolean(body.requireLateReason ?? true),
         remote_work_allowed: Boolean(body.remoteWorkAllowed ?? body.remoteWorkEnabled ?? false),
-        remote_days_per_week: numberValue(body.remoteDaysPerWeek, 0),
+        remote_days_per_week: clampedNumberValue(body.remoteDaysPerWeek, 0, 0, 7),
         require_remote_approval: Boolean(body.requireManagerApproval ?? true),
         require_remote_reason: Boolean(body.requireRemoteReason ?? false),
-        paid_sick_leaves_per_year: numberValue(body.paidSickLeavesPerYear, 0),
-        paid_casual_leaves_per_year: numberValue(body.paidCasualLeavesPerYear, 0),
+        paid_sick_leaves_per_year: clampedNumberValue(body.paidSickLeavesPerYear, 0, 0, 365),
+        paid_casual_leaves_per_year: clampedNumberValue(body.paidCasualLeavesPerYear, 0, 0, 365),
         invite_code: code,
         is_active: true,
       })
@@ -1282,15 +1302,24 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
         orgPatch.billing_email = normalizeEmail(body.billingEmail);
       }
       if (body.address) locPatch.address = normalizedText(body.address);
-      if (body.timezone) locPatch.timezone = normalizedText(body.timezone);
+      if (body.timezone) {
+        if (!isValidTimeZone(normalizedText(body.timezone)))
+          return jsonError("Enter a valid IANA timezone.");
+        locPatch.timezone = normalizedText(body.timezone);
+      }
       if (body.officeStartTime) locPatch.office_start_time = normalizedText(body.officeStartTime);
       if (body.officeEndTime) locPatch.office_end_time = normalizedText(body.officeEndTime);
       if (Array.isArray(body.weekendDays))
         locPatch.weekend_days = sanitizeWeekendDays(body.weekendDays);
       if (body.lateThresholdMinutes !== undefined)
-        locPatch.late_threshold_minutes = numberValue(body.lateThresholdMinutes, 15);
+        locPatch.late_threshold_minutes = clampedNumberValue(
+          body.lateThresholdMinutes,
+          15,
+          0,
+          1440,
+        );
       if (body.remoteDaysPerWeek !== undefined)
-        locPatch.remote_days_per_week = numberValue(body.remoteDaysPerWeek, 0);
+        locPatch.remote_days_per_week = clampedNumberValue(body.remoteDaysPerWeek, 0, 0, 7);
       if (body.remoteWorkAllowed !== undefined)
         locPatch.remote_work_allowed = Boolean(body.remoteWorkAllowed);
       if (body.requireManagerApproval !== undefined)
@@ -1300,9 +1329,19 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (body.requireLateReason !== undefined)
         locPatch.require_late_reason = Boolean(body.requireLateReason);
       if (body.paidSickLeavesPerYear !== undefined)
-        locPatch.paid_sick_leaves_per_year = numberValue(body.paidSickLeavesPerYear, 0);
+        locPatch.paid_sick_leaves_per_year = clampedNumberValue(
+          body.paidSickLeavesPerYear,
+          0,
+          0,
+          365,
+        );
       if (body.paidCasualLeavesPerYear !== undefined)
-        locPatch.paid_casual_leaves_per_year = numberValue(body.paidCasualLeavesPerYear, 0);
+        locPatch.paid_casual_leaves_per_year = clampedNumberValue(
+          body.paidCasualLeavesPerYear,
+          0,
+          0,
+          365,
+        );
       if (Array.isArray(body.scheduledBreaks))
         locPatch.scheduled_breaks = sanitizeScheduledBreaks(body.scheduledBreaks);
 
@@ -1754,12 +1793,16 @@ export function serializeAttendance(
   };
 }
 
-function weekRangeForDateKey(dateKey: string) {
+// The work week starts the day after the configured weekend ends, not a hardcoded
+// Monday — so a quota bucket lines up with an office's actual weekend (e.g. Fri/Sat)
+// instead of Western Mon-Sun.
+function weekRangeForDateKey(dateKey: string, weekendDays?: unknown) {
+  const sortedWeekend = sanitizeWeekendDays(weekendDays) ?? [];
+  const weekStartDay = sortedWeekend.length > 0 ? (Math.max(...sortedWeekend) + 1) % 7 : 1;
   const current = new Date(`${dateKey}T00:00:00Z`);
-  const day = current.getUTCDay();
-  const mondayOffset = day === 0 ? -6 : 1 - day;
+  const offset = (current.getUTCDay() - weekStartDay + 7) % 7;
   const start = new Date(current);
-  start.setUTCDate(current.getUTCDate() + mondayOffset);
+  start.setUTCDate(current.getUTCDate() - offset);
   const end = new Date(start);
   end.setUTCDate(start.getUTCDate() + 6);
   return { start: todayKey(start), end: todayKey(end) };
@@ -1979,7 +2022,10 @@ export async function handleAttendance(req: NextRequest) {
 
         const weeklyLimit = numberValue(auth.context.location?.remote_days_per_week, 0);
         if (weeklyLimit > 0) {
-          const { start, end } = weekRangeForDateKey(attendanceDate);
+          const { start, end } = weekRangeForDateKey(
+            attendanceDate,
+            auth.context.location?.weekend_days,
+          );
           const { count, error: countError } = await admin
             .from("attendance_records")
             .select("id", { count: "exact", head: true })
@@ -2353,6 +2399,54 @@ export async function serializeLeaveRows(context: DomainContext, scope: string |
   return [...full, ...half].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
+// Sums approved full-day leave for one membership/year/type. Draws on the same
+// leave_requests rows serializeLeaveRows already reads — no new columns needed to
+// track consumption, the approved rows themselves are the ledger.
+async function approvedLeaveDaysUsed(
+  membershipId: string,
+  year: number,
+  leaveType: "sick" | "casual",
+) {
+  const { data, error } = await db()
+    .from("leave_requests")
+    .select("requested_day_count,start_date,end_date")
+    .eq("requester_membership_id", membershipId)
+    .eq("leave_type", leaveType)
+    .eq("status", "approved")
+    .gte("start_date", `${year}-01-01`)
+    .lte("start_date", `${year}-12-31`);
+  if (error) throw new Error(error.message);
+  return (data ?? []).reduce(
+    (sum: number, row: AnyRecord) =>
+      sum + numberValue(row.requested_day_count, dateDiffDays(row.start_date, row.end_date)),
+    0,
+  );
+}
+
+export async function leaveBalanceForContext(context: DomainContext, year: number) {
+  const membershipId = context.membership?.id;
+  if (!membershipId) return null;
+  const sickAllowance = numberValue(context.location?.paid_sick_leaves_per_year, 0);
+  const casualAllowance = numberValue(context.location?.paid_casual_leaves_per_year, 0);
+  const [sickUsed, casualUsed] = await Promise.all([
+    approvedLeaveDaysUsed(membershipId, year, "sick"),
+    approvedLeaveDaysUsed(membershipId, year, "casual"),
+  ]);
+  return {
+    year,
+    sick: {
+      used: sickUsed,
+      allowance: sickAllowance,
+      remaining: Math.max(0, sickAllowance - sickUsed),
+    },
+    casual: {
+      used: casualUsed,
+      allowance: casualAllowance,
+      remaining: Math.max(0, casualAllowance - casualUsed),
+    },
+  };
+}
+
 export async function handleLeaveRequests(req: NextRequest) {
   const auth = await requireActiveContext();
   if (!auth.ok) return auth.response;
@@ -2360,7 +2454,13 @@ export async function handleLeaveRequests(req: NextRequest) {
   try {
     if (req.method === "GET") {
       const rows = await serializeLeaveRows(auth.context, getUrl(req).searchParams.get("scope"));
-      return NextResponse.json({ leaveRequests: rows });
+      const officeToday = parseIsoDateKey(
+        dateKeyInTimeZone(new Date(), auth.context.location?.timezone),
+      );
+      const leaveBalance = auth.context.isManager
+        ? null
+        : await leaveBalanceForContext(auth.context, (officeToday ?? new Date()).getUTCFullYear());
+      return NextResponse.json({ leaveRequests: rows, leaveBalance });
     }
 
     const body = await req.json();
@@ -2451,6 +2551,25 @@ export async function handleLeaveRequests(req: NextRequest) {
     const days = daysBetween(start, end);
     if (days > MAX_LEAVE_SPAN_DAYS)
       return jsonError(`A leave request cannot cover more than ${MAX_LEAVE_SPAN_DAYS} days.`);
+
+    const allowance = numberValue(
+      leaveType === "sick"
+        ? auth.context.location?.paid_sick_leaves_per_year
+        : auth.context.location?.paid_casual_leaves_per_year,
+      0,
+    );
+    const year = start.getUTCFullYear();
+    const used = await approvedLeaveDaysUsed(
+      auth.context.membership?.id,
+      year,
+      leaveType as "sick" | "casual",
+    );
+    if (used + days > allowance) {
+      return jsonError(
+        `This request exceeds your ${leaveType} leave balance for ${year}: ${used}/${allowance} days already used, ${days} requested.`,
+      );
+    }
+
     const { data, error } = await db()
       .from("leave_requests")
       .insert({
