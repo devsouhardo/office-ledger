@@ -2616,17 +2616,17 @@ export function serializeTask(
 }
 
 // The composer submits a membership id when a member is picked; older/free-text callers
-// send `assignedToName`. Resolve to a membership id (unique active-member name match),
-// falling back to null (unassigned / whole team) for "Workspace team", blanks, or ambiguity.
+// send `assignedToName`. Resolve to a membership id (unique active-member name match).
+// Zero or multiple matches is an error, not a silent unassignment.
 async function resolveAssigneeMembershipId(
   locationId: string | null | undefined,
   body: AnyRecord,
   members?: AnyRecord[],
-): Promise<string | null> {
+): Promise<{ id: string | null; error?: string }> {
   const explicit = body.assignedToMembershipId ?? body.assignedTo;
-  if (isUuid(explicit)) return explicit;
+  if (isUuid(explicit)) return { id: explicit };
   const name = normalizedText(body.assignedToName);
-  if (!name || name.toLowerCase() === "workspace team") return null;
+  if (!name || name.toLowerCase() === "workspace team") return { id: null };
   const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
   const matches = roster.filter(
     (m: AnyRecord) =>
@@ -2635,7 +2635,14 @@ async function resolveAssigneeMembershipId(
         .trim()
         .toLowerCase() === name.toLowerCase(),
   );
-  return matches.length === 1 ? matches[0].id : null;
+  if (matches.length === 1) return { id: matches[0].id };
+  return {
+    id: null,
+    error:
+      matches.length === 0
+        ? `No active member named "${name}" was found.`
+        : `Multiple active members are named "${name}". Assign by member id instead.`,
+  };
 }
 
 export async function handleTasks(req: NextRequest) {
@@ -2687,6 +2694,12 @@ export async function handleTasks(req: NextRequest) {
       "active",
       "deactivated",
     ]);
+    const assignee = await resolveAssigneeMembershipId(
+      auth.context.membership?.location_id,
+      body,
+      members,
+    );
+    if (assignee.error) return jsonError(assignee.error, 400);
     const { data, error } = await admin
       .from("tasks")
       .insert({
@@ -2697,11 +2710,7 @@ export async function handleTasks(req: NextRequest) {
         status: normalizeTaskStatus(body.status),
         priority: normalizedText(body.priority) || "medium",
         deadline: normalizedText(body.deadline) || null,
-        assigned_to_membership_id: await resolveAssigneeMembershipId(
-          auth.context.membership?.location_id,
-          body,
-          members,
-        ),
+        assigned_to_membership_id: assignee.id,
         assigned_by_membership_id: auth.context.membership?.id,
       })
       .select("*")
@@ -2799,17 +2808,23 @@ export async function handleTaskById(req: Request, taskId: string) {
       "active",
       "deactivated",
     ]);
-    if (
-      (body.assignedToMembershipId !== undefined ||
-        body.assignedToName !== undefined ||
-        body.assignedTo !== undefined) &&
-      auth.context.isManager
-    )
-      patch.assigned_to_membership_id = await resolveAssigneeMembershipId(
+    const explicitId = body.assignedToMembershipId ?? body.assignedTo;
+    const currentAssigneeName = members
+      .find((m: AnyRecord) => m.id === original.assigned_to_membership_id)
+      ?.name?.trim()
+      ?.toLowerCase();
+    const nameChanged =
+      body.assignedToName !== undefined &&
+      normalizedText(body.assignedToName).toLowerCase() !== (currentAssigneeName ?? "");
+    if (auth.context.isManager && (explicitId !== undefined || nameChanged)) {
+      const assignee = await resolveAssigneeMembershipId(
         auth.context.membership?.location_id,
         body,
         members,
       );
+      if (assignee.error) return jsonError(assignee.error, 400);
+      patch.assigned_to_membership_id = assignee.id;
+    }
     if (body.status !== undefined) patch.status = normalizeTaskStatus(body.status);
 
     const { data, error } = await admin
