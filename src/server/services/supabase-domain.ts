@@ -1996,8 +1996,7 @@ export async function handleAttendance(req: NextRequest) {
         }
       }
 
-      const lateByMinutes =
-        checkInMode === "office" ? calculateLateMinutes(auth.context.location, now) : 0;
+      const lateByMinutes = calculateLateMinutes(auth.context.location, now);
       const remoteNeedsApproval =
         checkInMode === "remote" && auth.context.location?.require_remote_approval !== false;
       const lateNeedsReview = lateByMinutes > 0;
