@@ -1748,12 +1748,16 @@ export function serializeAttendance(
   };
 }
 
-function weekRangeForDateKey(dateKey: string) {
+// The work week starts the day after the configured weekend ends, not a hardcoded
+// Monday — so a quota bucket lines up with an office's actual weekend (e.g. Fri/Sat)
+// instead of Western Mon-Sun.
+function weekRangeForDateKey(dateKey: string, weekendDays?: unknown) {
+  const sortedWeekend = sanitizeWeekendDays(weekendDays) ?? [];
+  const weekStartDay = sortedWeekend.length > 0 ? (Math.max(...sortedWeekend) + 1) % 7 : 1;
   const current = new Date(`${dateKey}T00:00:00Z`);
-  const day = current.getUTCDay();
-  const mondayOffset = day === 0 ? -6 : 1 - day;
+  const offset = (current.getUTCDay() - weekStartDay + 7) % 7;
   const start = new Date(current);
-  start.setUTCDate(current.getUTCDate() + mondayOffset);
+  start.setUTCDate(current.getUTCDate() - offset);
   const end = new Date(start);
   end.setUTCDate(start.getUTCDate() + 6);
   return { start: todayKey(start), end: todayKey(end) };
@@ -1973,7 +1977,10 @@ export async function handleAttendance(req: NextRequest) {
 
         const weeklyLimit = numberValue(auth.context.location?.remote_days_per_week, 0);
         if (weeklyLimit > 0) {
-          const { start, end } = weekRangeForDateKey(attendanceDate);
+          const { start, end } = weekRangeForDateKey(
+            attendanceDate,
+            auth.context.location?.weekend_days,
+          );
           const { count, error: countError } = await admin
             .from("attendance_records")
             .select("id", { count: "exact", head: true })
