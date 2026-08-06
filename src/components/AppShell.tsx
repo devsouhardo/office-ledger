@@ -619,7 +619,7 @@ export default function AppShell({
 
   const syncNotificationCount = useCallback(async () => {
     try {
-      const res = await fetch("/api/notifications", { cache: "no-store" });
+      const res = await fetch("/api/notifications?summary=1", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       setUnreadCount(Number(data.unreadCount ?? 0));

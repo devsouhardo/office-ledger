@@ -1,4 +1,4 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { after, type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { AppContext } from "@/server/services/auth-context";
 import { requireActiveMembership, requireOwner } from "@/server/services/auth-context";
@@ -661,9 +661,9 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     payload: { planId: plan.id },
   });
   if (activation.wasCancelled) {
-    await trySendReactivationForTransaction(updated, activation.subscription);
+    after(() => trySendReactivationForTransaction(updated, activation.subscription).catch(() => {}));
   }
-  await trySendReceiptForTransaction(updated, plan);
+  after(() => trySendReceiptForTransaction(updated, plan).catch(() => {}));
 
   return { ok: true as const, transaction: updated };
 }

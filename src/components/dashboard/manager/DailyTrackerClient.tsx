@@ -1,7 +1,8 @@
 "use client";
 
 import { RefreshCw, Search } from "lucide-react";
-import { useDeferredValue, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import {
   DataTable,
   EmptyState,
@@ -224,7 +225,7 @@ export default function DailyTrackerClient() {
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const deferredSearch = useDeferredValue(search.trim());
+  const deferredSearch = useDebouncedValue(search.trim(), 300);
 
   useEffect(() => {
     setPage(1);

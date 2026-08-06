@@ -503,6 +503,7 @@ export default function TaskboardPage() {
                     onChange={(e) => setComposer((c) => ({ ...c, title: e.target.value }))}
                     placeholder="Fix attendance export for monthly reports"
                     required
+                    maxLength={200}
                   />
                 </div>
                 <div className="space-y-1.5 md:col-span-2">
@@ -513,6 +514,7 @@ export default function TaskboardPage() {
                     onChange={(e) => setComposer((c) => ({ ...c, description: e.target.value }))}
                     placeholder="Add context, acceptance criteria, or notes for the team."
                     className="min-h-[6rem]"
+                    maxLength={5000}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -802,6 +804,7 @@ export default function TaskboardPage() {
                     disabled={!canEditSelectedTask}
                     value={issueDraft.title}
                     onChange={(e) => setIssueDraft((c) => ({ ...c, title: e.target.value }))}
+                    maxLength={200}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -811,6 +814,7 @@ export default function TaskboardPage() {
                     value={issueDraft.description}
                     onChange={(e) => setIssueDraft((c) => ({ ...c, description: e.target.value }))}
                     className="min-h-[6rem] resize-y"
+                    maxLength={5000}
                   />
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">

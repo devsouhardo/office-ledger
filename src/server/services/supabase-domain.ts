@@ -65,6 +65,19 @@ export function normalizedText(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+const FIELD_CAPS: Record<string, number> = { title: 200, name: 120, fullName: 120, phone: 32 };
+
+// Everything else a user types (description/content/reason/note) shares the default cap.
+export function tooLongField(body: unknown, defaultMax = 5000): string | null {
+  if (!body || typeof body !== "object") return null;
+  for (const [key, value] of Object.entries(body as AnyRecord)) {
+    if (typeof value !== "string") continue;
+    const max = FIELD_CAPS[key] ?? defaultMax;
+    if (value.trim().length > max) return `${key} is too long (max ${max} characters).`;
+  }
+  return null;
+}
+
 export function normalizeEmail(value: unknown) {
   return normalizedText(value).toLowerCase();
 }
@@ -502,15 +515,14 @@ export async function getMembershipsForLocation(
 
   const { data, error } = await db()
     .from("memberships")
-    .select("*")
+    .select("*, app_users(*)")
     .eq("location_id", locationId)
     .in("status", statuses)
     .order("created_at", { ascending: true });
 
   if (error) throw new Error(error.message);
-  const users = await getAppUsersById((data ?? []).map((m: AnyRecord) => m.user_id));
   return ((data ?? []) as AnyRecord[]).map(
-    (m: AnyRecord) => serializeMembership(m, users.get(m.user_id)) as AnyRecord,
+    (m: AnyRecord) => serializeMembership(m, m.app_users) as AnyRecord,
   );
 }
 
@@ -722,6 +734,18 @@ function isAuthAlreadyRegisteredError(error: unknown) {
 }
 
 async function findAuthUserByEmail(admin: AnyRecord, email: string) {
+  const { data: profile } = await db()
+    .from("app_users")
+    .select("auth_user_id")
+    .eq("email", email)
+    .maybeSingle();
+  if (profile?.auth_user_id) {
+    const { data } = await admin.auth.admin.getUserById(profile.auth_user_id);
+    if (data?.user) return data.user;
+  }
+
+  // Fallback: a half-finished registration can leave an auth user with no
+  // app_users row, so the paginated walk stays as the orphan-case backstop.
   for (let page = 1; page <= 10; page += 1) {
     const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
     if (error) throw new Error(error.message);
@@ -768,6 +792,8 @@ async function validateRegisterPayload(body: AnyRecord) {
 export async function handleRegisterRequestOtp(req: Request) {
   try {
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const payload = await validateRegisterPayload(body);
     if (!payload.ok) return payload.response;
 
@@ -848,6 +874,8 @@ export async function handleRegisterRequestOtp(req: Request) {
 export async function handleRegisterVerify(req: Request) {
   try {
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const payload = await validateRegisterPayload(body);
     if (!payload.ok) return payload.response;
 
@@ -957,6 +985,8 @@ export async function handleCompleteProfile(req: Request) {
 
   try {
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const fullName = normalizedText(body.fullName ?? body.name);
     const phone = normalizedText(body.phone);
     // Bind the email to the verified auth identity — never let the client claim someone
@@ -993,6 +1023,8 @@ export async function handleSetupOrganization(req: Request) {
 
   try {
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const companyName = normalizedText(body.companyName ?? body.name);
     // Fall back to the account email when the form leaves billing email blank (empty string, so `??` won't catch it).
     const billingEmail =
@@ -1171,6 +1203,8 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (!isOwner(auth.context))
         return jsonError("Only organization owners can edit office settings.", 403);
       const body = await req.json();
+      const tooLong = tooLongField(body);
+      if (tooLong) return jsonError(tooLong);
       const orgPatch: AnyRecord = {};
       const locPatch: AnyRecord = {};
 
@@ -1322,6 +1356,8 @@ export async function handleJoinWorkspace(req: NextRequest) {
 
   try {
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const inviteCode = normalizedText(body.inviteCode).toUpperCase();
     const employeeId = normalizedText(body.employeeId).toUpperCase().replace(/\s+/g, "");
     const department = normalizedText(body.department);
@@ -1426,6 +1462,8 @@ export async function handleMembershipAction(req: Request, membershipId: string)
 
   try {
     const body = await req.json().catch(() => ({}));
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const action = normalizedText(body.action || (req.method === "PATCH" ? "update" : ""));
     const admin = db();
     const { data: target, error: targetError } = await admin
@@ -1681,13 +1719,15 @@ export async function handleAttendance(req: NextRequest) {
         .limit(250);
       if (auth.context.role === "employee")
         query = query.eq("membership_id", auth.context.membership?.id);
-      const { data, error } = await query;
+      const [{ data, error }, memberships] = await Promise.all([
+        query,
+        getRawMembershipsForLocation(auth.context.membership?.location_id, [
+          "active",
+          "deactivated",
+        ]),
+      ]);
       if (error) throw new Error(error.message);
 
-      const memberships = await getRawMembershipsForLocation(auth.context.membership?.location_id, [
-        "active",
-        "deactivated",
-      ]);
       const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
       const users = await getAppUsersById(memberships.map((m: AnyRecord) => m.user_id));
       return NextResponse.json({
@@ -1705,6 +1745,8 @@ export async function handleAttendance(req: NextRequest) {
       if (auth.context.isOwner)
         return jsonError("Organization owners are exempt from attendance tracking.", 400);
       const body = await req.json();
+      const tooLong = tooLongField(body);
+      if (tooLong) return jsonError(tooLong);
       const checkInMode = normalizedText(body.checkInType ?? body.check_in_mode).toLowerCase();
       if (!["office", "remote"].includes(checkInMode))
         return jsonError("Choose Office check-in or Remote check-in.");
@@ -1950,6 +1992,8 @@ export async function handleAttendance(req: NextRequest) {
 
     if (req.method === "PATCH") {
       const body = await req.json();
+      const tooLong = tooLongField(body);
+      if (tooLong) return jsonError(tooLong);
       const attendanceId = normalizedText(body.attendanceId);
       if (!attendanceId) return jsonError("Attendance id is required.");
 
@@ -2086,16 +2130,22 @@ export async function serializeLeaveRows(context: DomainContext, scope: string |
     halfQuery = halfQuery.eq("requester_membership_id", context.membership?.id);
   }
 
-  const [{ data: leaves, error: leaveError }, { data: halves, error: halfError }] =
-    await Promise.all([leaveQuery, halfQuery]);
+  const [
+    { data: leaves, error: leaveError },
+    { data: halves, error: halfError },
+    memberships,
+  ] = await Promise.all([
+    leaveQuery,
+    halfQuery,
+    getMembershipsForLocation(context.membership?.location_id, [
+      "active",
+      "pending",
+      "deactivated",
+    ]),
+  ]);
   if (leaveError) throw new Error(leaveError.message);
   if (halfError) throw new Error(halfError.message);
 
-  const memberships = await getMembershipsForLocation(context.membership?.location_id, [
-    "active",
-    "pending",
-    "deactivated",
-  ]);
   const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
 
   const full = (leaves ?? []).map((row: AnyRecord) => ({
@@ -2147,6 +2197,8 @@ export async function handleLeaveRequests(req: NextRequest) {
     }
 
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     // Matches the policy the page already states ("Organization owners and managers
     // do not submit leave requests for themselves") and the form, which only renders
     // for employees. The gate used to stop at isOwner, so a manager could POST a
@@ -2274,6 +2326,8 @@ export async function handleLeaveRequestAction(req: Request, requestId: string) 
 
   try {
     const body = await req.json().catch(() => ({}));
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const action = normalizedText(body.action);
     if (!isUuid(requestId)) return jsonError("Request not found.", 404);
 
@@ -2435,12 +2489,11 @@ export async function handleTasks(req: NextRequest) {
         query = query.or(
           `assigned_to_membership_id.eq.${auth.context.membership?.id},assigned_to_membership_id.is.null`,
         );
-      const { data, error } = await query;
-      if (error) throw new Error(error.message);
-      const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, [
-        "active",
-        "deactivated",
+      const [{ data, error }, memberships] = await Promise.all([
+        query,
+        getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"]),
       ]);
+      if (error) throw new Error(error.message);
       const map = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
       return NextResponse.json({
         tasks: (data ?? []).map((row: AnyRecord) =>
@@ -2455,6 +2508,8 @@ export async function handleTasks(req: NextRequest) {
 
     if (!auth.context.isManager) return jsonError("Only managers can create tasks.", 403);
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const title = normalizedText(body.title);
     if (!title) return jsonError("Task title is required.");
     const { data, error } = await admin
@@ -2554,6 +2609,8 @@ export async function handleTaskById(req: Request, taskId: string) {
     }
 
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const patch: AnyRecord = {};
     if (body.title !== undefined && auth.context.isManager)
       patch.title = normalizedText(body.title);
@@ -2652,6 +2709,8 @@ export async function handleMeetings(req: NextRequest) {
 
     if (!auth.context.isManager) return jsonError("Only managers can create meetings.", 403);
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const title = normalizedText(body.title);
     const meetingDate = normalizedText(body.date ?? body.meetingDate);
     const startTime = normalizedText(body.startTime);
@@ -2726,6 +2785,8 @@ export async function handleMeetingById(req: Request, meetingId: string) {
     }
 
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const patch: AnyRecord = {};
     if (body.title !== undefined) {
       const title = normalizedText(body.title);
@@ -2815,6 +2876,8 @@ export async function handleNotices(req: NextRequest) {
 
     if (!auth.context.isManager) return jsonError("Only managers can create announcements.", 403);
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const title = normalizedText(body.title);
     const content = normalizedText(body.content);
     const audience = normalizedText(body.audience) || "all";
@@ -2890,6 +2953,8 @@ export async function handleNoticeById(req: Request, noticeId: string) {
     }
 
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const patch: AnyRecord = {};
     if (body.title !== undefined) {
       const title = normalizedText(body.title);
@@ -2984,12 +3049,11 @@ export async function handleComplaints(req: Request) {
         .limit(250);
       if (!auth.context.isManager)
         query = query.eq("created_by_membership_id", auth.context.membership?.id);
-      const { data, error } = await query;
-      if (error) throw new Error(error.message);
-      const memberships = await getMembershipsForLocation(auth.context.membership?.location_id, [
-        "active",
-        "deactivated",
+      const [{ data, error }, memberships] = await Promise.all([
+        query,
+        getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"]),
       ]);
+      if (error) throw new Error(error.message);
       const map = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
       return NextResponse.json({
         complaints: (data ?? []).map((row: AnyRecord) =>
@@ -3000,6 +3064,8 @@ export async function handleComplaints(req: Request) {
 
     if (req.method === "POST") {
       const body = await req.json();
+      const tooLong = tooLongField(body);
+      if (tooLong) return jsonError(tooLong);
       const title = normalizedText(body.title);
       const description = normalizedText(body.description);
       if (!title || !description) return jsonError("Title and description are required.");
@@ -3044,6 +3110,8 @@ export async function handleComplaints(req: Request) {
     if (req.method === "PATCH") {
       if (!auth.context.isManager) return jsonError("Only managers can review complaints.", 403);
       const body = await req.json();
+      const tooLong = tooLongField(body);
+      if (tooLong) return jsonError(tooLong);
       const complaintId = normalizedText(body.complaintId ?? body.id);
       const status = normalizedText(body.status);
       if (!complaintId || !["reviewing", "resolved"].includes(status))
@@ -3142,6 +3210,8 @@ export async function handleOfficeHolidays(req: NextRequest) {
     if (!auth.context.isManager)
       return jsonError("Only managers can create holiday requests.", 403);
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const date = normalizedText(body.date ?? body.holidayDate);
     const title = normalizedText(body.title);
     if (!date || !title) return jsonError("Holiday date and title are required.");
@@ -3237,6 +3307,8 @@ export async function handleHolidayById(req: Request, holidayId: string) {
         return NextResponse.json({ holiday: serializeHoliday(data) });
       }
       const body = await req.json();
+      const tooLong = tooLongField(body);
+      if (tooLong) return jsonError(tooLong);
       const patch = {
         holiday_date: normalizedText(body.date ?? body.holidayDate) || original.holiday_date,
         title: normalizedText(body.title) || original.title,
@@ -3260,6 +3332,8 @@ export async function handleHolidayById(req: Request, holidayId: string) {
     }
 
     const body = req.method === "DELETE" ? {} : await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const action = req.method === "DELETE" ? "remove" : "edit";
     const requestPayload: AnyRecord = {
       organization_id: original.organization_id,
@@ -3324,6 +3398,8 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
 
   try {
     const body = await req.json().catch(() => ({}));
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const decision = normalizedText(body.action) === "reject" ? "rejected" : "approved";
     const admin = db();
     // Tenant-scope so an owner can only act on their own org's requests (admin
@@ -3451,6 +3527,15 @@ export async function handleNotifications(req: Request) {
           .is("read_at", null);
         if (error) throw new Error(error.message);
       }
+    }
+    if (req.method === "GET" && getUrl(req).searchParams.get("summary") === "1") {
+      const { count, error } = await admin
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("recipient_membership_id", auth.context.membership?.id)
+        .is("read_at", null);
+      if (error) throw new Error(error.message);
+      return NextResponse.json({ unreadCount: count ?? 0 });
     }
     const { data, error } = await admin
       .from("notifications")
@@ -3870,6 +3955,8 @@ export async function handleProfile(req: Request) {
 
   try {
     const body = await req.json();
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const userPatch: AnyRecord = {};
     const membershipPatch: AnyRecord = {};
 
@@ -4237,15 +4324,16 @@ export async function handleDailyTracker(req: NextRequest) {
     const department = normalizedText(url.searchParams.get("department"));
     const designation = normalizedText(url.searchParams.get("designation"));
 
-    const members = (
-      await getMembershipsForLocation(auth.context.membership?.location_id, ["active"])
-    ).filter((m: AnyRecord) => !m.isOwner);
-    const { data: attendance, error } = await db()
-      .from("attendance_records")
-      .select("*")
-      .eq("location_id", auth.context.membership?.location_id)
-      .eq("attendance_date", selectedDate);
+    const [rawMembers, { data: attendance, error }] = await Promise.all([
+      getMembershipsForLocation(auth.context.membership?.location_id, ["active"]),
+      db()
+        .from("attendance_records")
+        .select("*")
+        .eq("location_id", auth.context.membership?.location_id)
+        .eq("attendance_date", selectedDate),
+    ]);
     if (error) throw new Error(error.message);
+    const members = rawMembers.filter((m: AnyRecord) => !m.isOwner);
     const aMap = new Map<string, AnyRecord>(
       ((attendance ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]),
     );
@@ -4441,6 +4529,8 @@ export async function handlePerformanceCorrection(req: NextRequest) {
 
   try {
     const body = (await req.json().catch(() => ({}))) as Partial<DayCorrectionPayload>;
+    const tooLong = tooLongField(body);
+    if (tooLong) return jsonError(tooLong);
     const membershipId = normalizedText(body.membershipId);
     // The client sends `workDate`; keep `correctionDate` as a fallback for older payloads.
     const correctionDate = normalizedText(body.workDate ?? body.correctionDate);
@@ -4623,23 +4713,26 @@ export async function handlePerformanceIndex(req: NextRequest) {
     const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
 
     const locationId = auth.context.membership?.location_id;
-    const { data, error } = await db().rpc("get_performance_index", {
-      p_location_id: locationId,
-      p_start_date: startDate,
-      p_end_date: endDate,
-      p_segment: segment,
-    });
-    if (error) throw new Error(error.message);
-
-    const { data: dailyStatusData, error: dailyStatusError } = await db().rpc(
-      "get_member_day_status",
-      {
+    const [
+      { data, error },
+      { data: dailyStatusData, error: dailyStatusError },
+      memberships,
+    ] = await Promise.all([
+      db().rpc("get_performance_index", {
         p_location_id: locationId,
         p_start_date: startDate,
         p_end_date: endDate,
         p_segment: segment,
-      },
-    );
+      }),
+      db().rpc("get_member_day_status", {
+        p_location_id: locationId,
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_segment: segment,
+      }),
+      getMembershipsForLocation(locationId, ["active", "deactivated"]),
+    ]);
+    if (error) throw new Error(error.message);
     if (dailyStatusError) throw new Error(dailyStatusError.message);
 
     const dailyAgg = new Map<
@@ -4680,7 +4773,6 @@ export async function handlePerformanceIndex(req: NextRequest) {
     }
 
     const rawRows = (data ?? []) as AnyRecord[];
-    const memberships = await getMembershipsForLocation(locationId, ["active", "deactivated"]);
     const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
 
     let rows = rawRows.map((row) => {
@@ -4834,6 +4926,8 @@ export async function handleEodSummary(req: NextRequest) {
 
     if (req.method === "POST") {
       const body = await req.json().catch(() => ({}));
+      const tooLong = tooLongField(body);
+      if (tooLong) return jsonError(tooLong);
       const date = normalizedText(body.date) || todayKey();
       const { data, error } = await admin.rpc("upsert_eod_manager_note", {
         p_location_id: auth.context.membership?.location_id,

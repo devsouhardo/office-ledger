@@ -204,6 +204,7 @@ export default function AnnouncementsPage() {
                 value={form.title}
                 onChange={(e) => setForm((c) => ({ ...c, title: e.target.value }))}
                 required
+                maxLength={200}
               />
             </div>
             <div className="space-y-1.5">
@@ -214,6 +215,7 @@ export default function AnnouncementsPage() {
                 onChange={(e) => setForm((c) => ({ ...c, content: e.target.value }))}
                 className="min-h-[7rem]"
                 required
+                maxLength={5000}
               />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">

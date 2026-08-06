@@ -20,7 +20,7 @@ import {
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MetricStrip,
   PageContainer,
@@ -606,10 +606,17 @@ function ManagerInboxCard() {
       }
     }
     void loadInbox();
-    const interval = window.setInterval(() => void loadInbox(), 30000);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadInbox();
+    }, 30000);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") void loadInbox();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 
@@ -1015,56 +1022,104 @@ export default function DashboardHome() {
     month: "long",
     year: "numeric",
   });
-  const attendanceToday = snapshot.attendance.filter((e) => e.date === today);
-  const meetingsToday = snapshot.meetings.filter((e) => e.date === today);
-  const openIssues = snapshot.complaints.filter((e) => e.status !== "resolved");
-  const activeTasks = snapshot.tasks.filter((e) => e.status !== "done");
-  const fallbackPresentCount = attendanceToday.filter((e) => e.status === "present").length;
-  const fallbackLateCount = attendanceToday.filter((e) => e.status === "late").length;
-  const fallbackRemoteCount = attendanceToday.filter((e) => e.status === "remote").length;
-  const fallbackLeaveCount = attendanceToday.filter((e) => e.status === "on_leave").length;
-  const fallbackAbsentCount = attendanceToday.filter((e) => e.status === "absent").length;
-  const fallbackTeamSize = Math.max(snapshot.joinedUserIds.length, attendanceToday.length);
-  const fallbackWorkedUnits = fallbackPresentCount + fallbackLateCount + fallbackRemoteCount;
-  const dayMetrics = officialDayMetrics ?? {
-    expectedUnits: fallbackTeamSize,
-    present: fallbackPresentCount,
-    late: fallbackLateCount,
-    remote: fallbackRemoteCount,
-    onLeave: fallbackLeaveCount,
-    absent: fallbackAbsentCount,
-    workedUnits: fallbackWorkedUnits,
-    checkInCount: attendanceToday.length,
-  };
-  const presentTodayCount = dayMetrics.present;
-  const lateTodayCount = dayMetrics.late;
-  const remoteTodayCount = dayMetrics.remote;
-  const leaveTodayCount = dayMetrics.onLeave;
-  const absentTodayCount = dayMetrics.absent;
-  const teamSize = dayMetrics.expectedUnits;
-  const checkInCoverage = teamSize > 0 ? (dayMetrics.checkInCount / teamSize) * 100 : 0;
-  const workedRate = teamSize > 0 ? (dayMetrics.workedUnits / teamSize) * 100 : 0;
-  const urgentTaskCount = activeTasks.filter((e) => e.priority === "urgent").length;
-  const blockedTaskCount = activeTasks.filter((e) => e.status === "blocked").length;
+  const {
+    meetingsToday,
+    openIssues,
+    activeTasks,
+    presentTodayCount,
+    lateTodayCount,
+    remoteTodayCount,
+    leaveTodayCount,
+    absentTodayCount,
+    checkInCoverage,
+    workedRate,
+    urgentTaskCount,
+    blockedTaskCount,
+  } = useMemo(() => {
+    const attendanceToday = snapshot.attendance.filter((e) => e.date === today);
+    const meetingsToday = snapshot.meetings.filter((e) => e.date === today);
+    const openIssues = snapshot.complaints.filter((e) => e.status !== "resolved");
+    const activeTasks = snapshot.tasks.filter((e) => e.status !== "done");
+    const fallbackPresentCount = attendanceToday.filter((e) => e.status === "present").length;
+    const fallbackLateCount = attendanceToday.filter((e) => e.status === "late").length;
+    const fallbackRemoteCount = attendanceToday.filter((e) => e.status === "remote").length;
+    const fallbackLeaveCount = attendanceToday.filter((e) => e.status === "on_leave").length;
+    const fallbackAbsentCount = attendanceToday.filter((e) => e.status === "absent").length;
+    const fallbackTeamSize = Math.max(snapshot.joinedUserIds.length, attendanceToday.length);
+    const fallbackWorkedUnits = fallbackPresentCount + fallbackLateCount + fallbackRemoteCount;
+    const dayMetrics = officialDayMetrics ?? {
+      expectedUnits: fallbackTeamSize,
+      present: fallbackPresentCount,
+      late: fallbackLateCount,
+      remote: fallbackRemoteCount,
+      onLeave: fallbackLeaveCount,
+      absent: fallbackAbsentCount,
+      workedUnits: fallbackWorkedUnits,
+      checkInCount: attendanceToday.length,
+    };
+    const teamSize = dayMetrics.expectedUnits;
+    const checkInCoverage = teamSize > 0 ? (dayMetrics.checkInCount / teamSize) * 100 : 0;
+    const workedRate = teamSize > 0 ? (dayMetrics.workedUnits / teamSize) * 100 : 0;
+    const urgentTaskCount = activeTasks.filter((e) => e.priority === "urgent").length;
+    const blockedTaskCount = activeTasks.filter((e) => e.status === "blocked").length;
 
-  const myAttendance = snapshot.attendance.filter((e) => e.userId === currentUserId);
-  const myAttendanceToday = myAttendance.find((e) => e.date === today);
-  const myAttendanceRows = myAttendance.map((r) => ({ date: r.date, status: r.status }));
+    return {
+      attendanceToday,
+      meetingsToday,
+      openIssues,
+      activeTasks,
+      dayMetrics,
+      presentTodayCount: dayMetrics.present,
+      lateTodayCount: dayMetrics.late,
+      remoteTodayCount: dayMetrics.remote,
+      leaveTodayCount: dayMetrics.onLeave,
+      absentTodayCount: dayMetrics.absent,
+      checkInCoverage,
+      workedRate,
+      urgentTaskCount,
+      blockedTaskCount,
+    };
+  }, [
+    snapshot.attendance,
+    snapshot.meetings,
+    snapshot.complaints,
+    snapshot.tasks,
+    snapshot.joinedUserIds,
+    snapshot.office.capacity,
+    today,
+    officialDayMetrics,
+  ]);
+
+  const { myAttendanceToday, myAttendanceRows } = useMemo(() => {
+    const myAttendance = snapshot.attendance.filter((e) => e.userId === currentUserId);
+    return {
+      myAttendanceToday: myAttendance.find((e) => e.date === today),
+      myAttendanceRows: myAttendance.map((r) => ({ date: r.date, status: r.status })),
+    };
+  }, [snapshot.attendance, currentUserId, today]);
+
   const greetingHour = new Date().getHours();
   const greeting =
     greetingHour < 12 ? "Good morning" : greetingHour < 17 ? "Good afternoon" : "Good evening";
 
-  const attendanceTrend = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date();
-    date.setDate(date.getDate() - (6 - i));
-    const key = date.toISOString().split("T")[0];
-    const count = snapshot.attendance.filter((e) => e.date === key).length;
-    return {
-      day: date.toLocaleDateString("en-US", { weekday: "short" }),
-      attendance: count,
-      target: Math.max(8, Math.round(snapshot.office.capacity * 0.6)),
-    };
-  });
+  const attendanceTrend = useMemo(() => {
+    const countsByDate = new Map<string, number>();
+    for (const record of snapshot.attendance) {
+      countsByDate.set(record.date, (countsByDate.get(record.date) ?? 0) + 1);
+    }
+    const target = Math.max(8, Math.round(snapshot.office.capacity * 0.6));
+    return Array.from({ length: 7 }, (_, i) => {
+      const date = new Date();
+      date.setDate(date.getDate() - (6 - i));
+      const key = date.toISOString().split("T")[0];
+      return {
+        day: date.toLocaleDateString("en-US", { weekday: "short" }),
+        attendance: countsByDate.get(key) ?? 0,
+        target,
+      };
+    });
+  }, [snapshot.attendance, snapshot.office.capacity]);
+
   // Fills mirror the app's status semantics so a color means the same thing
   // here as on the status badges: present=success, remote=info, late=caution,
   // leave=neutral, absent=danger.

@@ -99,6 +99,7 @@ function CompleteProfileContent() {
             placeholder="Jane Smith"
             value={form.fullName}
             onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+            maxLength={120}
           />
         </div>
         <div className="space-y-1.5">
@@ -110,6 +111,7 @@ function CompleteProfileContent() {
             placeholder="+1 555 000 0000"
             value={form.phone}
             onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            maxLength={32}
           />
         </div>
 

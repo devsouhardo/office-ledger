@@ -13,7 +13,8 @@ import {
   Trophy,
   X,
 } from "lucide-react";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import {
   DataTable,
   EmptyState,
@@ -431,7 +432,7 @@ export default function PerformanceIndexClient() {
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const deferredSearch = useDeferredValue(search.trim());
+  const deferredSearch = useDebouncedValue(search.trim(), 300);
 
   /* Daily breakdown state */
   const [selectedRow, setSelectedRow] = useState<PerformanceIndexRow | null>(null);

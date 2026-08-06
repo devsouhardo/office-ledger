@@ -109,6 +109,7 @@ function RegisterPageContent() {
               placeholder="Jane Smith"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
+              maxLength={120}
             />
           </div>
           <div className="space-y-1.5">
@@ -135,6 +136,7 @@ function RegisterPageContent() {
               placeholder="+1 555 000 0000"
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              maxLength={32}
             />
           </div>
           <div className="space-y-1.5">

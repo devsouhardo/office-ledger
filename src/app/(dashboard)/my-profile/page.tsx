@@ -149,6 +149,7 @@ export default function MyProfilePage() {
               <Input
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
+                maxLength={120}
               />
             ) : (
               <p className="text-sm font-medium text-[var(--color-foreground)]">
@@ -167,6 +168,7 @@ export default function MyProfilePage() {
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 placeholder="Contact number"
+                maxLength={32}
               />
             ) : (
               <p className="text-sm font-medium text-[var(--color-foreground)]">

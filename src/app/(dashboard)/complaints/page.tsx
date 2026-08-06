@@ -332,6 +332,7 @@ export default function ComplaintsPage() {
                     value={form.title}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
                     placeholder="AC broken in meeting room"
+                    maxLength={200}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -342,6 +343,7 @@ export default function ComplaintsPage() {
                     onChange={(e) => setForm({ ...form, description: e.target.value })}
                     placeholder="Please provide specific details..."
                     className="min-h-[6rem]"
+                    maxLength={5000}
                   />
                 </div>
                 <div className="space-y-1.5">

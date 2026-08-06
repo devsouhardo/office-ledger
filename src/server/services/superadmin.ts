@@ -249,18 +249,19 @@ async function trySendSubscriptionCancellationEmail(input: {
 }
 
 async function countByOrg(table: string, organizationIds: string[]) {
-  const result = new Map<string, number>();
-  for (const id of organizationIds) result.set(id, 0);
-  if (organizationIds.length === 0) return result;
+  if (organizationIds.length === 0) return new Map<string, number>();
 
-  const { data, error } = await db()
-    .from(table)
-    .select("organization_id")
-    .in("organization_id", organizationIds);
-  if (error) throw new Error(error.message);
-  for (const row of data ?? [])
-    result.set(row.organization_id, (result.get(row.organization_id) ?? 0) + 1);
-  return result;
+  const entries = await Promise.all(
+    organizationIds.map(async (id) => {
+      const { count, error } = await db()
+        .from(table)
+        .select("id", { count: "exact", head: true })
+        .eq("organization_id", id);
+      if (error) throw new Error(error.message);
+      return [id, count ?? 0] as const;
+    }),
+  );
+  return new Map<string, number>(entries);
 }
 
 async function subscriptionsByOrg(organizationIds: string[]): Promise<Map<string, AnyRecord>> {

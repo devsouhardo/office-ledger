@@ -162,11 +162,14 @@ function stringValue(value: unknown, fallback = ""): string {
 
 function normalizeSnapshot(
   snapshot: Partial<WorkspaceSnapshot> | null | undefined,
+  current: WorkspaceSnapshot | null = null,
 ): WorkspaceSnapshot {
   const seed = buildSeedSnapshot();
   const source = snapshot ?? {};
   const office = { ...seed.office, ...(source.office ?? {}) };
   const settings = { ...seed.settings, ...(source.settings ?? {}) };
+  const sameSlice = <K extends keyof WorkspaceSnapshot>(key: K) =>
+    current !== null && source[key] === current[key];
 
   return {
     office,
@@ -178,48 +181,60 @@ function normalizeSnapshot(
       scheduledBreaks: Array.isArray(settings.scheduledBreaks) ? settings.scheduledBreaks : [],
     },
     joinedUserIds: Array.isArray(source.joinedUserIds) ? [...new Set(source.joinedUserIds)] : [],
-    attendance: (Array.isArray(source.attendance) ? source.attendance : [])
-      .map((record) => ({ ...record, date: stringValue(record.date) }))
-      .sort((left, right) => stringValue(right.date).localeCompare(stringValue(left.date))),
-    meetings: (Array.isArray(source.meetings) ? source.meetings : [])
-      .map((meeting) => ({
-        ...meeting,
-        date: stringValue(meeting.date),
-        startTime: stringValue(meeting.startTime),
-      }))
-      .sort((left, right) =>
-        `${stringValue(left.date)}T${stringValue(left.startTime)}`.localeCompare(
-          `${stringValue(right.date)}T${stringValue(right.startTime)}`,
-        ),
-      ),
-    tasks: (Array.isArray(source.tasks) ? source.tasks : [])
-      .map((task) => ({
-        ...task,
-        deadline: stringValue(task.deadline),
-        assignedToName: stringValue(task.assignedToName, "Unassigned"),
-        assignedByName: stringValue(task.assignedByName, "Workspace user"),
-      }))
-      .sort((left, right) => stringValue(left.deadline).localeCompare(stringValue(right.deadline))),
-    complaints: (Array.isArray(source.complaints) ? source.complaints : [])
-      .map((complaint) => {
-        const fallbackAuthor = stringValue(
-          (complaint as ComplaintRecord & { reporterName?: string }).reporterName,
-          "Workspace user",
-        );
-        return {
-          ...complaint,
-          authorLabel: stringValue(complaint.authorLabel, fallbackAuthor),
-          createdAt: stringValue(complaint.createdAt),
-        };
-      })
-      .sort((left, right) =>
-        stringValue(right.createdAt).localeCompare(stringValue(left.createdAt)),
-      ),
-    notices: (Array.isArray(source.notices) ? source.notices : [])
-      .map((notice) => ({ ...notice, createdAt: stringValue(notice.createdAt) }))
-      .sort((left, right) =>
-        stringValue(right.createdAt).localeCompare(stringValue(left.createdAt)),
-      ),
+    attendance: sameSlice("attendance")
+      ? (current as WorkspaceSnapshot).attendance
+      : (Array.isArray(source.attendance) ? source.attendance : [])
+          .map((record) => ({ ...record, date: stringValue(record.date) }))
+          .sort((left, right) => stringValue(right.date).localeCompare(stringValue(left.date))),
+    meetings: sameSlice("meetings")
+      ? (current as WorkspaceSnapshot).meetings
+      : (Array.isArray(source.meetings) ? source.meetings : [])
+          .map((meeting) => ({
+            ...meeting,
+            date: stringValue(meeting.date),
+            startTime: stringValue(meeting.startTime),
+          }))
+          .sort((left, right) =>
+            `${stringValue(left.date)}T${stringValue(left.startTime)}`.localeCompare(
+              `${stringValue(right.date)}T${stringValue(right.startTime)}`,
+            ),
+          ),
+    tasks: sameSlice("tasks")
+      ? (current as WorkspaceSnapshot).tasks
+      : (Array.isArray(source.tasks) ? source.tasks : [])
+          .map((task) => ({
+            ...task,
+            deadline: stringValue(task.deadline),
+            assignedToName: stringValue(task.assignedToName, "Unassigned"),
+            assignedByName: stringValue(task.assignedByName, "Workspace user"),
+          }))
+          .sort((left, right) =>
+            stringValue(left.deadline).localeCompare(stringValue(right.deadline)),
+          ),
+    complaints: sameSlice("complaints")
+      ? (current as WorkspaceSnapshot).complaints
+      : (Array.isArray(source.complaints) ? source.complaints : [])
+          .map((complaint) => {
+            const fallbackAuthor = stringValue(
+              (complaint as ComplaintRecord & { reporterName?: string }).reporterName,
+              "Workspace user",
+            );
+            return {
+              ...complaint,
+              authorLabel: stringValue(complaint.authorLabel, fallbackAuthor),
+              createdAt: stringValue(complaint.createdAt),
+            };
+          })
+          .sort((left, right) =>
+            stringValue(right.createdAt).localeCompare(stringValue(left.createdAt)),
+          ),
+    notices: sameSlice("notices")
+      ? (current as WorkspaceSnapshot).notices
+      : (Array.isArray(source.notices) ? source.notices : [])
+          .map((notice) => ({ ...notice, createdAt: stringValue(notice.createdAt) }))
+          .sort((left, right) =>
+            stringValue(right.createdAt).localeCompare(stringValue(left.createdAt)),
+          ),
   };
 }
 
@@ -252,7 +267,10 @@ export function updateWorkspaceSnapshot(
   next: WorkspaceSnapshot | ((current: WorkspaceSnapshot) => WorkspaceSnapshot),
 ) {
   const current = cachedSnapshot;
-  const snapshot = normalizeSnapshot(typeof next === "function" ? next(current) : next);
+  const snapshot = normalizeSnapshot(
+    typeof next === "function" ? next(current) : next,
+    current,
+  );
 
   cachedSnapshot = snapshot;
 
