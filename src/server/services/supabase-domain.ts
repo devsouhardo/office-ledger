@@ -2158,21 +2158,14 @@ export async function handleAttendance(req: NextRequest) {
       if (body.action === "checkout" || !body.action) {
         if (original.membership_id !== auth.context.membership?.id)
           return jsonError("You can only check out your own attendance.", 403);
-        // Idempotent: a double-tap on the new Check out button must not push the
-        // recorded checkout time later and silently lengthen the day.
-        if (original.check_out_at)
-          return NextResponse.json({
-            attendance: serializeAttendance(
-              original,
-              auth.context.appUser,
-              auth.context.membership,
-            ),
-          });
+        if (original.check_out_at) return jsonError("This attendance record is already checked out.", 409);
+        const today = dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+        if (original.attendance_date !== today)
+          return jsonError("You can only check out today's attendance record.", 403);
         const { data, error } = await admin
           .from("attendance_records")
           .update({
             check_out_at: new Date().toISOString(),
-            missing_checkout_status: "not_required",
           })
           .eq("id", attendanceId)
           .is("check_out_at", null)
