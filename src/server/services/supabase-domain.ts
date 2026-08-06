@@ -1702,6 +1702,20 @@ function normalizeComplaintCategory(value: unknown) {
   return map[category] ?? "general";
 }
 
+// Day-statuses returned by get_member_day_status that don't represent an expected
+// working day for the member (weekend/holiday/not-yet-joined) — excluded from rosters.
+const NON_ROSTER_DAY_STATUSES = new Set(["not_active", "weekend", "holiday"]);
+
+// Maps get_member_day_status's day_status to the tracker's five-bucket status used
+// by the daily tracker and employee profile attendance counts.
+function trackerStatusFromDayStatus(dayStatus: string): "present" | "late" | "remote" | "on_leave" | "absent" {
+  if (["late", "late_pending"].includes(dayStatus)) return "late";
+  if (["remote_pending", "remote_approved"].includes(dayStatus)) return "remote";
+  if (dayStatus === "approved_leave") return "on_leave";
+  if (["absent", "remote_rejected", "half_day_absent"].includes(dayStatus)) return "absent";
+  return "present";
+}
+
 function attendanceUiStatus(row: AnyRecord) {
   if (!row) return "absent";
   if (row.remote_approval_status === "pending") return "remote";
@@ -4502,9 +4516,16 @@ export async function handleEmployeeProfile(userId: string) {
     const appUser = users.get(member.user_id);
     const serializedEmployee = serializeMembership(member, appUser) as AnyRecord;
 
+    const officeToday = dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+    const dayStatusWindowStart = dateKeyInTimeZone(
+      new Date(Date.now() - 89 * 86400000),
+      auth.context.location?.timezone,
+    );
+
     const [
       attendanceResult,
       attendanceCountResult,
+      dayStatusResult,
       tasksResult,
       complaintsResult,
       meetingsResult,
@@ -4519,6 +4540,12 @@ export async function handleEmployeeProfile(userId: string) {
         .from("attendance_records")
         .select("*", { count: "exact", head: true })
         .eq("membership_id", member.id),
+      admin.rpc("get_member_day_status", {
+        p_location_id: member.location_id,
+        p_start_date: dayStatusWindowStart,
+        p_end_date: officeToday,
+        p_segment: "all",
+      }),
       admin
         .from("tasks")
         .select("*")
@@ -4542,11 +4569,15 @@ export async function handleEmployeeProfile(userId: string) {
 
     if (attendanceResult.error) throw new Error(attendanceResult.error.message);
     if (attendanceCountResult.error) throw new Error(attendanceCountResult.error.message);
+    if (dayStatusResult.error) throw new Error(dayStatusResult.error.message);
     if (tasksResult.error) throw new Error(tasksResult.error.message);
     if (complaintsResult.error) throw new Error(complaintsResult.error.message);
     if (meetingsResult.error) throw new Error(meetingsResult.error.message);
 
     const attendanceRows = (attendanceResult.data ?? []) as AnyRecord[];
+    const dayStatusRows = ((dayStatusResult.data ?? []) as AnyRecord[]).filter(
+      (row) => row.membership_id === member.id && !NON_ROSTER_DAY_STATUSES.has(row.day_status),
+    );
     const taskRows = (tasksResult.data ?? []) as AnyRecord[];
     const complaintRows = (complaintsResult.data ?? []) as AnyRecord[];
     const meetingRows = (meetingsResult.data ?? []) as AnyRecord[];
@@ -4588,10 +4619,8 @@ export async function handleEmployeeProfile(userId: string) {
       absent: 0,
     };
 
-    for (const row of attendanceRecords) {
-      if (row.status in attendanceCounts) {
-        attendanceCounts[row.status as keyof typeof attendanceCounts] += 1;
-      }
+    for (const row of dayStatusRows) {
+      attendanceCounts[trackerStatusFromDayStatus(row.day_status)] += 1;
     }
 
     const workingHistory = attendanceRecords
@@ -4701,43 +4730,61 @@ export async function handleDailyTracker(req: NextRequest) {
     const department = normalizedText(url.searchParams.get("department"));
     const designation = normalizedText(url.searchParams.get("designation"));
 
-    const [rawMembers, { data: attendance, error }] = await Promise.all([
-      getMembershipsForLocation(auth.context.membership?.location_id, ["active"]),
-      db()
-        .from("attendance_records")
-        .select("*")
-        .eq("location_id", auth.context.membership?.location_id)
-        .eq("attendance_date", selectedDate),
-    ]);
+    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
+    const [rawMembers, { data: attendance, error: attendanceError }, { data: dailyStatusRows, error }] =
+      await Promise.all([
+        getMembershipsForLocation(auth.context.membership?.location_id, ["active"]),
+        db()
+          .from("attendance_records")
+          .select("*")
+          .eq("location_id", auth.context.membership?.location_id)
+          .eq("attendance_date", selectedDate),
+        db().rpc("get_member_day_status", {
+          p_location_id: auth.context.membership?.location_id,
+          p_start_date: selectedDate,
+          p_end_date: selectedDate,
+          p_segment: segment,
+        }),
+      ]);
+    if (attendanceError) throw new Error(attendanceError.message);
     if (error) throw new Error(error.message);
     const members = rawMembers.filter((m: AnyRecord) => !m.isOwner);
     const aMap = new Map<string, AnyRecord>(
       ((attendance ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]),
     );
+    const dMap = new Map<string, AnyRecord>(
+      ((dailyStatusRows ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]),
+    );
 
-    let rows = members.map((m: AnyRecord) => {
-      const record = aMap.get(m.id);
-      const status = record ? attendanceUiStatus(record) : "absent";
-      return {
-        userId: m.appUserId,
-        membershipId: m.id,
-        employeeId: m.employeeId || "—",
-        name: m.name,
-        role: m.role,
-        designation: m.designation || null,
-        department: m.department || null,
-        checkIn: record?.check_in_at ?? null,
-        checkOut: record?.check_out_at ?? null,
-        status,
-        managerApproved: !["pending", "rejected"].includes(
-          record?.remote_approval_status ?? "not_required",
-        ),
-        approvalRequired: ["pending"].includes(record?.remote_approval_status ?? "not_required"),
-        note: record?.remote_reason ?? record?.late_reason ?? null,
-        remoteApprovalStatus: record?.remote_approval_status ?? null,
-        lateExcuseStatus: record?.late_review_status ?? null,
-      };
-    });
+    let rows = members
+      .map((m: AnyRecord) => {
+        const daily = dMap.get(m.id);
+        // No roster row (or weekend/holiday/not-yet-joined) — the member had no
+        // expected working day, so they don't belong on this date's tracker.
+        if (!daily || NON_ROSTER_DAY_STATUSES.has(daily.day_status)) return null;
+        const record = aMap.get(m.id);
+        const status = trackerStatusFromDayStatus(daily.day_status);
+        return {
+          userId: m.appUserId,
+          membershipId: m.id,
+          employeeId: m.employeeId || "—",
+          name: m.name,
+          role: m.role,
+          designation: m.designation || null,
+          department: m.department || null,
+          checkIn: daily.check_in_at ?? null,
+          checkOut: daily.check_out_at ?? null,
+          status,
+          managerApproved: !["pending", "rejected"].includes(
+            daily.remote_approval_status ?? "not_required",
+          ),
+          approvalRequired: daily.remote_approval_status === "pending",
+          note: record?.remote_reason ?? record?.late_reason ?? null,
+          remoteApprovalStatus: daily.remote_approval_status ?? null,
+          lateExcuseStatus: daily.late_review_status ?? null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
 
     if (search)
       rows = rows.filter((row) =>
@@ -5098,24 +5145,51 @@ export async function handlePerformanceIndex(req: NextRequest) {
     const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
 
     const locationId = auth.context.membership?.location_id;
-    const [{ data, error }, { data: dailyStatusData, error: dailyStatusError }, memberships] =
-      await Promise.all([
-        db().rpc("get_performance_index", {
-          p_location_id: locationId,
-          p_start_date: startDate,
-          p_end_date: endDate,
-          p_segment: segment,
-        }),
-        db().rpc("get_member_day_status", {
-          p_location_id: locationId,
-          p_start_date: startDate,
-          p_end_date: endDate,
-          p_segment: segment,
-        }),
-        getMembershipsForLocation(locationId, ["active", "deactivated"]),
-      ]);
+    const [
+      { data, error },
+      { data: dailyStatusData, error: dailyStatusError },
+      memberships,
+      { data: leaveRows, error: leaveError },
+    ] = await Promise.all([
+      db().rpc("get_performance_index", {
+        p_location_id: locationId,
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_segment: segment,
+      }),
+      db().rpc("get_member_day_status", {
+        p_location_id: locationId,
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_segment: segment,
+      }),
+      getMembershipsForLocation(locationId, ["active", "deactivated"]),
+      db()
+        .from("leave_requests")
+        .select("requester_membership_id, leave_type, start_date, end_date")
+        .eq("location_id", locationId)
+        .eq("status", "approved")
+        .lte("start_date", endDate)
+        .gte("end_date", startDate),
+    ]);
     if (error) throw new Error(error.message);
     if (dailyStatusError) throw new Error(dailyStatusError.message);
+    if (leaveError) throw new Error(leaveError.message);
+
+    const leaveTypeAgg = new Map<string, { sickDays: number; casualDays: number }>();
+    for (const leave of (leaveRows ?? []) as AnyRecord[]) {
+      if (leave.leave_type !== "sick" && leave.leave_type !== "casual") continue;
+      const overlapStart = leave.start_date > startDate ? leave.start_date : startDate;
+      const overlapEnd = leave.end_date < endDate ? leave.end_date : endDate;
+      const overlapDays = dateDiffDays(overlapStart, overlapEnd);
+      const current = leaveTypeAgg.get(leave.requester_membership_id) ?? {
+        sickDays: 0,
+        casualDays: 0,
+      };
+      if (leave.leave_type === "sick") current.sickDays += overlapDays;
+      else current.casualDays += overlapDays;
+      leaveTypeAgg.set(leave.requester_membership_id, current);
+    }
 
     const dailyAgg = new Map<
       string,
@@ -5163,6 +5237,7 @@ export async function handlePerformanceIndex(req: NextRequest) {
       const approvedLeaves = Number(row.approved_leave_days ?? 0);
       const effectiveExpectedDays = Math.max(expectedDays - approvedLeaves, 0);
       const daily = dailyAgg.get(row.membership_id);
+      const leave = leaveTypeAgg.get(row.membership_id);
       const workedDays = Number(row.worked_days ?? 0);
       const absenceDays = Number((daily?.absenceDays ?? Number(row.absent_days ?? 0)).toFixed(2));
       const trackedHours = Number(row.tracked_minutes ?? 0) / 60;
@@ -5189,11 +5264,10 @@ export async function handlePerformanceIndex(req: NextRequest) {
         absentCount: absenceDays,
         noShowCount: noShowDays,
         paidLeaveCount: approvedLeaves,
-        sickLeaveCount: 0,
-        casualLeaveCount: 0,
-        unpaidLeaveCount: Number(
-          (daily?.remoteRejectedDays ?? 0) + (daily?.remotePendingDays ?? 0),
-        ),
+        sickLeaveCount: leave?.sickDays ?? 0,
+        casualLeaveCount: leave?.casualDays ?? 0,
+        unpaidLeaveCount: Number(daily?.remoteRejectedDays ?? 0),
+        pendingReviewCount: Number(daily?.remotePendingDays ?? 0),
         approvedLeaves,
         totalWorkingHours: Number(trackedHours.toFixed(2)),
         attendanceScore,

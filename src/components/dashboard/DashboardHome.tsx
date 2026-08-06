@@ -1050,7 +1050,7 @@ export default function DashboardHome() {
 
   const currentUserName = session?.user?.name ?? "there";
   const currentUserId = session?.user?.appUserId ?? session?.user?.id ?? "guest";
-  const currentUserFirstName = currentUserName.split(" ")[0]?.toLowerCase() ?? "";
+  const currentUserNormalizedName = currentUserName.trim().toLowerCase();
 
   // AppShell intentionally loads only shell-owned workspace identity/notices. The
   // dashboard is the one page that renders all four operational collections, so it
@@ -1333,7 +1333,8 @@ export default function DashboardHome() {
 
   if (isEmployee) {
     const myPendingTasks = snapshot.tasks.filter(
-      (t) => t.status !== "done" && t.assignedToName.toLowerCase().includes(currentUserFirstName),
+      (t) =>
+        t.status !== "done" && t.assignedToName.trim().toLowerCase() === currentUserNormalizedName,
     ).length;
     const presentDays = myAttendanceRows.filter((r) => r.status === "present").length;
     const lateDays = myAttendanceRows.filter((r) => r.status === "late").length;
