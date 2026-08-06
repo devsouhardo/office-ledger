@@ -174,6 +174,12 @@ export default function NotificationsPage() {
     return () => abortRef.current?.abort();
   }, []);
 
+  useEffect(() => {
+    const handler = () => void load();
+    window.addEventListener("office-ledger:notifications-synced", handler);
+    return () => window.removeEventListener("office-ledger:notifications-synced", handler);
+  }, []);
+
   const markAllRead = async () => {
     setMarking(true);
     setError("");
@@ -203,16 +209,23 @@ export default function NotificationsPage() {
   // a failure rolls the row back so the UI never lies about server state.
   const markOneRead = (item: NotificationItem) => {
     if (item.status !== "unread") return;
-    const remaining = items.filter((n) => n.status === "unread" && n.id !== item.id).length;
-    setItems((prev) => prev.map((n) => (n.id === item.id ? { ...n, status: "read" } : n)));
-    emitNotificationCount(remaining);
+    setItems((prev) => {
+      const next = prev.map((n) => (n.id === item.id ? { ...n, status: "read" as const } : n));
+      emitNotificationCount(next.filter((n) => n.status === "unread").length);
+      return next;
+    });
     fetch(`/api/notifications/${item.id}`, { method: "PATCH", keepalive: true })
       .then((r) => {
         if (!r.ok) throw new Error("mark-read failed");
       })
       .catch(() => {
-        setItems((prev) => prev.map((n) => (n.id === item.id ? { ...n, status: "unread" } : n)));
-        emitNotificationCount(remaining + 1);
+        setItems((prev) => {
+          const next = prev.map((n) =>
+            n.id === item.id ? { ...n, status: "unread" as const } : n,
+          );
+          emitNotificationCount(next.filter((n) => n.status === "unread").length);
+          return next;
+        });
         setError("Couldn't mark that notification read. Try again.");
       });
   };

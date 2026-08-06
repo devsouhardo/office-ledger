@@ -20,10 +20,12 @@ function createMockAdmin(options: {
   deleteUserImpl: (id: string) => Promise<{ error: { message: string } | null }>;
   appUsersByAuthId?: Record<string, { id: string }>;
   orgsByCreatorId?: Record<string, { id: string }[]>;
+  failUpdateWhenStatus?: string;
 }) {
   const taskStore = new Map(options.tasks.map((t) => [t.id, { ...t }]));
   const appUsersByAuthId = options.appUsersByAuthId ?? {};
   const orgsByCreatorId = options.orgsByCreatorId ?? {};
+  const failUpdateWhenStatus = options.failUpdateWhenStatus;
 
   function tasksQuery() {
     const state: { statusIn?: string[] } = {};
@@ -52,6 +54,9 @@ function createMockAdmin(options: {
       update(patch: Record<string, unknown>) {
         return {
           eq(_col: string, id: string) {
+            if (failUpdateWhenStatus && patch.status === failUpdateWhenStatus) {
+              return Promise.resolve({ error: { message: `mock update failure for ${patch.status}` } });
+            }
             const row = taskStore.get(id);
             if (row) Object.assign(row, patch);
             return Promise.resolve({ error: null });
@@ -200,6 +205,28 @@ test("Bug 2: exhausted tasks (retry_count >= max_retries) are not selected", asy
   const result = await cleanupAuthUsers(ORG_ID, admin);
   assert.equal(result.completed, 0);
   assert.equal(deleteCalls, 0);
+});
+
+test("failed status write after successful deleteUser is counted as failed, not completed", async () => {
+  const { admin, taskStore } = createMockAdmin({
+    tasks: [
+      {
+        id: "task-1",
+        resource_id: AUTH_USER_ID,
+        status: "pending",
+        retry_count: 0,
+        max_retries: 3,
+      },
+    ],
+    deleteUserImpl: async () => ({ error: null }),
+    failUpdateWhenStatus: "completed",
+  });
+
+  const result = await cleanupAuthUsers(ORG_ID, admin);
+  assert.equal(result.completed, 0);
+  assert.equal(result.failed, 1);
+  assert.equal(taskStore.get("task-1")!.status, "failed");
+  assert.match(String(taskStore.get("task-1")!.last_error), /Failed to mark task completed/);
 });
 
 test("Bug 3 / TC-9: skip deleteUser when user still created_by on another org", async () => {

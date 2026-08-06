@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveRequestIp } from "../src/server/services/request-ip.ts";
+import { classifyIp, resolveRequestIp } from "../src/server/services/request-ip.ts";
 
 const OFFICE = "203.0.114.10";
 const HOME = "198.51.101.7";
@@ -90,4 +90,10 @@ test("no forwarding header at all is missing, not usable", () => {
   assert.equal(resolved.ip, null);
   assert.equal(resolved.kind, "missing");
   assert.equal(resolved.usable, false);
+});
+
+test("only the reserved 192.0.0/24 and 192.0.2/24 blocks are rejected", () => {
+  assert.equal(classifyIp("192.0.0.5"), "reserved");
+  assert.equal(classifyIp("192.0.2.5"), "reserved");
+  assert.equal(classifyIp("192.0.5.5"), "public");
 });

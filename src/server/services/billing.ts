@@ -7,7 +7,11 @@ import {
   sendSubscriptionReactivatedEmail,
 } from "@/server/services/email/workflows";
 import { verifyIpnSignature } from "@/server/services/sslcommerz-signature";
-import { GRACE_EXPIRED_SUSPENSION_REASON } from "@/server/services/subscription-lifecycle";
+import {
+  DEFAULT_SUBSCRIPTION_GRACE_PERIOD_SECONDS as DEFAULT_GRACE_PERIOD_SECONDS,
+  DEFAULT_SUBSCRIPTION_REMINDER_BEFORE_SECONDS as DEFAULT_REMINDER_BEFORE_SECONDS,
+  GRACE_EXPIRED_SUSPENSION_REASON,
+} from "@/server/services/subscription-lifecycle";
 
 type AnyRecord = Record<string, any>;
 
@@ -17,7 +21,6 @@ export type BillingAdminClient = { from: (table: string) => any };
 // with DEFAULT_BILLING_PLAN_CODE unset can't subscribe a customer to a test plan.
 const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_monthly";
 const VALID_GATEWAY_STATUSES = new Set(["VALID", "VALIDATED"]);
-const DEFAULT_GRACE_PERIOD_SECONDS = 3 * 24 * 60 * 60;
 
 function db() {
   return createSupabaseAdminClient() as any;
@@ -93,6 +96,13 @@ function planGraceSeconds(plan?: AnyRecord | null) {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_GRACE_PERIOD_SECONDS;
 }
 
+function planReminderBeforeSeconds(plan?: AnyRecord | null) {
+  const parsed = Number(plan?.reminder_before_seconds ?? DEFAULT_REMINDER_BEFORE_SECONDS);
+  return Number.isFinite(parsed) && parsed >= 0
+    ? Math.floor(parsed)
+    : DEFAULT_REMINDER_BEFORE_SECONDS;
+}
+
 function periodEndFor(plan: AnyRecord, start: Date) {
   const next = new Date(start);
   const count = planIntervalCount(plan);
@@ -153,7 +163,7 @@ function serializePlan(row: AnyRecord | null) {
     intervalCount: planIntervalCount(row),
     intervalUnit: planIntervalUnit(row),
     gracePeriodSeconds: planGraceSeconds(row),
-    reminderBeforeSeconds: Number(row.reminder_before_seconds ?? DEFAULT_GRACE_PERIOD_SECONDS),
+    reminderBeforeSeconds: planReminderBeforeSeconds(row),
   };
 }
 
@@ -744,7 +754,9 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     payload: { planId: plan.id },
   });
   if (activation.wasCancelled) {
-    after(() => trySendReactivationForTransaction(updated, activation.subscription).catch(() => {}));
+    after(() =>
+      trySendReactivationForTransaction(updated, activation.subscription).catch(() => {}),
+    );
   }
   after(() => trySendReceiptForTransaction(updated, plan).catch(() => {}));
 
@@ -1009,41 +1021,82 @@ export async function handleBillingIpn(req: NextRequest) {
   }
 }
 
+// Only these fields are persisted from a fail/cancel callback — never the raw body,
+// which is otherwise attacker-controlled once the signature is verified.
+const FAILURE_CALLBACK_FIELDS = [
+  "tran_id",
+  "val_id",
+  "amount",
+  "currency",
+  "status",
+  "error",
+  "failedreason",
+  "bank_tran_id",
+  "card_type",
+  "card_no",
+  "card_issuer",
+  "card_brand",
+  "risk_level",
+  "risk_title",
+  "verify_key",
+] as const;
+
+function pickFailureCallbackFields(payload: AnyRecord) {
+  const picked: AnyRecord = {};
+  for (const field of FAILURE_CALLBACK_FIELDS) {
+    if (payload[field] !== undefined) picked[field] = payload[field];
+  }
+  return picked;
+}
+
 export async function handleBillingFailure(req: NextRequest, status: "failed" | "cancelled") {
   const payload = await readGatewayPayload(req);
   const tranId = normalizedText(payload.tran_id);
 
-  if (tranId) {
-    const { data: transaction } = await db()
-      .from("payment_transactions")
-      .select("*")
-      .eq("tran_id", tranId)
-      .maybeSingle();
-    if (transaction) {
-      // Never overwrite an already-finalized (valid/validated) payment: a duplicate/late
-      // or forged fail|cancel callback must not flip a paid, receipted transaction. The
-      // status filter is an atomic guard; if it matches nothing we also skip the event log.
-      const { data: changed } = await db()
-        .from("payment_transactions")
-        .update({
-          status,
-          callback_payload: payload,
-          failure_reason:
-            normalizedText(payload.error) || normalizedText(payload.failedreason) || status,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", transaction.id)
-        .in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"])
-        .select("id");
-      if (changed && changed.length > 0) {
-        await logPaymentEvent({
-          organizationId: transaction.organization_id,
-          transactionId: transaction.id,
-          eventType: `sslcommerz.${status}`,
-          payload,
-        });
-      }
-    }
+  // Fail/cancel URLs are public gateway callbacks. Require the same signed hash as
+  // the other callback paths before even looking up a transaction, and never write
+  // attacker-controlled data or an audit event when verification fails.
+  const { storePassword } = getSslcommerzEnv();
+  if (!tranId || !verifyIpnSignature(payload, storePassword)) {
+    console.error("[billing] rejected unsigned fail/cancel callback", {
+      callbackStatus: status,
+      hasTransactionId: Boolean(tranId),
+      hasSignature: Boolean(normalizedText(payload.verify_sign)),
+    });
+    return redirectToBilling(req, { payment: "failed", reason: "Payment verification failed." });
+  }
+
+  const { data: transaction, error: transactionError } = await db()
+    .from("payment_transactions")
+    .select("*")
+    .eq("tran_id", tranId)
+    .maybeSingle();
+  if (transactionError) throw new Error(transactionError.message);
+  if (!transaction) return redirectToBilling(req, { payment: status });
+
+  // Never overwrite an already-finalized (valid/validated) payment: a duplicate/late
+  // fail|cancel callback must not flip a paid, receipted transaction. The status filter
+  // is an atomic guard; if it matches nothing we also skip the event log.
+  const safePayload = pickFailureCallbackFields(payload);
+  const { data: changed } = await db()
+    .from("payment_transactions")
+    .update({
+      status,
+      callback_payload: safePayload,
+      failure_reason:
+        normalizedText(payload.error) || normalizedText(payload.failedreason) || status,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", transaction.id)
+    .in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"])
+    .select("id");
+  if (changed && changed.length > 0) {
+    await logPaymentEvent({
+      organizationId: transaction.organization_id,
+      transactionId: transaction.id,
+      eventType: `sslcommerz.${status}`,
+      payload: safePayload,
+    });
   }
 
   return redirectToBilling(req, { payment: status });

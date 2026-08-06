@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
+import { formatDateKeyInTimeZone } from "@/lib/manager-reporting";
 import { DASHBOARD_SPLASH_PENDING_KEY } from "@/lib/session-lifecycle";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
@@ -81,15 +82,6 @@ const CHECKIN_OPTIONS: {
   { status: "present", label: "Office", icon: MapPin, description: "Working from the office" },
   { status: "remote", label: "Remote", icon: CalendarClock, description: "Working from home" },
 ];
-
-function formatDateKeyInTimeZone(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
 
 type DashboardDayMetrics = {
   expectedUnits: number;
@@ -1003,27 +995,44 @@ export default function DashboardHome() {
   const isOrganizationOwner = Boolean(session?.user?.isSupermanager);
   const [officialDayMetrics, setOfficialDayMetrics] = useState<DashboardDayMetrics | null>(null);
   const [workspaceHydrationTimedOut, setWorkspaceHydrationTimedOut] = useState(false);
-  const [showInitialSplash, setShowInitialSplash] = useState(() => {
-    if (typeof window === "undefined") return false;
+  const [showInitialSplash, setShowInitialSplash] = useState(false);
+
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    return (
+    if (
       window.sessionStorage.getItem(DASHBOARD_SPLASH_PENDING_KEY) === "1" ||
       params.get("login") === "1"
-    );
-  });
+    ) {
+      setShowInitialSplash(true);
+    }
+  }, []);
 
   const currentUserName = session?.user?.name ?? "there";
   const currentUserId = session?.user?.appUserId ?? session?.user?.id ?? "guest";
   const currentUserFirstName = currentUserName.split(" ")[0]?.toLowerCase() ?? "";
 
+  // Re-derived on an interval and on focus so a dashboard left open past
+  // office-midnight doesn't keep serving yesterday's date/greeting.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const interval = window.setInterval(tick, 60000);
+    window.addEventListener("focus", tick);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", tick);
+    };
+  }, []);
+
   const officeTz = snapshot.office.timezone || "Asia/Dhaka";
-  const today = formatDateKeyInTimeZone(new Date(), officeTz);
-  const todayLabel = new Date().toLocaleDateString("en-GB", {
+  const today = formatDateKeyInTimeZone(now, officeTz);
+  const todayLabel = new Intl.DateTimeFormat("en-GB", {
+    timeZone: officeTz,
     weekday: "long",
     day: "numeric",
     month: "long",
     year: "numeric",
-  });
+  }).format(now);
   const {
     meetingsToday,
     openIssues,
@@ -1090,7 +1099,6 @@ export default function DashboardHome() {
     snapshot.complaints,
     snapshot.tasks,
     snapshot.joinedUserIds,
-    snapshot.office.capacity,
     today,
     officialDayMetrics,
   ]);
@@ -1103,7 +1111,13 @@ export default function DashboardHome() {
     };
   }, [snapshot.attendance, currentUserId, today]);
 
-  const greetingHour = new Date().getHours();
+  const greetingHour = Number(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: officeTz,
+      hour: "numeric",
+      hourCycle: "h23",
+    }).format(now),
+  );
   const greeting =
     greetingHour < 12 ? "Good morning" : greetingHour < 17 ? "Good afternoon" : "Good evening";
 
@@ -1112,7 +1126,6 @@ export default function DashboardHome() {
     for (const record of snapshot.attendance) {
       countsByDate.set(record.date, (countsByDate.get(record.date) ?? 0) + 1);
     }
-    const target = Math.max(8, Math.round(snapshot.office.capacity * 0.6));
     return Array.from({ length: 7 }, (_, i) => {
       const date = new Date();
       date.setDate(date.getDate() - (6 - i));
@@ -1120,10 +1133,9 @@ export default function DashboardHome() {
       return {
         day: date.toLocaleDateString("en-US", { weekday: "short" }),
         attendance: countsByDate.get(key) ?? 0,
-        target,
       };
     });
-  }, [snapshot.attendance, snapshot.office.capacity]);
+  }, [snapshot.attendance]);
 
   // Fills mirror the app's status semantics so a color means the same thing
   // here as on the status badges: present=success, remote=info, late=caution,

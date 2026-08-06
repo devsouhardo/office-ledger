@@ -11,7 +11,7 @@ import {
   Wifi,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   EmptyState,
   InlineAlert,
@@ -87,6 +87,7 @@ export default function AttendancePage() {
   const [selectedApprovalIds, setSelectedApprovalIds] = useState<Set<string>>(new Set());
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(null);
   const [networkLoading, setNetworkLoading] = useState(false);
+  const bulkInProgress = useRef(false);
 
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isManager = role === "manager" || role === "superadmin";
@@ -249,7 +250,7 @@ export default function AttendancePage() {
       if (showError) setError("Failed to update attendance.");
       return false;
     } finally {
-      setReviewingId(null);
+      if (!bulkInProgress.current) setReviewingId(null);
     }
   };
 
@@ -293,12 +294,17 @@ export default function AttendancePage() {
       return;
     setReviewingId("bulk");
     setError("");
+    bulkInProgress.current = true;
     let failed = 0;
-    for (const record of selectedApprovals) {
-      const ok = await handleReview(record.id, action, false);
-      if (!ok) failed += 1;
+    try {
+      for (const record of selectedApprovals) {
+        const ok = await handleReview(record.id, action, false);
+        if (!ok) failed += 1;
+      }
+    } finally {
+      bulkInProgress.current = false;
+      setReviewingId(null);
     }
-    setReviewingId(null);
     if (failed > 0) setError(`${selectedApprovals.length - failed} updated. ${failed} failed.`);
   };
 

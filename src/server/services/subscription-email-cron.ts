@@ -14,6 +14,8 @@ type AnyRecord = Record<string, any>;
 
 export type SubscriptionCronAdminClient = { from: (table: string) => any };
 
+const QUERY_PAGE_SIZE = 1000;
+
 function defaultAdmin(): SubscriptionCronAdminClient {
   return createSupabaseAdminClient() as any;
 }
@@ -29,6 +31,19 @@ function cronAuthorized(req: NextRequest) {
   return safeEqual(header, `Bearer ${secret}`)
     ? { ok: true as const }
     : { ok: false as const, status: 401, error: "Unauthorized cron request." };
+}
+
+async function loadRowsByIds(admin: SubscriptionCronAdminClient, table: string, ids: string[]) {
+  const rows: AnyRecord[] = [];
+  for (let offset = 0; offset < ids.length; offset += QUERY_PAGE_SIZE) {
+    const { data, error } = await admin
+      .from(table)
+      .select("*")
+      .in("id", ids.slice(offset, offset + QUERY_PAGE_SIZE));
+    if (error) throw new Error(error.message);
+    rows.push(...(data ?? []));
+  }
+  return rows;
 }
 
 // ponytail: best-effort audit log — a failure here must never abort the cron run,
@@ -81,6 +96,7 @@ async function sendLifecycleEmail(input: {
     graceEndsAt: input.subscription.current_period_end
       ? graceEndsAt(input.subscription.current_period_end, input.plan?.grace_period_seconds)
       : null,
+    gracePeriodSeconds: input.plan?.grace_period_seconds ?? null,
   });
 }
 
@@ -125,6 +141,17 @@ async function suspendExpiredOrganization(
 
   if (error) throw new Error(error.message);
   if (!updatedRows?.length) return false;
+
+  // Without this, the subscription row stays "status: active" forever with a past
+  // current_period_end — the active scan below re-selects it on every future run for
+  // all time. "cancelled" is the only terminal value the check constraint allows
+  // (supabase/migrations/202606100003_sslcommerz_billing.sql); "expired" is not valid.
+  const { error: subscriptionError } = await admin
+    .from("organization_subscriptions")
+    .update({ status: "cancelled", updated_at: now })
+    .eq("id", stillShutdown.id)
+    .eq("status", "active");
+  if (subscriptionError) throw new Error(subscriptionError.message);
 
   await admin.from("payment_events").insert({
     organization_id: organization.id,
@@ -193,37 +220,39 @@ export async function handleSubscriptionEmailCron(
   };
 
   try {
-    const { data: subscriptions, error } = await admin
-      .from("organization_subscriptions")
-      .select("*")
-      .eq("status", "active")
-      .not("current_period_end", "is", null);
+    // PostgREST caps unbounded selects at 1000 rows by default, and there is no error
+    // to notice when that cap is hit — reminders/suspensions for the rest of the tenants
+    // would silently never fire. Page through in batches until a short page comes back.
+    const subs: AnyRecord[] = [];
+    for (let offset = 0; ; offset += QUERY_PAGE_SIZE) {
+      const { data: page, error } = await admin
+        .from("organization_subscriptions")
+        .select("*")
+        .eq("status", "active")
+        .not("current_period_end", "is", null)
+        .order("id", { ascending: true })
+        .range(offset, offset + QUERY_PAGE_SIZE - 1);
 
-    if (error) throw new Error(error.message);
-
-    const subs: AnyRecord[] = subscriptions ?? [];
+      if (error) throw new Error(error.message);
+      subs.push(...(page ?? []));
+      if (!page || page.length < QUERY_PAGE_SIZE) break;
+    }
 
     // Batch the plan/organization/owner lookups instead of 3 queries per row.
     const planIds = [...new Set(subs.map((s) => s.plan_id).filter(Boolean))];
     const plansById = new Map<string, AnyRecord>();
     if (planIds.length) {
-      const { data, error: planError } = await admin
-        .from("billing_plans")
-        .select("*")
-        .in("id", planIds);
-      if (planError) throw new Error(planError.message);
-      for (const plan of data ?? []) plansById.set(plan.id, plan);
+      for (const plan of await loadRowsByIds(admin, "billing_plans", planIds)) {
+        plansById.set(plan.id, plan);
+      }
     }
 
     const orgIds = [...new Set(subs.map((s) => s.organization_id).filter(Boolean))];
     const orgsById = new Map<string, AnyRecord>();
     if (orgIds.length) {
-      const { data, error: orgError } = await admin
-        .from("organizations")
-        .select("*")
-        .in("id", orgIds);
-      if (orgError) throw new Error(orgError.message);
-      for (const org of data ?? []) orgsById.set(org.id, org);
+      for (const org of await loadRowsByIds(admin, "organizations", orgIds)) {
+        orgsById.set(org.id, org);
+      }
     }
 
     // Owners live on the organization rows, so batch them only after orgs load.
@@ -232,12 +261,9 @@ export async function handleSubscriptionEmailCron(
     ];
     const ownersById = new Map<string, AnyRecord>();
     if (ownerIds.length) {
-      const { data, error: ownerError } = await admin
-        .from("app_users")
-        .select("*")
-        .in("id", ownerIds);
-      if (ownerError) throw new Error(ownerError.message);
-      for (const owner of data ?? []) ownersById.set(owner.id, owner);
+      for (const owner of await loadRowsByIds(admin, "app_users", ownerIds)) {
+        ownersById.set(owner.id, owner);
+      }
     }
 
     for (const subscription of subs) {

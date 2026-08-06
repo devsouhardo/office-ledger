@@ -142,22 +142,21 @@ export default function SettingsPage() {
           throw new Error(data?.error || "Failed to save.");
         }
         const data = await response.json();
-        if (data?.workspace) {
-          const ws = data.workspace;
-          const next = {
-            officeStartTime: ws.officeStartTime ?? form.officeStartTime,
-            officeEndTime: ws.officeEndTime ?? form.officeEndTime,
-            lateThresholdMinutes: ws.lateThresholdMinutes ?? form.lateThresholdMinutes,
-            weekendDays: Array.isArray(ws.weekendDays) ? ws.weekendDays : form.weekendDays,
-            remoteDaysPerWeek: ws.remoteDaysPerWeek ?? form.remoteDaysPerWeek,
-            requireManagerApproval: ws.requireManagerApproval ?? form.requireManagerApproval,
-            scheduledBreaks: Array.isArray(ws.scheduledBreaks)
-              ? ws.scheduledBreaks
-              : form.scheduledBreaks,
-          };
-          setSnapshot((current) => ({ ...current, settings: next }));
-          setForm(next);
-        }
+        if (!data?.workspace) throw new Error("Save did not return the updated workspace.");
+        const ws = data.workspace;
+        const next = {
+          officeStartTime: ws.officeStartTime ?? form.officeStartTime,
+          officeEndTime: ws.officeEndTime ?? form.officeEndTime,
+          lateThresholdMinutes: ws.lateThresholdMinutes ?? form.lateThresholdMinutes,
+          weekendDays: Array.isArray(ws.weekendDays) ? ws.weekendDays : form.weekendDays,
+          remoteDaysPerWeek: ws.remoteDaysPerWeek ?? form.remoteDaysPerWeek,
+          requireManagerApproval: ws.requireManagerApproval ?? form.requireManagerApproval,
+          scheduledBreaks: Array.isArray(ws.scheduledBreaks)
+            ? ws.scheduledBreaks
+            : form.scheduledBreaks,
+        };
+        setSnapshot((current) => ({ ...current, settings: next }));
+        setForm(next);
       }
       setHasLocalChanges(false);
       setIsEditing(false);
@@ -360,14 +359,16 @@ export default function SettingsPage() {
                     label: "Office start time",
                     type: "time",
                     value: form.officeStartTime,
-                    onChange: (v: string) => updateForm({ ...form, officeStartTime: v }),
+                    onChange: (v: string) =>
+                      updateForm((current) => ({ ...current, officeStartTime: v })),
                   },
                   {
                     id: "off-end",
                     label: "Office end time",
                     type: "time",
                     value: form.officeEndTime,
-                    onChange: (v: string) => updateForm({ ...form, officeEndTime: v }),
+                    onChange: (v: string) =>
+                      updateForm((current) => ({ ...current, officeEndTime: v })),
                   },
                   {
                     id: "late-threshold",
@@ -375,14 +376,15 @@ export default function SettingsPage() {
                     type: "number",
                     value: String(form.lateThresholdMinutes),
                     onChange: (v: string) =>
-                      updateForm({ ...form, lateThresholdMinutes: Number(v) }),
+                      updateForm((current) => ({ ...current, lateThresholdMinutes: Number(v) })),
                   },
                   {
                     id: "remote-days",
                     label: "Remote days per week",
                     type: "number",
                     value: String(form.remoteDaysPerWeek),
-                    onChange: (v: string) => updateForm({ ...form, remoteDaysPerWeek: Number(v) }),
+                    onChange: (v: string) =>
+                      updateForm((current) => ({ ...current, remoteDaysPerWeek: Number(v) })),
                   },
                 ].map((field) => (
                   <div key={field.id} className="space-y-1.5">
@@ -406,7 +408,10 @@ export default function SettingsPage() {
                   value={form.requireManagerApproval ? "yes" : "no"}
                   disabled={fieldsLocked}
                   onChange={(e) =>
-                    updateForm({ ...form, requireManagerApproval: e.target.value === "yes" })
+                    updateForm((current) => ({
+                      ...current,
+                      requireManagerApproval: e.target.value === "yes",
+                    }))
                   }
                 >
                   <option value="yes">Required</option>

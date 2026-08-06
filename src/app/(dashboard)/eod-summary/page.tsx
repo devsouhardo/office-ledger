@@ -27,6 +27,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { formatDateKeyInTimeZone } from "@/lib/manager-reporting";
+import { useWorkspaceStore } from "@/lib/workspace-store";
 
 /* ── Types ─────────────────────────────────────────────────── */
 
@@ -49,10 +51,6 @@ type EodApiResponse = {
 };
 
 /* ── Helpers ───────────────────────────────────────────────── */
-
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function numeric(value: unknown) {
   const parsed = Number(value ?? 0);
@@ -110,7 +108,10 @@ function buildReportText(date: string, data: EodApiResponse | null, note: string
 /* ── Page ───────────────────────────────────────────────────── */
 
 export default function EODSummaryPage() {
-  const [date, setDate] = useState(todayKey());
+  const { snapshot } = useWorkspaceStore();
+  const [date, setDate] = useState(() =>
+    formatDateKeyInTimeZone(new Date(), snapshot.office.timezone || "Asia/Dhaka"),
+  );
   const [data, setData] = useState<EodApiResponse | null>(null);
   const [managerNote, setManagerNote] = useState("");
   const [loading, setLoading] = useState(true);

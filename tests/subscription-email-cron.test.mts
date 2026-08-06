@@ -68,12 +68,23 @@ function createMockAdmin(seed: {
   const plansStore = new Map((seed.plans ?? []).map((p) => [p.id, { ...p }]));
   const ownersStore = new Map((seed.owners ?? []).map((u) => [u.id, { ...u }]));
   const paymentEvents: AnyRecord[] = [];
+  const subscriptionRanges: Array<[number, number]> = [];
   let subscriptionFreshReadCount = 0;
 
   function subscriptionsQuery() {
-    const state: { statusEq?: string; notNullCol?: string; idEq?: string } = {};
+    const state: {
+      statusEq?: string;
+      notNullCol?: string;
+      idEq?: string;
+      range?: [number, number];
+      updatePatch?: AnyRecord;
+    } = {};
     const builder: any = {
       select() {
+        return builder;
+      },
+      update(patch: AnyRecord) {
+        state.updatePatch = patch;
         return builder;
       },
       eq(col: string, val: string) {
@@ -83,6 +94,14 @@ function createMockAdmin(seed: {
       },
       not(col: string) {
         state.notNullCol = col;
+        return builder;
+      },
+      order() {
+        return builder;
+      },
+      range(from: number, to: number) {
+        state.range = [from, to];
+        subscriptionRanges.push([from, to]);
         return builder;
       },
       maybeSingle() {
@@ -101,9 +120,19 @@ function createMockAdmin(seed: {
       },
       // biome-ignore lint/suspicious/noThenProperty: mocks Supabase PostgrestBuilder, which is intentionally thenable
       then(resolve: (v: unknown) => void) {
+        if (state.updatePatch) {
+          const matches = [...liveSubscriptionsStore.values()].filter(
+            (row) =>
+              (!state.idEq || row.id === state.idEq) &&
+              (!state.statusEq || row.status === state.statusEq),
+          );
+          for (const row of matches) Object.assign(row, state.updatePatch);
+          return resolve({ data: matches.map((row) => ({ id: row.id })), error: null });
+        }
         let rows = snapshotSubscriptions;
         if (state.statusEq) rows = rows.filter((r) => r.status === state.statusEq);
         if (state.notNullCol) rows = rows.filter((r) => r[state.notNullCol!] != null);
+        if (state.range) rows = rows.slice(state.range[0], state.range[1] + 1);
         resolve({ data: rows.map((r) => ({ ...r })), error: null });
       },
     };
@@ -150,7 +179,7 @@ function createMockAdmin(seed: {
     }
 
     const builder: any = {
-      select(_cols?: string) {
+      select() {
         // After update(...).eq(...).select("id") — return matched rows (Supabase style).
         if (state.updatePatch) {
           return {
@@ -217,7 +246,13 @@ function createMockAdmin(seed: {
     },
   };
 
-  return { admin, organizationsStore, liveSubscriptionsStore, paymentEvents };
+  return {
+    admin,
+    organizationsStore,
+    liveSubscriptionsStore,
+    paymentEvents,
+    subscriptionRanges,
+  };
 }
 
 function reqWithAuth(secret: string | null) {
@@ -261,7 +296,7 @@ test("regression baseline: a genuinely expired subscription (never renewed) is s
       name: "Org A",
     };
 
-    const { admin, organizationsStore, paymentEvents } = createMockAdmin({
+    const { admin, organizationsStore, liveSubscriptionsStore, paymentEvents } = createMockAdmin({
       snapshotSubscriptions: [subscription],
       organizations: [organization],
       plans: [PLAN],
@@ -277,6 +312,7 @@ test("regression baseline: a genuinely expired subscription (never renewed) is s
       "a never-renewed, past-grace subscription must still be suspended",
     );
     assert.equal(organizationsStore.get("org-a")!.platform_status, "suspended");
+    assert.equal(liveSubscriptionsStore.get("sub-a")!.status, "cancelled");
     assert.ok(
       paymentEvents.some(
         (e) =>
@@ -284,6 +320,41 @@ test("regression baseline: a genuinely expired subscription (never renewed) is s
       ),
       "expected a grace_expired_suspended audit event",
     );
+  });
+});
+
+test("active subscription scan paginates past the first 1000 rows", async () => {
+  await withCronSecret(async () => {
+    const subscriptions = Array.from({ length: 1001 }, (_, index) => ({
+      id: `sub-page-${String(index).padStart(4, "0")}`,
+      organization_id: `org-page-${String(index).padStart(4, "0")}`,
+      plan_id: PLAN.id,
+      status: "active",
+      current_period_end: isoOffsetFromNow(30 * 24 * 60 * 60 * 1000),
+      latest_transaction_id: null,
+    }));
+    const organizations = subscriptions.map((subscription) => ({
+      id: subscription.organization_id,
+      platform_status: "active",
+      created_by_user_id: null,
+      billing_email: null,
+      name: subscription.organization_id,
+    }));
+    const { admin, subscriptionRanges } = createMockAdmin({
+      snapshotSubscriptions: subscriptions,
+      organizations,
+      plans: [PLAN],
+    });
+
+    const response = await handleSubscriptionEmailCron(reqWithAuth("test-cron-secret"), admin);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+
+    assert.equal(body.summary.scanned, 1001);
+    assert.deepEqual(subscriptionRanges, [
+      [0, 999],
+      [1000, 1999],
+    ]);
   });
 });
 

@@ -51,10 +51,20 @@ const EMPTY_FORM: ProvisionFormState = {
 const SELECT_CLASS =
   "h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]";
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({
+  id,
+  label,
+  children,
+}: {
+  id: string;
+  label: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-[var(--color-muted-foreground)]">{label}</Label>
+      <Label htmlFor={id} className="text-xs text-[var(--color-muted-foreground)]">
+        {label}
+      </Label>
       {children}
     </div>
   );
@@ -89,13 +99,22 @@ export default function OrgProvisionCard({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || "Failed to provision workspace.");
-      setSuccess(`Workspace provisioned. Invite code: ${data.location.inviteCode}`);
+      setSuccess(`Workspace provisioned. Invite code: ${data?.location?.inviteCode ?? "n/a"}`);
       setForm(EMPTY_FORM);
       onProvisioned();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to provision workspace.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleOpenChange = (next: boolean) => {
+    if (busy) return;
+    setOpen(next);
+    if (!next) {
+      setError("");
+      setSuccess("");
     }
   };
 
@@ -134,17 +153,7 @@ export default function OrgProvisionCard({
         />
       </div>
 
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (busy) return;
-          setOpen(next);
-          if (!next) {
-            setError("");
-            setSuccess("");
-          }
-        }}
-      >
+      <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
           <form onSubmit={submit} className="space-y-5">
             <DialogHeader>
@@ -167,8 +176,9 @@ export default function OrgProvisionCard({
             ) : null}
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Organization mode">
+              <Field id="provision-org-mode" label="Organization mode">
                 <select
+                  id="provision-org-mode"
                   className={SELECT_CLASS}
                   value={form.organizationMode}
                   onChange={(event) =>
@@ -181,8 +191,9 @@ export default function OrgProvisionCard({
               </Field>
 
               {form.organizationMode === "existing" ? (
-                <Field label="Organization">
+                <Field id="provision-org-id" label="Organization">
                   <select
+                    id="provision-org-id"
                     className={SELECT_CLASS}
                     value={form.organizationId}
                     onChange={(event) => update("organizationId", event.target.value)}
@@ -198,15 +209,17 @@ export default function OrgProvisionCard({
                 </Field>
               ) : (
                 <>
-                  <Field label="Organization name">
+                  <Field id="provision-org-name" label="Organization name">
                     <Input
+                      id="provision-org-name"
                       value={form.organizationName}
                       onChange={(event) => update("organizationName", event.target.value)}
                       required
                     />
                   </Field>
-                  <Field label="Billing email">
+                  <Field id="provision-billing-email" label="Billing email">
                     <Input
+                      id="provision-billing-email"
                       type="email"
                       value={form.billingEmail}
                       onChange={(event) => update("billingEmail", event.target.value)}
@@ -222,38 +235,43 @@ export default function OrgProvisionCard({
                 Manager owner
               </p>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Manager name">
+                <Field id="provision-manager-name" label="Manager name">
                   <Input
+                    id="provision-manager-name"
                     value={form.managerName}
                     onChange={(event) => update("managerName", event.target.value)}
                     required
                   />
                 </Field>
-                <Field label="Manager email">
+                <Field id="provision-manager-email" label="Manager email">
                   <Input
+                    id="provision-manager-email"
                     type="email"
                     value={form.managerEmail}
                     onChange={(event) => update("managerEmail", event.target.value)}
                     required
                   />
                 </Field>
-                <Field label="Employee ID">
+                <Field id="provision-manager-employee-id" label="Employee ID">
                   <Input
+                    id="provision-manager-employee-id"
                     value={form.managerEmployeeId}
                     onChange={(event) => update("managerEmployeeId", event.target.value)}
                     required
                   />
                 </Field>
-                <Field label="Phone">
+                <Field id="provision-manager-phone" label="Phone">
                   <Input
+                    id="provision-manager-phone"
                     type="tel"
                     value={form.managerPhone}
                     onChange={(event) => update("managerPhone", event.target.value)}
                     required
                   />
                 </Field>
-                <Field label="Temporary password">
+                <Field id="provision-manager-password" label="Temporary password">
                   <Input
+                    id="provision-manager-password"
                     type="password"
                     value={form.managerPassword}
                     onChange={(event) => update("managerPassword", event.target.value)}
@@ -268,29 +286,33 @@ export default function OrgProvisionCard({
                 First office
               </p>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Office name">
+                <Field id="provision-office-name" label="Office name">
                   <Input
+                    id="provision-office-name"
                     value={form.officeName}
                     onChange={(event) => update("officeName", event.target.value)}
                     required
                   />
                 </Field>
-                <Field label="Office address">
+                <Field id="provision-office-address" label="Office address">
                   <Input
+                    id="provision-office-address"
                     value={form.officeAddress}
                     onChange={(event) => update("officeAddress", event.target.value)}
                     required
                   />
                 </Field>
-                <Field label="Timezone">
+                <Field id="provision-office-timezone" label="Timezone">
                   <Input
+                    id="provision-office-timezone"
                     value={form.officeTimezone}
                     onChange={(event) => update("officeTimezone", event.target.value)}
                     required
                   />
                 </Field>
-                <Field label="Capacity">
+                <Field id="provision-office-capacity" label="Capacity">
                   <Input
+                    id="provision-office-capacity"
                     type="number"
                     value={form.officeCapacity}
                     onChange={(event) => update("officeCapacity", Number(event.target.value) || 0)}
@@ -303,7 +325,7 @@ export default function OrgProvisionCard({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setOpen(false)}
+                onClick={() => handleOpenChange(false)}
                 disabled={busy}
               >
                 Cancel

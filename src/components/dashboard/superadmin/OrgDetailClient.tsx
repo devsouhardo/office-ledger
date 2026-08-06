@@ -3,7 +3,7 @@
 
 import { AlertTriangle, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EmptyState, InlineAlert, PageContainer } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,12 +56,31 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
   const [purgeCountdown, setPurgeCountdown] = useState("");
   const [purgeTokenExpired, setPurgeTokenExpired] = useState(false);
 
+  const successTimeoutRef = useRef<number | undefined>(undefined);
   const showSuccess = (message: string) => {
+    if (successTimeoutRef.current) window.clearTimeout(successTimeoutRef.current);
     setSuccessText(message);
-    window.setTimeout(() => setSuccessText(""), 2800);
+    successTimeoutRef.current = window.setTimeout(() => setSuccessText(""), 2800);
   };
+  useEffect(() => {
+    return () => {
+      if (successTimeoutRef.current) window.clearTimeout(successTimeoutRef.current);
+    };
+  }, []);
+
+  // Guards against overlapping load() calls (mount + refresh + post-action reloads) and
+  // against setting state after unmount: only the most recent call's response is applied.
+  const loadRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const load = async () => {
+    const requestId = ++loadRequestRef.current;
     setLoading(true);
     setErrorText("");
     try {
@@ -70,14 +89,16 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
         notes: SupportNoteRow[];
         audit: AuditLogRow[];
       }>(`/api/superadmin/organizations/${organizationId}`);
+      if (!mountedRef.current || requestId !== loadRequestRef.current) return;
       setOrg(data.organization);
       setNotes(data.notes ?? []);
       setAudit(data.audit ?? []);
     } catch (error) {
+      if (!mountedRef.current || requestId !== loadRequestRef.current) return;
       setOrg(null);
       setErrorText(error instanceof Error ? error.message : "Failed to load organization.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current && requestId === loadRequestRef.current) setLoading(false);
     }
   };
 
@@ -214,8 +235,10 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
       if (!response.ok) throw new Error(data?.error || "Failed to add support note.");
       showSuccess("Support note added.");
       await load();
+      return true;
     } catch (error) {
       setErrorText(error instanceof Error ? error.message : "Failed to add support note.");
+      return false;
     } finally {
       setBusy("");
     }

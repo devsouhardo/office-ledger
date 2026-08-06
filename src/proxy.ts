@@ -58,11 +58,6 @@ export default async function proxy(request: NextRequest) {
     return redirectWithSession("/login", request, response);
   }
 
-  // Prefetches (RSC link-hover) hit the middleware too. Skip the profile/membership
-  // lookups and onboarding redirects for them — the real navigation re-runs this
-  // and redirects correctly, and route handlers enforce authorization regardless.
-  if (isPrefetchRequest(request)) return response;
-
   // Deliberately uncached. The middleware is bundled separately from the route handlers,
   // so it gets its own module instance of the cache -- one that clearUserRecordsCache()
   // can never reach. A cached read here meant that for up to the TTL after
@@ -116,6 +111,11 @@ export default async function proxy(request: NextRequest) {
       );
     }
   }
+
+  // Prefetches (RSC link-hover) hit the middleware too. They intentionally pay the
+  // uncached profile/membership lookup and run through every redirect decision above,
+  // so a client-supplied prefetch header cannot skip role/onboarding checks.
+  if (isPrefetchRequest(request)) return response;
 
   return response;
 }

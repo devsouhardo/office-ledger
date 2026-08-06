@@ -409,15 +409,17 @@ Need help? Contact {{supportEmail}}.`,
 /* ------------------------------------------------------------------ */
 
 export const SUBSCRIPTION_ENDS_TODAY: EmailTemplate = {
-  subject: "Action needed: your Office Ledger subscription ends today",
-  preheader: "{{organizationName}} ends today. A 3-day grace period runs until {{graceEndsAt}}.",
+  subject: "Subscription ends today — {{graceDurationLabel}} grace period",
+  preheader:
+    "{{organizationName}} ends today. A {{graceDurationLabel}} grace period runs until {{graceEndsAt}}.",
   html: baseLayout({
     title: "Your subscription ends today",
-    preheader: "{{organizationName}} ends today. A 3-day grace period runs until {{graceEndsAt}}.",
+    preheader:
+      "{{organizationName}} ends today. A {{graceDurationLabel}} grace period runs until {{graceEndsAt}}.",
     contentHtml: `${h1("Your subscription ends today")}
 ${p("Hi {{userName}},")}
 ${p("The Office Ledger subscription for <strong>{{organizationName}}</strong> ends today, <strong>{{currentPeriodEnd}}</strong>.")}
-${callout("warn", `To prevent any interruption, a <strong>3-day grace period</strong> applies and runs until <strong>{{graceEndsAt}}</strong>. Please renew within this window to keep your company operations active.`)}
+${callout("warn", `To prevent any interruption, a <strong>{{graceDurationLabel}} grace period</strong> applies and runs until <strong>{{graceEndsAt}}</strong>. Please renew within this window to keep your company operations active.`)}
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:6px 0 18px;">
                       <tr><td align="center">
 ${button("Renew now", "{{billingUrl}}")}
@@ -431,7 +433,7 @@ Hi {{userName}},
 
 The Office Ledger subscription for {{organizationName}} ends today, {{currentPeriodEnd}}.
 
-To prevent any interruption, a 3-day grace period applies and runs until {{graceEndsAt}}. Please renew within this window to keep your company operations active.
+To prevent any interruption, a {{graceDurationLabel}} grace period applies and runs until {{graceEndsAt}}. Please renew within this window to keep your company operations active.
 
 Renew now: {{billingUrl}}
 

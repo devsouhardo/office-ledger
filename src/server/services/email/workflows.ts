@@ -155,6 +155,7 @@ export async function sendSubscriptionLifecycleEmail(input: {
   subscription: AnyRecord;
   recipientUser?: AnyRecord | null;
   graceEndsAt?: string | null;
+  gracePeriodSeconds?: number | null;
 }) {
   const recipientEmail = input.organization.billing_email || input.recipientUser?.email;
   if (!recipientEmail) throw new Error("No billing email is available for the subscription email.");
@@ -164,6 +165,7 @@ export async function sendSubscriptionLifecycleEmail(input: {
     organizationName: input.organization.name || "your workspace",
     currentPeriodEnd: input.subscription.current_period_end,
     graceEndsAt: input.graceEndsAt ?? null,
+    gracePeriodSeconds: input.gracePeriodSeconds ?? null,
     billingUrl: billingUrl(),
   };
 

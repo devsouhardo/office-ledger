@@ -19,7 +19,6 @@ import { Badge } from "@/components/ui/badge";
 interface TrendEntry {
   day: string;
   attendance: number;
-  target: number;
 }
 interface MixEntry {
   name: string;
@@ -46,7 +45,7 @@ export default function CommandCenterAnalytics({
     <div className="grid gap-5 xl:grid-cols-[1.3fr_0.9fr]">
       <SectionCard
         title="Attendance momentum"
-        description="Seven-day workforce activity vs. your target."
+        description="Seven-day workforce activity."
         icon={TrendingUp}
         action={
           <Badge variant="success" className="gap-1.5">
@@ -80,14 +79,6 @@ export default function CommandCenterAnalytics({
                 tick={{ fill: "var(--color-muted-foreground)", fontSize: 11 }}
               />
               <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
-              <Area
-                type="monotone"
-                dataKey="target"
-                stroke="var(--color-border)"
-                strokeDasharray="5 5"
-                fill="transparent"
-                strokeWidth={1.5}
-              />
               <Area
                 type="monotone"
                 dataKey="attendance"

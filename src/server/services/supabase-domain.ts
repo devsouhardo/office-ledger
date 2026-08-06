@@ -562,8 +562,9 @@ async function getRawMembershipsForLocation(
 // and a non-anonymous reporter is shown by name on the complaints page anyway.
 export function scrubAuditPayload(targetType: string | null | undefined, payload: unknown) {
   if (targetType !== "complaint" || !payload || typeof payload !== "object") return payload;
-  const { created_by_membership_id: _reporter, ...rest } = payload as AnyRecord;
-  return rest;
+  const scrubbed = { ...(payload as AnyRecord) };
+  delete scrubbed.created_by_membership_id;
+  return scrubbed;
 }
 
 export async function audit(
@@ -677,14 +678,17 @@ export async function ownerMembershipIds(locationId: string | null | undefined) 
 async function markSourceNotificationsRead(
   sourceType: string,
   sourceId: string | null | undefined,
+  recipientMembershipId?: string | null,
 ) {
   if (!sourceType || !isUuid(sourceId)) return;
-  await db()
+  let query = db()
     .from("notifications")
     .update({ read_at: new Date().toISOString() })
     .eq("source_type", sourceType)
     .eq("source_id", sourceId)
     .is("read_at", null);
+  if (recipientMembershipId) query = query.eq("recipient_membership_id", recipientMembershipId);
+  await query;
 }
 
 function serializeNotification(row: AnyRecord) {
@@ -951,12 +955,9 @@ export async function handleRegisterVerify(req: Request) {
       if (existingProfileError) throw new Error(existingProfileError.message);
       if (existingProfile) return jsonError("An account with this email already exists.", 409);
 
-      const { error: updateAuthError } = await admin.auth.admin.updateUserById(authUser.id, {
-        password: payload.password,
-        email_confirm: true,
-        user_metadata: { ...(authUser.user_metadata ?? {}), full_name: payload.fullName },
-      });
-      if (updateAuthError) throw new Error(updateAuthError.message);
+      // The only way to reach this branch with no app_users row is an existing
+      // Google-OAuth-only auth identity — never overwrite its password from here.
+      return jsonError("An account already exists for this email. Sign in instead.", 409);
     }
 
     const userId = authUser?.id;
@@ -1134,11 +1135,14 @@ export async function handleSetupOrganization(req: Request) {
       throw new Error(membershipError.message);
     }
 
+    // The organization/location/membership are already durably committed at this point —
+    // don't fail the whole request over this convenience field; log and move on.
     const { error: updateError } = await admin
       .from("app_users")
       .update({ active_membership_id: membership.id })
       .eq("id", auth.context.appUser.id);
-    if (updateError) throw new Error(updateError.message);
+    if (updateError)
+      console.error(`[setup-organization] failed to set active_membership_id`, updateError);
     clearUserRecordsCache();
 
     const nextContext: DomainContext = {
@@ -2363,6 +2367,8 @@ export async function handleLeaveRequestAction(req: Request, requestId: string) 
     // Terminal-state guard: a settled request must not be re-transitioned by a replayed PATCH.
     if ((action === "approve" || action === "reject") && original.status !== "pending")
       return jsonError("This request has already been reviewed.", 409);
+    if (action === "cancel" && original.status !== "pending")
+      return jsonError("This request is no longer pending.", 409);
 
     // Both tables name the requester the same way.
     const targetMembershipId = original.requester_membership_id;
@@ -2466,14 +2472,16 @@ export function serializeTask(
 async function resolveAssigneeMembershipId(
   locationId: string | null | undefined,
   body: AnyRecord,
+  members?: AnyRecord[],
 ): Promise<string | null> {
   const explicit = body.assignedToMembershipId ?? body.assignedTo;
   if (isUuid(explicit)) return explicit;
   const name = normalizedText(body.assignedToName);
   if (!name || name.toLowerCase() === "workspace team") return null;
-  const members = await getMembershipsForLocation(locationId, ["active"]);
-  const matches = members.filter(
+  const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
+  const matches = roster.filter(
     (m: AnyRecord) =>
+      m.status === "active" &&
       String(m.name ?? "")
         .trim()
         .toLowerCase() === name.toLowerCase(),
@@ -2502,6 +2510,7 @@ export async function handleTasks(req: NextRequest) {
         query = query.or(
           `assigned_to_membership_id.eq.${auth.context.membership?.id},assigned_to_membership_id.is.null`,
         );
+      query = query.limit(250);
       const [{ data, error }, memberships] = await Promise.all([
         query,
         getMembershipsForLocation(auth.context.membership?.location_id, ["active", "deactivated"]),
@@ -2525,6 +2534,10 @@ export async function handleTasks(req: NextRequest) {
     if (tooLong) return jsonError(tooLong);
     const title = normalizedText(body.title);
     if (!title) return jsonError("Task title is required.");
+    const members = await getMembershipsForLocation(auth.context.membership?.location_id, [
+      "active",
+      "deactivated",
+    ]);
     const { data, error } = await admin
       .from("tasks")
       .insert({
@@ -2538,6 +2551,7 @@ export async function handleTasks(req: NextRequest) {
         assigned_to_membership_id: await resolveAssigneeMembershipId(
           auth.context.membership?.location_id,
           body,
+          members,
         ),
         assigned_by_membership_id: auth.context.membership?.id,
       })
@@ -2557,10 +2571,6 @@ export async function handleTasks(req: NextRequest) {
       sourceId: data.id,
       href: "/taskboard",
     });
-    const members = await getMembershipsForLocation(auth.context.membership?.location_id, [
-      "active",
-      "deactivated",
-    ]);
     const map = new Map<string, AnyRecord>(members.map((m: AnyRecord) => [m.id, m]));
     return NextResponse.json(
       {
@@ -2625,14 +2635,21 @@ export async function handleTaskById(req: Request, taskId: string) {
     const tooLong = tooLongField(body);
     if (tooLong) return jsonError(tooLong);
     const patch: AnyRecord = {};
-    if (body.title !== undefined && auth.context.isManager)
-      patch.title = normalizedText(body.title);
+    if (body.title !== undefined && auth.context.isManager) {
+      const title = normalizedText(body.title);
+      if (!title) return jsonError("Task title is required.");
+      patch.title = title;
+    }
     if (body.description !== undefined && auth.context.isManager)
       patch.description = normalizedText(body.description) || null;
     if (body.priority !== undefined && auth.context.isManager)
       patch.priority = normalizedText(body.priority);
     if (body.deadline !== undefined && auth.context.isManager)
       patch.deadline = normalizedText(body.deadline) || null;
+    const members = await getMembershipsForLocation(auth.context.membership?.location_id, [
+      "active",
+      "deactivated",
+    ]);
     if (
       (body.assignedToMembershipId !== undefined ||
         body.assignedToName !== undefined ||
@@ -2642,6 +2659,7 @@ export async function handleTaskById(req: Request, taskId: string) {
       patch.assigned_to_membership_id = await resolveAssigneeMembershipId(
         auth.context.membership?.location_id,
         body,
+        members,
       );
     if (body.status !== undefined) patch.status = normalizeTaskStatus(body.status);
 
@@ -2667,10 +2685,6 @@ export async function handleTaskById(req: Request, taskId: string) {
         sourceId: data.id,
         href: "/taskboard",
       });
-    const members = await getMembershipsForLocation(auth.context.membership?.location_id, [
-      "active",
-      "deactivated",
-    ]);
     const map = new Map<string, AnyRecord>(members.map((m: AnyRecord) => [m.id, m]));
     return NextResponse.json({
       task: serializeTask(
@@ -2703,6 +2717,19 @@ export function serializeMeeting(row: AnyRecord) {
   };
 }
 
+export function meetingTimeError(
+  meetingDate: string,
+  startTime: string,
+  endTime: string,
+): string | null {
+  if (!parseIsoDateKey(meetingDate))
+    return "Enter the meeting date as a real calendar day in YYYY-MM-DD format.";
+  if (!scheduleTimeRe.test(startTime)) return "Enter the start time as a valid 24-hour HH:MM time.";
+  if (!scheduleTimeRe.test(endTime)) return "Enter the end time as a valid 24-hour HH:MM time.";
+  if (endTime <= startTime) return "End time must be after start time.";
+  return null;
+}
+
 export async function handleMeetings(req: NextRequest) {
   const auth = await requireActiveContext();
   if (!auth.ok) return auth.response;
@@ -2730,6 +2757,8 @@ export async function handleMeetings(req: NextRequest) {
     const endTime = normalizedText(body.endTime);
     if (!title || !meetingDate || !startTime || !endTime)
       return jsonError("Title, date, start time, and end time are required.");
+    const timeError = meetingTimeError(meetingDate, startTime, endTime);
+    if (timeError) return jsonError(timeError);
 
     const { data, error } = await admin
       .from("meetings")
@@ -2811,12 +2840,35 @@ export async function handleMeetingById(req: Request, meetingId: string) {
       if (!meetingDate) return jsonError("Meeting date cannot be empty.");
       patch.meeting_date = meetingDate;
     }
-    if (body.startTime !== undefined) patch.start_time = normalizedText(body.startTime);
-    if (body.endTime !== undefined) patch.end_time = normalizedText(body.endTime);
+    if (body.startTime !== undefined) {
+      const startTime = normalizedText(body.startTime);
+      if (!scheduleTimeRe.test(startTime))
+        return jsonError("Enter the start time as a valid 24-hour HH:MM time.");
+      patch.start_time = startTime;
+    }
+    if (body.endTime !== undefined) {
+      const endTime = normalizedText(body.endTime);
+      if (!scheduleTimeRe.test(endTime))
+        return jsonError("Enter the end time as a valid 24-hour HH:MM time.");
+      patch.end_time = endTime;
+    }
     if (body.description !== undefined)
       patch.description = normalizedText(body.description) || null;
     if (body.meetingLink !== undefined)
       patch.meeting_link = normalizedText(body.meetingLink) || null;
+    if (
+      body.date !== undefined ||
+      body.meetingDate !== undefined ||
+      body.startTime !== undefined ||
+      body.endTime !== undefined
+    ) {
+      const timeError = meetingTimeError(
+        patch.meeting_date ?? original.meeting_date,
+        patch.start_time ?? original.start_time,
+        patch.end_time ?? original.end_time,
+      );
+      if (timeError) return jsonError(timeError);
+    }
 
     const { data, error } = await admin
       .from("meetings")
@@ -2855,6 +2907,8 @@ export function serializeAnnouncement(row: AnyRecord) {
   };
 }
 
+const ANNOUNCEMENT_AUDIENCES = ["all", "employees", "managers", "department"];
+
 export async function handleNotices(req: NextRequest) {
   const auth = await requireActiveContext();
   if (!auth.ok) return auth.response;
@@ -2876,10 +2930,12 @@ export async function handleNotices(req: NextRequest) {
       let rows = (data ?? []) as AnyRecord[];
       if (!auth.context.isManager) {
         const dept = normalizedText(auth.context.membership?.department);
-        rows = rows.filter(
-          (row) =>
-            row.audience !== "department" || (dept && normalizedText(row.department) === dept),
-        );
+        rows = rows.filter((row) => {
+          if (row.audience === "managers") return false;
+          if (row.audience === "department")
+            return Boolean(dept) && normalizedText(row.department) === dept;
+          return true;
+        });
       }
       return NextResponse.json({
         notices: rows.map(serializeAnnouncement),
@@ -2895,6 +2951,11 @@ export async function handleNotices(req: NextRequest) {
     const content = normalizedText(body.content);
     const audience = normalizedText(body.audience) || "all";
     if (!title || !content) return jsonError("Title and content are required.");
+    if (!ANNOUNCEMENT_AUDIENCES.includes(audience))
+      return jsonError("Enter a valid audience: all, employees, managers, or department.");
+    const department = audience === "department" ? normalizedText(body.department) : "";
+    if (audience === "department" && !department)
+      return jsonError("A department is required when audience is department-specific.");
 
     const { data, error } = await admin
       .from("announcements")
@@ -2905,7 +2966,7 @@ export async function handleNotices(req: NextRequest) {
         title,
         content,
         audience,
-        department: audience === "department" ? normalizedText(body.department) : null,
+        department: audience === "department" ? department : null,
         is_pinned: Boolean(body.isPinned),
         expires_at: normalizedText(body.expiresAt) || null,
       })
@@ -2979,8 +3040,20 @@ export async function handleNoticeById(req: Request, noticeId: string) {
       if (!content) return jsonError("Announcement content cannot be empty.");
       patch.content = content;
     }
-    if (body.audience !== undefined) patch.audience = normalizedText(body.audience);
+    if (body.audience !== undefined) {
+      const audience = normalizedText(body.audience);
+      if (!ANNOUNCEMENT_AUDIENCES.includes(audience))
+        return jsonError("Enter a valid audience: all, employees, managers, or department.");
+      patch.audience = audience;
+    }
     if (body.department !== undefined) patch.department = normalizedText(body.department) || null;
+    const effectiveAudience = patch.audience ?? original.audience;
+    if (effectiveAudience === "department") {
+      const effectiveDepartment =
+        body.department !== undefined ? patch.department : original.department;
+      if (!effectiveDepartment)
+        return jsonError("A department is required when audience is department-specific.");
+    }
     if (body.isPinned !== undefined) patch.is_pinned = Boolean(body.isPinned);
     if (body.expiresAt !== undefined) patch.expires_at = normalizedText(body.expiresAt) || null;
     if (body.archived === true) {
@@ -3159,7 +3232,11 @@ export async function handleComplaints(req: Request) {
         targetId: data.id,
         after: data,
       });
-      await markSourceNotificationsRead("complaint", data.id);
+      if (status === "resolved") {
+        await markSourceNotificationsRead("complaint", data.id);
+      } else if (auth.context.membership?.id) {
+        await markSourceNotificationsRead("complaint", data.id, auth.context.membership.id);
+      }
       await notifyMembers(auth.context, [data.created_by_membership_id], {
         title:
           status === "resolved" ? "Your complaint was resolved" : "Your complaint is in review",
@@ -3210,12 +3287,23 @@ export async function handleOfficeHolidays(req: NextRequest) {
   try {
     const admin = db();
     if (req.method === "GET") {
-      const { data, error } = await admin
+      const month = getUrl(req).searchParams.get("month");
+      let query = admin
         .from("office_holidays")
         .select("*")
         .eq("location_id", auth.context.membership?.location_id)
-        .eq("is_active", true)
-        .order("holiday_date", { ascending: true });
+        .eq("is_active", true);
+      if (month !== null) {
+        const match = /^(\d{4})-(\d{2})$/.exec(month);
+        const monthIndex = match ? Number(match[2]) - 1 : -1;
+        if (!match || monthIndex < 0 || monthIndex > 11)
+          return jsonError("Enter the month as YYYY-MM.");
+        const lastDay = new Date(Date.UTC(Number(match[1]), monthIndex + 1, 0)).getUTCDate();
+        query = query
+          .gte("holiday_date", `${match[1]}-${match[2]}-01`)
+          .lte("holiday_date", `${match[1]}-${match[2]}-${String(lastDay).padStart(2, "0")}`);
+      }
+      const { data, error } = await query.order("holiday_date", { ascending: true }).limit(250);
       if (error) throw new Error(error.message);
       return NextResponse.json({ holidays: (data ?? []).map(serializeHoliday) });
     }
@@ -3550,18 +3638,26 @@ export async function handleNotifications(req: Request) {
       if (error) throw new Error(error.message);
       return NextResponse.json({ unreadCount: count ?? 0 });
     }
-    const { data, error } = await admin
-      .from("notifications")
-      .select("*")
-      .eq("recipient_membership_id", auth.context.membership?.id)
-      .order("created_at", { ascending: false })
-      .limit(100);
+    const [{ data, error }, { count: unreadCount, error: unreadError }] = await Promise.all([
+      admin
+        .from("notifications")
+        .select("*")
+        .eq("recipient_membership_id", auth.context.membership?.id)
+        .order("created_at", { ascending: false })
+        .limit(100),
+      admin
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("recipient_membership_id", auth.context.membership?.id)
+        .is("read_at", null),
+    ]);
     if (error) throw new Error(error.message);
+    if (unreadError) throw new Error(unreadError.message);
     const pinned = officeNetworkPolicyPinnedNotification(auth.context);
     const notifications = (data ?? []).map(serializeNotification);
     return NextResponse.json({
       notifications: pinned ? [pinned, ...notifications] : notifications,
-      unreadCount: (data ?? []).filter((row: AnyRecord) => !row.read_at).length,
+      unreadCount: unreadCount ?? 0,
     });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to load notifications."), 500);
@@ -3601,6 +3697,7 @@ export async function handleInbox() {
           .select("*")
           .eq("location_id", locationId)
           .eq("status", "pending")
+          .order("created_at", { ascending: false })
           .limit(50)
       : Promise.resolve({ data: [], error: null });
 
@@ -3618,30 +3715,35 @@ export async function handleInbox() {
           .select("*")
           .eq("location_id", locationId)
           .eq("remote_approval_status", "pending")
+          .order("created_at", { ascending: false })
           .limit(50),
         admin
           .from("attendance_records")
           .select("*")
           .eq("location_id", locationId)
           .eq("late_review_status", "pending")
+          .order("created_at", { ascending: false })
           .limit(50),
         admin
           .from("attendance_records")
           .select("*")
           .eq("location_id", locationId)
           .eq("missing_checkout_status", "pending")
+          .order("created_at", { ascending: false })
           .limit(50),
         admin
           .from("leave_requests")
           .select("*")
           .eq("location_id", locationId)
           .eq("status", "pending")
+          .order("created_at", { ascending: false })
           .limit(50),
         admin
           .from("half_day_requests")
           .select("*")
           .eq("location_id", locationId)
           .eq("status", "pending")
+          .order("created_at", { ascending: false })
           .limit(50),
         holidayPromise,
         admin
@@ -3649,6 +3751,7 @@ export async function handleInbox() {
           .select("*")
           .eq("location_id", locationId)
           .in("status", ["new", "reviewing"])
+          .order("created_at", { ascending: false })
           .limit(50),
       ]);
 
@@ -4127,6 +4230,42 @@ export async function handleMasterchart(req: NextRequest) {
   }
 }
 
+function addCalendarMonthsUtc(year: number, month: number, day: number, months: number): number {
+  const total = year * 12 + month + months;
+  const targetYear = Math.floor(total / 12);
+  const targetMonth = ((total % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  return Date.UTC(targetYear, targetMonth, Math.min(day, daysInTargetMonth));
+}
+
+export function tenureBreakdown(
+  joinedISO: string,
+  now: Date = new Date(),
+): { months: number; days: number; totalDays: number } {
+  const joined = new Date(joinedISO);
+  if (Number.isNaN(joined.getTime()) || now.getTime() < joined.getTime())
+    return { months: 0, days: 0, totalDays: 0 };
+
+  const totalDays = Math.floor((now.getTime() - joined.getTime()) / 86400000);
+
+  const jy = joined.getUTCFullYear();
+  const jm = joined.getUTCMonth();
+  const jd = joined.getUTCDate();
+  const ny = now.getUTCFullYear();
+  const nm = now.getUTCMonth();
+  const nd = now.getUTCDate();
+
+  let months = (ny - jy) * 12 + (nm - jm);
+  if (nd < jd) months -= 1;
+  if (months < 0) months = 0;
+
+  const anniversaryMs = addCalendarMonthsUtc(jy, jm, jd, months);
+  const nowDateOnlyMs = Date.UTC(ny, nm, nd);
+  const days = Math.max(0, Math.round((nowDateOnlyMs - anniversaryMs) / 86400000));
+
+  return { months, days, totalDays };
+}
+
 export async function handleEmployeeProfile(userId: string) {
   const auth = await requireManagerContext();
   if (!auth.ok) return auth.response;
@@ -4243,12 +4382,9 @@ export async function handleEmployeeProfile(userId: string) {
     const completedDays = workingHistory.length;
 
     const joinedAt = member.joining_date || member.approved_at || member.created_at;
-    const joinedMs = joinedAt ? new Date(String(joinedAt)).getTime() : NaN;
-    const nowMs = Date.now();
-    const totalTenureDays =
-      Number.isFinite(joinedMs) && nowMs > joinedMs ? Math.floor((nowMs - joinedMs) / 86400000) : 0;
-    const monthsSinceJoined = Math.floor(totalTenureDays / 30);
-    const daysSinceJoined = totalTenureDays % 30;
+    const { months: monthsSinceJoined, days: daysSinceJoined } = joinedAt
+      ? tenureBreakdown(String(joinedAt), new Date())
+      : { months: 0, days: 0 };
 
     const taskRecords = taskRows.map(
       (row) => serializeTask(row, serializedEmployee, auth.context.membership) as AnyRecord,

@@ -624,6 +624,10 @@ export default function AppShell({
       if (!res.ok) return;
       const data = await res.json();
       setUnreadCount(Number(data.unreadCount ?? 0));
+      if (Array.isArray(data.notifications)) {
+        setHeaderNotifications(data.notifications);
+      }
+      window.dispatchEvent(new CustomEvent("office-ledger:notifications-synced"));
     } catch {
       return;
     }
@@ -718,12 +722,12 @@ export default function AppShell({
     let cancelled = false;
     const syncWorkspace = async (force = false) => {
       if (!force && Date.now() - lastWorkspaceSyncAt < WORKSPACE_SYNC_MIN_AGE_MS) return;
-      if (workspaceSyncInFlight) {
+      if (workspaceSyncInFlight && !force) {
         await workspaceSyncInFlight;
         return;
       }
 
-      workspaceSyncInFlight = (async () => {
+      const syncPromise = (async () => {
         try {
           const [workspaceRes, attendanceRes, noticesRes, complaintsRes, tasksRes, meetingsRes] =
             await Promise.all([
@@ -797,10 +801,13 @@ export default function AppShell({
         }
       })();
 
+      workspaceSyncInFlight = syncPromise;
       try {
-        await workspaceSyncInFlight;
+        await syncPromise;
       } finally {
-        workspaceSyncInFlight = null;
+        if (workspaceSyncInFlight === syncPromise) {
+          workspaceSyncInFlight = null;
+        }
       }
     };
 
@@ -845,16 +852,6 @@ export default function AppShell({
 
   // ── Meeting notifications ──────────────────────────────────
   const prevMeetingsRef = useRef(snapshot.meetings);
-  useEffect(() => {
-    if (
-      typeof window !== "undefined" &&
-      "Notification" in window &&
-      Notification.permission === "default"
-    ) {
-      Notification.requestPermission().catch(() => {});
-    }
-  }, []);
-
   useEffect(() => {
     if (isPublicRoute || status !== "authenticated" || !hasAcceptedSession) return;
     const prev = prevMeetingsRef.current;
@@ -987,15 +984,14 @@ export default function AppShell({
     .join("")
     .slice(0, 2)
     .toUpperCase();
+  const activeNotices = snapshot.notices.filter((notice) => !notice.archivedAt);
+  const recentNotices = activeNotices.slice(0, 5);
+  const unseenNoticeIds = currentUserId ? getUnseenNoticeIds(activeNotices, currentUserId) : [];
   const hasUnseenNotices =
     typeof window !== "undefined" &&
     !pathname.startsWith("/announcements") &&
     !pathname.startsWith("/notices") &&
-    Boolean(currentUserId) &&
-    getUnseenNoticeIds(snapshot.notices, currentUserId).length > 0;
-  const activeNotices = snapshot.notices.filter((notice) => !notice.archivedAt);
-  const recentNotices = activeNotices.slice(0, 5);
-  const unseenNoticeIds = currentUserId ? getUnseenNoticeIds(activeNotices, currentUserId) : [];
+    unseenNoticeIds.length > 0;
   const dashboardHref = getDashboardPathForRole(role, hasActiveMembership);
   const roleLabel =
     role === "manager"

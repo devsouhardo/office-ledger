@@ -7,6 +7,7 @@ import { generateInviteCode, scrubAuditPayload } from "@/server/services/supabas
 import { cleanupAuthUsers } from "./purge-auth-cleanup";
 import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron";
 import { purgePlatformStatusError } from "./purge-organization-rules";
+import { graceEndsAt as computeGraceEndsAt } from "./subscription-lifecycle";
 import {
   createPurgeToken,
   hashPurgeToken,
@@ -19,8 +20,6 @@ import { clearUserRecordsCache } from "./user-records";
 
 type AnyRecord = Record<string, any>;
 
-const GRACE_PERIOD_DAYS = 3;
-const GRACE_PERIOD_MS = GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
 const SUPERADMIN_LOGIN_ID = "office-ledger-official.org";
 const SUPERADMIN_LOGIN_PASSWORD = process.env.SUPERADMIN_LOGIN_PASSWORD ?? "";
 const SUPERADMIN_ACCESS_COOKIE = "office_ledger_superadmin_access";
@@ -90,7 +89,14 @@ function subscriptionAccess(row: AnyRecord | null, now = new Date()) {
   const periodEnd = row?.current_period_end ? new Date(row.current_period_end) : null;
   const periodEndTime = periodEnd?.getTime() ?? NaN;
   const hasValidPeriodEnd = Number.isFinite(periodEndTime);
-  const graceEndsAt = hasValidPeriodEnd ? new Date(periodEndTime + GRACE_PERIOD_MS) : null;
+  const graceSeconds = Number(row?.billing_plans?.grace_period_seconds);
+  const graceEndsAtIso = hasValidPeriodEnd
+    ? computeGraceEndsAt(
+        periodEnd!.toISOString(),
+        Number.isFinite(graceSeconds) ? graceSeconds : undefined,
+      )
+    : null;
+  const graceEndsAt = graceEndsAtIso ? new Date(graceEndsAtIso) : null;
   const graceEndsTime = graceEndsAt?.getTime() ?? NaN;
   const paidActive = status === "active" && hasValidPeriodEnd && periodEndTime > now.getTime();
   const inGrace =
@@ -127,6 +133,8 @@ async function superadminContext() {
   return {
     ok: true as const,
     context: {
+      // This cookie principal has no corresponding app_users row. FK-backed actor fields must
+      // remain null unless a real system actor is provisioned by schema/migration.
       appUser: null as { id: string } | null,
       authUser: { id: superadminPrincipal(), email: SUPERADMIN_LOGIN_ID },
     },
@@ -155,7 +163,7 @@ export async function handleSuperadminAccess(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}));
   const officialMail = normalizedText(body.officialMail);
-  const password = normalizedText(body.password);
+  const password = typeof body.password === "string" ? body.password : "";
   const accessKey = normalizedText(body.accessKey);
   if (
     !safeEqual(officialMail, SUPERADMIN_LOGIN_ID) ||
@@ -181,12 +189,14 @@ async function writePlatformAudit(input: {
   before?: AnyRecord | null;
   after?: AnyRecord | null;
 }) {
-  await db()
+  const { error } = await db()
     .from("audit_logs")
     .insert({
       organization_id: input.organizationId ?? null,
       location_id: null,
       actor_membership_id: null,
+      // The superadmin.* action namespace provides stable source attribution even while the
+      // cookie principal has no app_users row and this FK therefore remains null.
       actor_user_id: input.actorUserId ?? null,
       action: input.action,
       target_type: input.targetType,
@@ -195,6 +205,8 @@ async function writePlatformAudit(input: {
       after_payload: input.after ?? null,
       reason: input.reason,
     });
+  // Audit trail write failed — log loudly but don't fail the caller's operation over it.
+  if (error) console.error("[superadmin] failed to write platform audit log", input.action, error);
 }
 
 async function getOrgOwners(organizationIds: string[]) {
@@ -360,7 +372,7 @@ export async function handleSuperadminOverview() {
     const [orgs, users, activeSubscriptions, failedPayments, supportNotes] = await Promise.all([
       admin.from("organizations").select("id, platform_status, created_at"),
       admin.from("app_users").select("id, system_role, created_at"),
-      admin.from("organization_subscriptions").select("*"),
+      admin.from("organization_subscriptions").select("*, billing_plans(*)"),
       admin.from("payment_transactions").select("id").in("status", ["failed", "mismatched"]),
       admin.from("organization_support_notes").select("id"),
     ]);
@@ -995,7 +1007,7 @@ export async function handleSuperadminProvision(req: NextRequest) {
     }
 
     await writePlatformAudit({
-      actorUserId: null,
+      actorUserId: auth.context.appUser?.id,
       organizationId: organization.id,
       action: "superadmin.workspace.provisioned",
       targetType: "organization",

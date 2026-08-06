@@ -353,11 +353,16 @@ export default function TaskboardPage() {
   const moveTask = async (taskId: string, targetStatus: TaskStatus) => {
     const taskToMove = snapshot.tasks.find((t) => t.id === taskId);
     if (!taskToMove || taskToMove.status === targetStatus) return;
-    const originalTasks = [...snapshot.tasks];
+    const originalStatus = taskToMove.status;
     setSnapshot((c) => ({
       ...c,
       tasks: c.tasks.map((t) => (t.id === taskId ? { ...t, status: targetStatus } : t)),
     }));
+    const rollback = () =>
+      setSnapshot((c) => ({
+        ...c,
+        tasks: c.tasks.map((t) => (t.id === taskId ? { ...t, status: originalStatus } : t)),
+      }));
     try {
       const response = await fetch(`/api/tasks/${taskId}`, {
         method: "PATCH",
@@ -367,11 +372,11 @@ export default function TaskboardPage() {
       const data = await response.json();
       if (!response.ok) {
         setErrorText(data.error || "Failed to move task.");
-        setSnapshot((c) => ({ ...c, tasks: originalTasks }));
+        rollback();
       }
     } catch {
       setErrorText("Failed to move task.");
-      setSnapshot((c) => ({ ...c, tasks: originalTasks }));
+      rollback();
     }
   };
 

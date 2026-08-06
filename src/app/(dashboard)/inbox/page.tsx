@@ -2,7 +2,7 @@
 
 import { AlertTriangle, CheckCircle2, Clock, RefreshCw, ShieldAlert } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   EmptyState,
   InlineAlert,
@@ -334,6 +334,7 @@ export default function ManagerInboxPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const bulkInProgress = useRef(false);
 
   const load = async () => {
     setLoading(true);
@@ -425,7 +426,7 @@ export default function ManagerInboxPage() {
       if (reload) setError(err instanceof Error ? err.message : "Failed to update item.");
       return { ok: false, error: err instanceof Error ? err.message : "Failed to update item." };
     } finally {
-      setBusyId(null);
+      if (!bulkInProgress.current) setBusyId(null);
     }
   };
 
@@ -435,12 +436,17 @@ export default function ManagerInboxPage() {
     if (!window.confirm(confirmText)) return;
     setBusyId("bulk");
     setError("");
+    bulkInProgress.current = true;
     let failed = 0;
-    for (const item of items) {
-      const result = await act(item, action, false);
-      if (!result.ok) failed += 1;
+    try {
+      for (const item of items) {
+        const result = await act(item, action, false);
+        if (!result.ok) failed += 1;
+      }
+    } finally {
+      bulkInProgress.current = false;
+      setBusyId(null);
     }
-    setBusyId(null);
     await load();
     if (failed > 0) setError(`${items.length - failed} updated. ${failed} failed.`);
   };

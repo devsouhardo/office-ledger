@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageContainer, PageHeader, SectionCard, StatusBadge } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,9 +49,11 @@ export default function MyProfilePage() {
   // `name` is not here: it lives on the session, so it diffs against that directly.
   const [saved, setSaved] = useState<SavedFields | null>(null);
   const [loadError, setLoadError] = useState("");
+  const nameDirty = useRef(false);
   const savedName = session?.user?.name ?? "";
 
   useEffect(() => {
+    if (nameDirty.current || !savedName) return;
     setForm((current) => ({ ...current, name: savedName }));
   }, [savedName]);
 
@@ -114,6 +116,7 @@ export default function MyProfilePage() {
       await update?.({ name: data.user?.full_name ?? data.user?.name ?? form.name });
       if (data.membership) setMembership(data.membership);
       setSaved({ phone: form.phone, address: form.address, bloodGroup: form.bloodGroup });
+      nameDirty.current = false;
       setEditing(false);
     } catch {
       setError("Failed to update profile.");
@@ -148,7 +151,10 @@ export default function MyProfilePage() {
             {editing ? (
               <Input
                 value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                onChange={(e) => {
+                  nameDirty.current = true;
+                  setForm({ ...form, name: e.target.value });
+                }}
                 maxLength={120}
               />
             ) : (

@@ -117,8 +117,7 @@ export function classifyIp(ip: string | null | undefined): IpKind {
     if (a === 100 && b >= 64 && b <= 127) return "private";
 
     if (a === 0) return "reserved";
-    if (a === 192 && b === 0) return "reserved";
-    if (a === 192 && b === 0 && parts[2] === 2) return "reserved";
+    if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return "reserved";
     if (a === 198 && (b === 18 || b === 19)) return "reserved";
     if (a === 198 && b === 51 && parts[2] === 100) return "reserved";
     if (a === 203 && b === 0 && parts[2] === 113) return "reserved";

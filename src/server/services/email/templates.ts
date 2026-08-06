@@ -1,3 +1,5 @@
+import { DEFAULT_SUBSCRIPTION_GRACE_PERIOD_SECONDS } from "@/server/services/subscription-lifecycle";
+
 export type EmailTemplate = {
   subject: string;
   html: string;
@@ -21,6 +23,7 @@ type SubscriptionInput = {
   organizationName: string;
   currentPeriodEnd: string;
   graceEndsAt?: string | null;
+  gracePeriodSeconds?: number | null;
   billingUrl: string;
 };
 
@@ -92,6 +95,34 @@ function formatDate(value?: string | null) {
   if (Number.isNaN(date.getTime())) return "not available";
   return new Intl.DateTimeFormat("en", {
     dateStyle: "medium",
+    timeZone: EMAIL_TIMEZONE,
+  }).format(date);
+}
+
+function graceDurationLabel(seconds: number) {
+  const totalSeconds = Math.max(0, Math.floor(seconds));
+  if (totalSeconds > 0 && totalSeconds % 86400 === 0) {
+    return `${totalSeconds / 86400}-day`;
+  }
+
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.ceil((totalSeconds % 3600) / 60);
+  const parts = [
+    days ? `${days}-day` : "",
+    hours ? `${hours}-hour` : "",
+    minutes ? `${minutes}-minute` : "",
+  ].filter(Boolean);
+  return parts.join(" ") || "0-second";
+}
+
+function formatDateTime(value: string | null | undefined, includeTime: boolean) {
+  if (!value) return "not available";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "not available";
+  return new Intl.DateTimeFormat("en", {
+    dateStyle: "medium",
+    ...(includeTime ? { timeStyle: "short" as const } : {}),
     timeZone: EMAIL_TIMEZONE,
   }).format(date);
 }
@@ -420,21 +451,30 @@ export function subscriptionEndsInThreeDaysTemplate(input: SubscriptionInput): E
 
 export function subscriptionEndsTodayTemplate(input: SubscriptionInput): EmailTemplate {
   const endDate = formatDate(input.currentPeriodEnd);
-  const graceEndLabel = input.graceEndsAt ? formatDate(input.graceEndsAt) : "3 days from today";
-  const subject = "Your Office Ledger subscription ends today";
-  const preheader = `Your subscription ends today. A 3-day grace period runs until ${graceEndLabel}.`;
+  const graceSeconds =
+    Number.isFinite(input.gracePeriodSeconds) && (input.gracePeriodSeconds as number) >= 0
+      ? (input.gracePeriodSeconds as number)
+      : DEFAULT_SUBSCRIPTION_GRACE_PERIOD_SECONDS;
+  const durationLabel = graceDurationLabel(graceSeconds);
+  const includeTime = graceSeconds < 86400;
+  const graceEndLabel = formatDateTime(
+    input.graceEndsAt ?? new Date(Date.now() + graceSeconds * 1000).toISOString(),
+    includeTime,
+  );
+  const subject = `Your subscription ends today — ${durationLabel} grace period`;
+  const preheader = `Your subscription ends today. A ${durationLabel} grace period runs until ${graceEndLabel}.`;
   const html = layout({
     title: "Subscription ends today",
     preheader,
     body: `
       ${bodyParagraph(`Hi ${escapeHtml(input.customerName || "there")},`)}
       ${bodyParagraph(`The subscription for ${escapeHtml(input.organizationName)} ends today, ${escapeHtml(endDate)}.`)}
-      ${callout("warn", `To prevent any interruption, a <strong>3-day grace period</strong> applies and runs until <strong>${escapeHtml(graceEndLabel)}</strong>. Please renew within this window to keep your company operations active.`)}
+      ${callout("warn", `To prevent any interruption, a <strong>${durationLabel} grace period</strong> applies and runs until <strong>${escapeHtml(graceEndLabel)}</strong>. Please renew within this window to keep your company operations active.`)}
       ${button("Renew now", input.billingUrl)}
       ${bodyMuted("If you've already renewed, no further action is needed.", 0)}
     `,
   });
-  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ends today, ${endDate}. To prevent any interruption, a 3-day grace period applies and runs until ${graceEndLabel}. Please renew within this window to keep your company operations active.\n\nRenew now: ${input.billingUrl}\n\nIf you've already renewed, no further action is needed.`;
+  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ends today, ${endDate}. To prevent any interruption, a ${durationLabel} grace period applies and runs until ${graceEndLabel}. Please renew within this window to keep your company operations active.\n\nRenew now: ${input.billingUrl}\n\nIf you've already renewed, no further action is needed.`;
   return { subject, html, text };
 }
 

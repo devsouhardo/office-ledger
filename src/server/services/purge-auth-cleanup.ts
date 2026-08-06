@@ -97,10 +97,11 @@ export async function cleanupAuthUsers(
       const maxRetries = task.max_retries ?? 3;
 
       try {
-        await admin
+        const { error: claimError } = await admin
           .from("deletion_cleanup_tasks")
           .update({ status: "processing" })
           .eq("id", task.id);
+        if (claimError) throw new Error(`Failed to claim task: ${claimError.message}`);
 
         if (!task.resource_id) {
           throw new Error("Missing auth user id.");
@@ -108,7 +109,7 @@ export async function cleanupAuthUsers(
 
         const survivingOrgIds = await survivingOrgIdsCreatedByAuthUser(admin, task.resource_id);
         if (shouldSkipAuthDeleteDueToCreatedOrgs(survivingOrgIds)) {
-          await admin
+          const { error: skipError } = await admin
             .from("deletion_cleanup_tasks")
             .update({
               status: "completed",
@@ -116,6 +117,7 @@ export async function cleanupAuthUsers(
               last_error: `Skipped: user still created_by on ${survivingOrgIds.length} org(s).`,
             })
             .eq("id", task.id);
+          if (skipError) throw new Error(`Failed to mark task skipped: ${skipError.message}`);
           result.skipped += 1;
           result.completed += 1;
           continue;
@@ -129,7 +131,7 @@ export async function cleanupAuthUsers(
           if (!alreadyDeleted) throw new Error(deleteError.message);
         }
 
-        await admin
+        const { error: completeError } = await admin
           .from("deletion_cleanup_tasks")
           .update({
             status: "completed",
@@ -137,10 +139,11 @@ export async function cleanupAuthUsers(
             last_error: null,
           })
           .eq("id", task.id);
+        if (completeError) throw new Error(`Failed to mark task completed: ${completeError.message}`);
         result.completed += 1;
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        await admin
+        const { error: failError } = await admin
           .from("deletion_cleanup_tasks")
           .update({
             status: "failed",
@@ -148,6 +151,11 @@ export async function cleanupAuthUsers(
             retry_count: nextRetry,
           })
           .eq("id", task.id);
+        if (failError)
+          console.error(
+            `[purge-auth-cleanup] failed to record failure for task ${task.id}`,
+            failError,
+          );
 
         result.failed += 1;
         result.errors.push(`${task.resource_id ?? task.id}: ${message}`);

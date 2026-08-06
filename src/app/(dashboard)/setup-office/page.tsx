@@ -78,7 +78,6 @@ export default function SetupOfficePage() {
     paidLeaveEnabled: true,
     paidSickLeavesPerYear: "10",
     paidCasualLeavesPerYear: "10",
-    capacity: "",
   });
   const [joinForm, setJoinForm] = useState({
     inviteCode: "",
@@ -161,7 +160,6 @@ export default function SetupOfficePage() {
     address?: string;
     timezone?: string;
     inviteCode?: string;
-    capacity?: number;
     organizationId?: string;
     membershipId?: string;
     role?: "manager" | "employee";
@@ -175,7 +173,6 @@ export default function SetupOfficePage() {
         region: workspace.address ?? current.office.region,
         timezone: workspace.timezone ?? current.office.timezone,
         inviteCode: workspace.inviteCode ?? current.office.inviteCode,
-        capacity: workspace.capacity ?? 0,
         onboardingComplete: true,
       },
       joinedUserIds: session?.user?.appUserId
@@ -285,7 +282,6 @@ export default function SetupOfficePage() {
           paidCasualLeavesPerYear: createForm.paidLeaveEnabled
             ? Number(createForm.paidCasualLeavesPerYear)
             : 0,
-          capacity: createForm.capacity ? Number(createForm.capacity) : undefined,
         }),
       });
       const data = await response.json();

@@ -13,6 +13,27 @@ import { DASHBOARD_SPLASH_PENDING_KEY } from "@/lib/session-lifecycle";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { hydrateAppSession } from "@/lib/use-app-session";
 
+// The `error` query param round-trips through /auth/callback and can carry either a
+// short OAuth error code or arbitrary free text (a rejected redirect, a crafted URL).
+// Only map known codes to fixed copy so the banner can never echo attacker-supplied text.
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  access_denied: "Sign-in was cancelled.",
+  server_error: "Google sign-in failed. Please try again.",
+  temporarily_unavailable: "Sign-in is temporarily unavailable. Please try again shortly.",
+  invalid_request: "Sign-in failed. Please try again.",
+  unauthorized_client: "Sign-in failed. Please try again.",
+  unsupported_response_type: "Sign-in failed. Please try again.",
+  invalid_scope: "Sign-in failed. Please try again.",
+  otp_expired: "This link has expired. Please sign in again.",
+  invalid_credentials: "Invalid email or password.",
+};
+const DEFAULT_AUTH_ERROR_MESSAGE = "Sign-in failed. Please try again.";
+
+function callbackErrorMessage(code: string) {
+  const knownMessage = AUTH_ERROR_MESSAGES[code];
+  return typeof knownMessage === "string" ? knownMessage : DEFAULT_AUTH_ERROR_MESSAGE;
+}
+
 function GoogleIcon() {
   return (
     <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
@@ -43,7 +64,8 @@ function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const success = Boolean(searchParams.get("registered"));
-  const callbackError = searchParams.get("error") ?? "";
+  const rawCallbackError = searchParams.get("error");
+  const callbackError = rawCallbackError ? callbackErrorMessage(rawCallbackError) : "";
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();

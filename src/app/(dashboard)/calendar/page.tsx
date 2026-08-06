@@ -139,32 +139,36 @@ export default function CalendarPage() {
   const selectedPending = pendingByDate.get(selectedDate);
 
   const load = useCallback(async () => {
-    setError("");
-    const [meetingsRes, holidaysRes, leaveRes, hReqRes] = await Promise.all([
-      fetch("/api/meetings", { cache: "no-store" }),
-      fetch(`/api/office-holidays?month=${month}`, { cache: "no-store" }),
-      fetch(`/api/leave-requests${isManager ? "?scope=workspace" : ""}`, { cache: "no-store" }),
-      isManager
-        ? fetch("/api/office-holidays/requests", { cache: "no-store" })
-        : Promise.resolve(null),
-    ]);
-    if (meetingsRes.ok) {
-      const d = await meetingsRes.json();
-      if (Array.isArray(d.meetings))
-        setSnapshot((c) => ({ ...c, meetings: d.meetings as MeetingRecord[] }));
-    }
-    if (holidaysRes.ok) {
-      const d = await holidaysRes.json();
-      setHolidays(d.holidays ?? []);
-      setHolidayRequests(d.pendingRequests ?? []);
-    }
-    if (hReqRes?.ok) {
-      const d = await hReqRes.json();
-      setHolidayRequests(d.holidayRequests ?? d.requests ?? []);
-    }
-    if (leaveRes.ok) {
-      const d = await leaveRes.json();
-      setLeaveRequests(d.leaveRequests ?? []);
+    try {
+      const [meetingsRes, holidaysRes, leaveRes, hReqRes] = await Promise.all([
+        fetch("/api/meetings", { cache: "no-store" }),
+        fetch(`/api/office-holidays?month=${month}`, { cache: "no-store" }),
+        fetch(`/api/leave-requests${isManager ? "?scope=workspace" : ""}`, { cache: "no-store" }),
+        isManager
+          ? fetch("/api/office-holidays/requests", { cache: "no-store" })
+          : Promise.resolve(null),
+      ]);
+      if (meetingsRes.ok) {
+        const d = await meetingsRes.json();
+        if (Array.isArray(d.meetings))
+          setSnapshot((c) => ({ ...c, meetings: d.meetings as MeetingRecord[] }));
+      }
+      if (holidaysRes.ok) {
+        const d = await holidaysRes.json();
+        setHolidays(d.holidays ?? []);
+        setHolidayRequests(d.pendingRequests ?? []);
+      }
+      if (hReqRes?.ok) {
+        const d = await hReqRes.json();
+        setHolidayRequests(d.holidayRequests ?? d.requests ?? []);
+      }
+      if (leaveRes.ok) {
+        const d = await leaveRes.json();
+        setLeaveRequests(d.leaveRequests ?? []);
+      }
+      setError("");
+    } catch {
+      setError("Failed to load calendar data.");
     }
   }, [isManager, month, setSnapshot]);
 
@@ -217,6 +221,8 @@ export default function CalendarPage() {
         return;
       }
       await load();
+    } catch {
+      setError("Failed to review holiday request.");
     } finally {
       setSaving(false);
     }

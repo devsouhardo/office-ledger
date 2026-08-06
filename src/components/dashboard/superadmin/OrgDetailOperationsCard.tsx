@@ -20,7 +20,7 @@ export default function OrgDetailOperationsCard({
   notes: SupportNoteRow[];
   audit: AuditLogRow[];
   busy: boolean;
-  onAddSupportNote: (note: string) => Promise<void>;
+  onAddSupportNote: (note: string) => Promise<boolean>;
   onSaveOrgNote: (note: string) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -67,8 +67,8 @@ export default function OrgDetailOperationsCard({
               size="sm"
               disabled={!draft.trim() || busy}
               onClick={async () => {
-                await onAddSupportNote(draft.trim());
-                setDraft("");
+                const succeeded = await onAddSupportNote(draft.trim());
+                if (succeeded) setDraft("");
               }}
             >
               Add support note

@@ -155,15 +155,16 @@ export function OfficeNetworkSettings() {
     }
   };
 
-  const updatePolicy = (enabled: boolean) =>
-    runAction(enabled ? "policy-enable" : "policy-disable", async () => {
-      if (!enabled) {
-        const confirmed = window.confirm(
-          "Turn off office network protection? Employees will be able to check in from any internet connection.",
-        );
-        if (!confirmed) throw new Error("Policy change cancelled.");
-      }
+  const updatePolicy = (enabled: boolean) => {
+    if (
+      !enabled &&
+      !window.confirm(
+        "Turn off office network protection? Employees will be able to check in from any internet connection.",
+      )
+    )
+      return;
 
+    void runAction(enabled ? "policy-enable" : "policy-disable", async () => {
       const response = await fetch("/api/office-networks/policy", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -176,6 +177,7 @@ export function OfficeNetworkSettings() {
         ? "Office network protection turned on."
         : "Office network protection turned off.";
     });
+  };
 
   const addCurrentNetwork = () =>
     runAction("add-current", async () => {

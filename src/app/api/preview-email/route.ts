@@ -61,6 +61,7 @@ const SAMPLE = {
       organizationName: "Office Ledger",
       currentPeriodEnd: "2026-06-26",
       graceEndsAt: "2026-06-29",
+      gracePeriodSeconds: 3 * 24 * 60 * 60,
       billingUrl: "http://localhost:3000/billing",
     }),
   subscription_shutdown: () =>

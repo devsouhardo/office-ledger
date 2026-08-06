@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { calculatePerformanceIndexMetrics } from "../src/lib/performance-index.ts";
 
-test("performance index uses point-based penalty system", () => {
+test("documented Example 2 produces 80.77% attendance and 85.57% performance", () => {
   const metrics = calculatePerformanceIndexMetrics({
     expectedWorkingDays: 26,
     dailyOfficeHours: 8,
     presentCount: 18,
     lateCount: 3,
+    lateExcusedCount: 0,
     halfDayCount: 2,
     approvedLeaveCount: 2,
     unapprovedLeaveCount: 1,
+    noShowCount: 0,
     totalHoursDecimal: 173.5,
   });
 

@@ -593,18 +593,21 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
                         Revoke owner access
                       </Button>
                     )}
-                  {isOwner && targetStatus === "active" && targetRole === "manager" && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      type="button"
-                      disabled={savingAction === "demote"}
-                      onClick={() => void handleMembershipAction("demote")}
-                    >
-                      Demote to Employee
-                    </Button>
-                  )}
-                  {isOwner && targetStatus === "active" && (
+                  {isOwner &&
+                    targetStatus === "active" &&
+                    targetRole === "manager" &&
+                    !targetIsOwner && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        type="button"
+                        disabled={savingAction === "demote"}
+                        onClick={() => void handleMembershipAction("demote")}
+                      >
+                        Demote to Employee
+                      </Button>
+                    )}
+                  {isOwner && targetStatus === "active" && !targetIsOwner && (
                     <Button
                       size="sm"
                       variant="destructive"

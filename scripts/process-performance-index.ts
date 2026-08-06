@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { calculatePerformanceIndexMetrics } from "../src/lib/performance-index.ts";
+
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { existsSync, readFileSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
 const { basename } = require("node:path") as typeof import("node:path");
@@ -253,15 +255,21 @@ function toCsv(rows: CsvRow[]) {
   return `${lines.join("\n")}\n`;
 }
 
-function calculateMetrics(
+function metricsForRow(
   row: CsvRow,
   dailyOfficeHoursOverride?: number,
   expectedWorkingDaysOverride?: number,
 ) {
   const present = parseNumber(row["Present (Count)"]);
   const late = parseNumber(row["Late (Count)"]);
+  const lateExcusedCount = parseNumber(
+    row["Late_Excused (Count)"] ||
+      row["Late Excused (Count)"] ||
+      row.Late_Excused ||
+      row.LateExcused,
+  );
   const halfDay = parseNumber(row["Half_Day (Count)"]);
-  const absent = parseNumber(row["Absent (No-show count)"] || row.Absent);
+  const noShowCount = parseNumber(row["Absent (No-show count)"] || row.Absent);
   const paidLeave = parseNumber(row["Paid_Leave (Counts)"] || row.Paid_Leave);
   const sickLeave = parseNumber(row["Sick_Leave (Counts)"] || row.Sick_Leave);
   const casualLeave = parseNumber(row["Casual_Leave (Counts)"] || row.Casual_Leave);
@@ -278,29 +286,33 @@ function calculateMetrics(
       row["Expected_Working_Days (A constant input, e.g., 26)"] || row.Expected_Working_Days,
     );
 
-  const approvedLeaves = paidLeave + sickLeave + casualLeave;
-  const unapprovedLeave = absent + unpaidLeave;
-  const latePenalty = Math.floor(late / 3);
-  const attendanceScore =
-    present + late + halfDay - (latePenalty + halfDay * 0.5 + unapprovedLeave);
-  const effectiveExpectedDays = Math.max(expectedWorkingDays - approvedLeaves, 0);
-  const attendancePercentage =
-    effectiveExpectedDays > 0 ? (attendanceScore / effectiveExpectedDays) * 100 : 0;
-  const productivityIndex =
-    effectiveExpectedDays > 0 && dailyOfficeHours > 0
-      ? (totalWorkingHours / (effectiveExpectedDays * dailyOfficeHours)) * 100
-      : 0;
-  const performanceIndex = (attendancePercentage + productivityIndex) / 2;
+  const approvedLeaveCount = paidLeave + sickLeave + casualLeave;
+  // A no-show is an unapproved absence and also carries the formula's additional
+  // no-show penalty, so it is intentionally supplied in both inputs.
+  const unapprovedLeaveCount = unpaidLeave + noShowCount;
+
+  const metrics = calculatePerformanceIndexMetrics({
+    expectedWorkingDays,
+    dailyOfficeHours,
+    presentCount: present,
+    lateCount: late,
+    lateExcusedCount,
+    halfDayCount: halfDay,
+    approvedLeaveCount,
+    unapprovedLeaveCount,
+    noShowCount,
+    totalHoursDecimal: totalWorkingHours,
+  });
 
   return {
     Daily_Office_Hours: roundMetric(dailyOfficeHours),
     Expected_Working_Days: expectedWorkingDays,
-    Approved_Leaves: roundMetric(approvedLeaves),
-    Unapproved_Leave: roundMetric(unapprovedLeave),
-    Attendance_Score: roundMetric(attendanceScore),
-    Attendance_Percentage: roundMetric(attendancePercentage),
-    Productivity_Index: roundMetric(productivityIndex),
-    Performance_Index: roundMetric(performanceIndex),
+    Approved_Leaves: roundMetric(approvedLeaveCount),
+    Unapproved_Leave: roundMetric(unapprovedLeaveCount),
+    Attendance_Score: metrics.attendanceScore,
+    Attendance_Percentage: metrics.attendancePercentage,
+    Productivity_Index: metrics.productivityIndex,
+    Performance_Index: metrics.performanceIndex,
   };
 }
 
@@ -311,7 +323,7 @@ function processRows(
   expectedWorkingDaysOverride?: number,
 ) {
   const processed = rows.map((row) => {
-    const metrics = calculateMetrics(row, dailyOfficeHoursOverride, expectedWorkingDaysOverride);
+    const metrics = metricsForRow(row, dailyOfficeHoursOverride, expectedWorkingDaysOverride);
     return Object.fromEntries([
       ...Object.entries(row),
       ...Object.entries(metrics).map(([key, value]) => [key, String(value)]),
