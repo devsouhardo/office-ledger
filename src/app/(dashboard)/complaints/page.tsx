@@ -106,7 +106,7 @@ export default function ComplaintsPage() {
     }
   };
 
-  const updateStatus = async (complaintId: string, status: "new" | "reviewing" | "resolved") => {
+  const updateStatus = async (complaintId: string, status: "reviewing" | "resolved") => {
     setError("");
     setFeedback("");
     setUpdatingComplaintId(complaintId);
@@ -219,11 +219,10 @@ export default function ComplaintsPage() {
                               onChange={(e) =>
                                 void updateStatus(
                                   complaint.id,
-                                  e.target.value as "new" | "reviewing" | "resolved",
+                                  e.target.value as "reviewing" | "resolved",
                                 )
                               }
                             >
-                              <option value="new">new</option>
                               <option value="reviewing">reviewing</option>
                               <option value="resolved">resolved</option>
                             </select>

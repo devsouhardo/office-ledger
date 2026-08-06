@@ -664,7 +664,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
   // Validation API below is the authoritative check, but this blocks spoofed IPNs
   // outright (SSLCommerz best practice).
   const { storePassword } = getSslcommerzEnv();
-  if (normalizedText(payload.verify_sign) && !verifyIpnSignature(payload, storePassword)) {
+  if (!normalizedText(payload.verify_sign) || !verifyIpnSignature(payload, storePassword)) {
     await logPaymentEvent({
       organizationId: transaction.organization_id,
       transactionId: transaction.id,

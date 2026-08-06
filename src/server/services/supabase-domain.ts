@@ -1786,6 +1786,8 @@ function trackerStatusFromDayStatus(dayStatus: string): "present" | "late" | "re
   return "present";
 }
 
+const ATTENDANCE_UI_STATUSES = ["present", "remote", "late", "absent"];
+
 function attendanceUiStatus(row: AnyRecord) {
   if (!row) return "absent";
   if (row.remote_approval_status === "pending") return "remote";
@@ -4508,6 +4510,9 @@ export async function handleProfile(req: Request) {
       membershipPatch.blood_group = bloodGroup || null;
     }
 
+    if (Object.keys(membershipPatch).length > 0 && !auth.context.membership?.id)
+      return jsonError("Join an organization before updating employee details.", 403);
+
     const admin = db();
     let user = auth.context.appUser;
     let membership = auth.context.membership;
@@ -4524,8 +4529,6 @@ export async function handleProfile(req: Request) {
     }
 
     if (Object.keys(membershipPatch).length > 0) {
-      if (!auth.context.membership?.id)
-        return jsonError("Join an organization before updating employee details.", 403);
       const { data, error } = await admin
         .from("memberships")
         .update(membershipPatch)
@@ -4573,14 +4576,16 @@ export async function handleMasterchart(req: NextRequest) {
 
   try {
     const url = getUrl(req);
-    const status = url.searchParams.get("status");
+    const status = normalizedText(url.searchParams.get("status"));
     const page = positivePage(url.searchParams.get("page"), 1);
     const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
     const search = normalizedText(url.searchParams.get("search")).toLowerCase();
     const department = normalizedText(url.searchParams.get("department"));
     const designation = normalizedText(url.searchParams.get("designation"));
-    const statuses =
-      status && status !== "all" ? [status] : ["active", "pending", "rejected", "deactivated"];
+    const MEMBERSHIP_STATUSES = ["active", "pending", "rejected", "deactivated"];
+    if (status && status !== "all" && !MEMBERSHIP_STATUSES.includes(status))
+      return jsonError("Invalid status.", 400);
+    const statuses = status && status !== "all" ? [status] : MEMBERSHIP_STATUSES;
     const memberships = await getMembershipsForLocation(
       auth.context.membership?.location_id,
       statuses,
@@ -4641,7 +4646,7 @@ export async function handleMasterchart(req: NextRequest) {
       summary: { totalEmployees: memberships.length, filteredEmployees: rows.length },
     });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load employees."), 500);
+    return serverError(error, "Failed to load employees.");
   }
 }
 
@@ -4908,11 +4913,15 @@ export async function handleDailyTracker(req: NextRequest) {
   try {
     const url = getUrl(req);
     const officeToday = dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
-    const selectedDate = url.searchParams.get("date") ?? officeToday;
+    const rawDate = normalizedText(url.searchParams.get("date"));
+    const selectedDate = rawDate || officeToday;
+    if (!parseIsoDateKey(selectedDate)) return jsonError("Invalid date.", 400);
     const page = positivePage(url.searchParams.get("page"), 1);
     const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
     const search = normalizedText(url.searchParams.get("search")).toLowerCase();
     const selectedStatus = normalizedText(url.searchParams.get("status"));
+    if (selectedStatus && selectedStatus !== "all" && !ATTENDANCE_UI_STATUSES.includes(selectedStatus))
+      return jsonError("Invalid status.", 400);
     const department = normalizedText(url.searchParams.get("department"));
     const designation = normalizedText(url.searchParams.get("designation"));
 
@@ -5031,7 +5040,7 @@ export async function handleDailyTracker(req: NextRequest) {
       },
     });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load daily tracker."), 500);
+    return serverError(error, "Failed to load daily tracker.");
   }
 }
 
@@ -5310,12 +5319,12 @@ export async function handlePerformanceIndex(req: NextRequest) {
     const url = getUrl(req);
     const officeTimezone = auth.context.location?.timezone;
     const startDate =
-      url.searchParams.get("startDate") ??
-      url.searchParams.get("start") ??
+      normalizedText(url.searchParams.get("startDate")) ||
+      normalizedText(url.searchParams.get("start")) ||
       dateKeyInTimeZone(new Date(Date.now() - 30 * 86400000), officeTimezone);
     const endDate =
-      url.searchParams.get("endDate") ??
-      url.searchParams.get("end") ??
+      normalizedText(url.searchParams.get("endDate")) ||
+      normalizedText(url.searchParams.get("end")) ||
       dateKeyInTimeZone(new Date(), officeTimezone);
     const rangeError = dateRangeError(startDate, endDate);
     if (rangeError) return jsonError(rangeError, 400);
@@ -5526,7 +5535,7 @@ export async function handlePerformanceIndex(req: NextRequest) {
       },
     });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load performance index."), 500);
+    return serverError(error, "Failed to load performance index.");
   }
 }
 
@@ -5572,6 +5581,7 @@ export async function handleEodSummary(req: NextRequest) {
       if (tooLong) return jsonError(tooLong);
       const date =
         normalizedText(body.date) || dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+      if (!parseIsoDateKey(date)) return jsonError("Invalid date.", 400);
       const { data, error } = await admin.rpc("upsert_eod_manager_note", {
         p_location_id: auth.context.membership?.location_id,
         p_summary_date: date,
@@ -5583,8 +5593,9 @@ export async function handleEodSummary(req: NextRequest) {
     }
 
     const date =
-      url.searchParams.get("date") ??
+      normalizedText(url.searchParams.get("date")) ||
       dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+    if (!parseIsoDateKey(date)) return jsonError("Invalid date.", 400);
     const { data, error } = await admin.rpc("get_eod_summary", {
       p_location_id: auth.context.membership?.location_id,
       p_summary_date: date,
@@ -5593,6 +5604,6 @@ export async function handleEodSummary(req: NextRequest) {
     const row = Array.isArray(data) ? data[0] : data;
     return NextResponse.json(eodPayload(row ?? null));
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process EOD summary."), 500);
+    return serverError(error, "Failed to process EOD summary.");
   }
 }
