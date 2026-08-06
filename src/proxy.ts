@@ -9,6 +9,7 @@ const employeeBlocked = [
   "/manager-dashboard",
   "/employees",
   "/employee-masterchart",
+  "/people",
   "/attendance-tracker",
   "/daily-tracker",
   "/inbox",

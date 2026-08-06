@@ -443,7 +443,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
       )}
       {loading && !response.employee.userId && <PageLoadingSkeleton rows={6} />}
 
-      {(!loading || response.employee.userId) && (
+      {!errorText && (!loading || response.employee.userId) && (
         <div
           className={cn(
             "space-y-6 transition-opacity",
