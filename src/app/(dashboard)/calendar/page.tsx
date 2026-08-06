@@ -194,10 +194,15 @@ export default function CalendarPage() {
       setError("A holiday change request is already pending for this date.");
       return;
     }
+    const existing = holidayByDate.get(date);
+    if (
+      existing &&
+      !window.confirm(`Remove ${existing.title} as an office holiday on ${formatDate(date)}?`)
+    )
+      return;
     setSaving(true);
     setError("");
     try {
-      const existing = holidayByDate.get(date);
       const response = existing
         ? await fetch(`/api/office-holidays/${existing._id ?? existing.id}`, { method: "DELETE" })
         : await fetch("/api/office-holidays", {
@@ -404,6 +409,13 @@ export default function CalendarPage() {
                     type="button"
                     disabled={!day.isCurrentMonth || saving || !isManager}
                     onClick={() => void markHoliday(day.date)}
+                    aria-label={
+                      day.day
+                        ? holiday
+                          ? `Remove office holiday on ${formatDate(day.date)}`
+                          : `Mark ${formatDate(day.date)} as an office holiday`
+                        : undefined
+                    }
                     className={cn(
                       "min-h-[72px] rounded-lg border p-2 text-left text-xs transition",
                       !day.isCurrentMonth

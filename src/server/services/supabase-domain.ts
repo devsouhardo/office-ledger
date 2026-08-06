@@ -70,6 +70,12 @@ export function normalizedText(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+const IANA_TIME_ZONES = new Set(Intl.supportedValuesOf("timeZone"));
+
+export function isValidTimeZone(value: string) {
+  return IANA_TIME_ZONES.has(value);
+}
+
 const FIELD_CAPS: Record<string, number> = { title: 200, name: 120, fullName: 120, phone: 32 };
 
 // Everything else a user types (description/content/reason/note) shares the default cap.
@@ -190,6 +196,14 @@ function numberValue(value: unknown, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+// Policy numbers persisted to Postgres and later used as loop/comparison bounds
+// (e.g. remote_days_per_week drives a day-of-week loop) — clamp so a negative or
+// absurdly large value can't silently disable enforcement or blow up a loop.
+function clampedNumberValue(value: unknown, fallback: number, min: number, max: number) {
+  const parsed = numberValue(value, fallback);
+  return Math.min(max, Math.max(min, parsed));
+}
+
 function positivePage(value: string | null, fallback: number) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
@@ -226,6 +240,22 @@ export function dateDiffDays(startDate: string, endDate: string) {
   const end = parseIsoDateKey(endDate);
   if (!start || !end || end < start) return 1;
   return daysBetween(start, end);
+}
+
+function countWorkingDays(
+  start: Date,
+  end: Date,
+  weekendDays: number[],
+  holidayDates: Set<string>,
+) {
+  let count = 0;
+  for (let time = start.getTime(); time <= end.getTime(); time += 86400000) {
+    const day = new Date(time);
+    if (weekendDays.includes(day.getUTCDay())) continue;
+    if (holidayDates.has(day.toISOString().slice(0, 10))) continue;
+    count += 1;
+  }
+  return Math.max(count, 0);
 }
 
 function arrayUnique(values: Array<string | null | undefined>) {
@@ -480,7 +510,11 @@ function throttleInviteLookup(req: NextRequest, action: string, callerId: string
   return null;
 }
 
-export function serializeLocation(location: AnyRecord | null, organization?: AnyRecord | null) {
+export function serializeLocation(
+  location: AnyRecord | null,
+  organization?: AnyRecord | null,
+  isOwnerCaller = false,
+) {
   if (!location) return null;
   return {
     id: location.id,
@@ -489,10 +523,10 @@ export function serializeLocation(location: AnyRecord | null, organization?: Any
     name: organization?.name ?? location.name,
     workspaceName: location.name,
     companyName: organization?.name ?? location.name,
-    billingEmail: organization?.billing_email ?? "",
+    billingEmail: isOwnerCaller ? (organization?.billing_email ?? "") : "",
     address: location.address ?? "",
     timezone: location.timezone ?? "Asia/Dhaka",
-    inviteCode: location.invite_code ?? "",
+    inviteCode: isOwnerCaller ? (location.invite_code ?? "") : "",
     capacity: 0,
     officeStartTime: location.office_start_time ?? "09:00",
     officeEndTime: location.office_end_time ?? "17:00",
@@ -1105,6 +1139,12 @@ export async function handleSetupOrganization(req: Request) {
         `Please provide the ${formatList(missing)} before creating the organization.`,
       );
     if (!isValidEmail(billingEmail)) return jsonError("Enter a valid billing email address.");
+    if (
+      body.timezone !== undefined &&
+      normalizedText(body.timezone) &&
+      !isValidTimeZone(normalizedText(body.timezone))
+    )
+      return jsonError("Enter a valid IANA timezone.");
 
     const admin = db();
     const { data: existingOpen, error: existingError } = await admin
@@ -1139,14 +1179,14 @@ export async function handleSetupOrganization(req: Request) {
         office_start_time: normalizedText(body.officeStartTime) || "09:00",
         office_end_time: normalizedText(body.officeEndTime) || "17:00",
         weekend_days: sanitizeWeekendDays(body.weekendDays) ?? [5, 6],
-        late_threshold_minutes: numberValue(body.lateThresholdMinutes, 15),
+        late_threshold_minutes: clampedNumberValue(body.lateThresholdMinutes, 15, 0, 1440),
         require_late_reason: Boolean(body.requireLateReason ?? true),
         remote_work_allowed: Boolean(body.remoteWorkAllowed ?? body.remoteWorkEnabled ?? false),
-        remote_days_per_week: numberValue(body.remoteDaysPerWeek, 0),
+        remote_days_per_week: clampedNumberValue(body.remoteDaysPerWeek, 0, 0, 7),
         require_remote_approval: Boolean(body.requireManagerApproval ?? true),
         require_remote_reason: Boolean(body.requireRemoteReason ?? false),
-        paid_sick_leaves_per_year: numberValue(body.paidSickLeavesPerYear, 0),
-        paid_casual_leaves_per_year: numberValue(body.paidCasualLeavesPerYear, 0),
+        paid_sick_leaves_per_year: clampedNumberValue(body.paidSickLeavesPerYear, 0, 0, 365),
+        paid_casual_leaves_per_year: clampedNumberValue(body.paidCasualLeavesPerYear, 0, 0, 365),
         invite_code: code,
         is_active: true,
       })
@@ -1211,7 +1251,7 @@ export async function handleSetupOrganization(req: Request) {
       after: organization,
     });
 
-    const workspace = serializeLocation(location, organization);
+    const workspace = serializeLocation(location, organization, true);
     return NextResponse.json(
       {
         workspace: {
@@ -1233,6 +1273,7 @@ export async function handleCurrentMembership() {
   const auth = await requireContext({ allowPending: true });
   if (!auth.ok) return auth.response;
   const user = auth.context.appUser;
+  const membershipActive = auth.context.membership?.status === "active";
   return NextResponse.json({
     user: user
       ? {
@@ -1244,14 +1285,18 @@ export async function handleCurrentMembership() {
       : null,
     membership: serializeMembership(auth.context.membership, user),
     organization: auth.context.organization
-      ? {
-          id: auth.context.organization.id,
-          name: auth.context.organization.name,
-          billingEmail: auth.context.organization.billing_email,
-        }
+      ? membershipActive
+        ? {
+            id: auth.context.organization.id,
+            name: auth.context.organization.name,
+            billingEmail: auth.context.isOwner ? auth.context.organization.billing_email : "",
+          }
+        : { id: auth.context.organization.id, name: auth.context.organization.name }
       : null,
     location: auth.context.location
-      ? serializeLocation(auth.context.location, auth.context.organization)
+      ? membershipActive
+        ? serializeLocation(auth.context.location, auth.context.organization, auth.context.isOwner)
+        : { id: auth.context.location.id, name: auth.context.location.name }
       : null,
   });
 }
@@ -1282,15 +1327,24 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
         orgPatch.billing_email = normalizeEmail(body.billingEmail);
       }
       if (body.address) locPatch.address = normalizedText(body.address);
-      if (body.timezone) locPatch.timezone = normalizedText(body.timezone);
+      if (body.timezone) {
+        if (!isValidTimeZone(normalizedText(body.timezone)))
+          return jsonError("Enter a valid IANA timezone.");
+        locPatch.timezone = normalizedText(body.timezone);
+      }
       if (body.officeStartTime) locPatch.office_start_time = normalizedText(body.officeStartTime);
       if (body.officeEndTime) locPatch.office_end_time = normalizedText(body.officeEndTime);
       if (Array.isArray(body.weekendDays))
         locPatch.weekend_days = sanitizeWeekendDays(body.weekendDays);
       if (body.lateThresholdMinutes !== undefined)
-        locPatch.late_threshold_minutes = numberValue(body.lateThresholdMinutes, 15);
+        locPatch.late_threshold_minutes = clampedNumberValue(
+          body.lateThresholdMinutes,
+          15,
+          0,
+          1440,
+        );
       if (body.remoteDaysPerWeek !== undefined)
-        locPatch.remote_days_per_week = numberValue(body.remoteDaysPerWeek, 0);
+        locPatch.remote_days_per_week = clampedNumberValue(body.remoteDaysPerWeek, 0, 0, 7);
       if (body.remoteWorkAllowed !== undefined)
         locPatch.remote_work_allowed = Boolean(body.remoteWorkAllowed);
       if (body.requireManagerApproval !== undefined)
@@ -1300,9 +1354,19 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (body.requireLateReason !== undefined)
         locPatch.require_late_reason = Boolean(body.requireLateReason);
       if (body.paidSickLeavesPerYear !== undefined)
-        locPatch.paid_sick_leaves_per_year = numberValue(body.paidSickLeavesPerYear, 0);
+        locPatch.paid_sick_leaves_per_year = clampedNumberValue(
+          body.paidSickLeavesPerYear,
+          0,
+          0,
+          365,
+        );
       if (body.paidCasualLeavesPerYear !== undefined)
-        locPatch.paid_casual_leaves_per_year = numberValue(body.paidCasualLeavesPerYear, 0);
+        locPatch.paid_casual_leaves_per_year = clampedNumberValue(
+          body.paidCasualLeavesPerYear,
+          0,
+          0,
+          365,
+        );
       if (Array.isArray(body.scheduledBreaks))
         locPatch.scheduled_breaks = sanitizeScheduledBreaks(body.scheduledBreaks);
 
@@ -1341,7 +1405,9 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ workspace: serializeLocation(location, organization) });
+    return NextResponse.json({
+      workspace: serializeLocation(location, organization, isOwner(auth.context)),
+    });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to load workspace."), 500);
   }
@@ -1618,18 +1684,22 @@ export async function handleMembershipAction(req: Request, membershipId: string)
         patch.joining_date = normalizedText(body.joiningDate) || null;
     }
 
-    const { data: updated, error: updateError } = await admin
-      .from("memberships")
-      .update(patch)
-      .eq("id", membershipId)
-      .select("*")
-      .single();
+    // Approve/reject are compare-and-set on the pending status: the guard above can pass for
+    // two concurrent requests before either commits, so the update itself must re-check
+    // status = "pending" and no-op (409) for the loser rather than blindly overwriting
+    // whatever the winner already committed.
+    const isPendingDecision = action === "approve" || action === "reject";
+    let updateQuery = admin.from("memberships").update(patch).eq("id", membershipId);
+    if (isPendingDecision) updateQuery = updateQuery.eq("status", "pending");
+    const { data: updated, error: updateError } = await updateQuery.select("*").maybeSingle();
     if (updateError) {
       if (isUniqueConstraintError(updateError)) {
         return jsonError("That employee ID is already assigned in this organization.", 409);
       }
       throw new Error(updateError.message);
     }
+    if (!updated)
+      return jsonError("Only pending join requests can be approved or rejected.", 409);
 
     if (updated.status === "active")
       await admin
@@ -1702,11 +1772,28 @@ function normalizeComplaintCategory(value: unknown) {
   return map[category] ?? "general";
 }
 
+// Day-statuses returned by get_member_day_status that don't represent an expected
+// working day for the member (weekend/holiday/not-yet-joined) — excluded from rosters.
+const NON_ROSTER_DAY_STATUSES = new Set(["not_active", "weekend", "holiday"]);
+
+// Maps get_member_day_status's day_status to the tracker's five-bucket status used
+// by the daily tracker and employee profile attendance counts.
+function trackerStatusFromDayStatus(dayStatus: string): "present" | "late" | "remote" | "on_leave" | "absent" {
+  if (["late", "late_pending"].includes(dayStatus)) return "late";
+  if (["remote_pending", "remote_approved"].includes(dayStatus)) return "remote";
+  if (dayStatus === "approved_leave") return "on_leave";
+  if (["absent", "remote_rejected", "half_day_absent"].includes(dayStatus)) return "absent";
+  return "present";
+}
+
+const ATTENDANCE_UI_STATUSES = ["present", "remote", "late", "absent"];
+
 function attendanceUiStatus(row: AnyRecord) {
   if (!row) return "absent";
   if (row.remote_approval_status === "pending") return "remote";
   if (row.remote_approval_status === "rejected") return "absent";
   if (row.check_in_mode === "remote") return "remote";
+  if (row.late_review_status === "excused") return "present";
   if (row.late_by_minutes > 0 || ["pending", "kept_late"].includes(row.late_review_status))
     return "late";
   return "present";
@@ -1740,12 +1827,16 @@ export function serializeAttendance(
   };
 }
 
-function weekRangeForDateKey(dateKey: string) {
+// The work week starts the day after the configured weekend ends, not a hardcoded
+// Monday — so a quota bucket lines up with an office's actual weekend (e.g. Fri/Sat)
+// instead of Western Mon-Sun.
+function weekRangeForDateKey(dateKey: string, weekendDays?: unknown) {
+  const sortedWeekend = sanitizeWeekendDays(weekendDays) ?? [];
+  const weekStartDay = sortedWeekend.length > 0 ? (Math.max(...sortedWeekend) + 1) % 7 : 1;
   const current = new Date(`${dateKey}T00:00:00Z`);
-  const day = current.getUTCDay();
-  const mondayOffset = day === 0 ? -6 : 1 - day;
+  const offset = (current.getUTCDay() - weekStartDay + 7) % 7;
   const start = new Date(current);
-  start.setUTCDate(current.getUTCDate() + mondayOffset);
+  start.setUTCDate(current.getUTCDate() - offset);
   const end = new Date(start);
   end.setUTCDate(start.getUTCDate() + 6);
   return { start: todayKey(start), end: todayKey(end) };
@@ -1965,7 +2056,10 @@ export async function handleAttendance(req: NextRequest) {
 
         const weeklyLimit = numberValue(auth.context.location?.remote_days_per_week, 0);
         if (weeklyLimit > 0) {
-          const { start, end } = weekRangeForDateKey(attendanceDate);
+          const { start, end } = weekRangeForDateKey(
+            attendanceDate,
+            auth.context.location?.weekend_days,
+          );
           const { count, error: countError } = await admin
             .from("attendance_records")
             .select("id", { count: "exact", head: true })
@@ -1996,8 +2090,23 @@ export async function handleAttendance(req: NextRequest) {
         }
       }
 
-      const lateByMinutes =
-        checkInMode === "office" ? calculateLateMinutes(auth.context.location, now) : 0;
+      const lateByMinutes = calculateLateMinutes(auth.context.location, now);
+
+      if (auth.context.location?.require_late_reason && lateByMinutes > 0 && !lateReason) {
+        await logCheckInAttempt(
+          auth.context,
+          req,
+          checkInMode as "office" | "remote",
+          false,
+          "LATE_REASON_REQUIRED",
+          "A reason is required for late check-in.",
+        );
+        return NextResponse.json(
+          { error: "A reason is required for late check-in.", code: "LATE_REASON_REQUIRED" },
+          { status: 400 },
+        );
+      }
+
       const remoteNeedsApproval =
         checkInMode === "remote" && auth.context.location?.require_remote_approval !== false;
       const lateNeedsReview = lateByMinutes > 0;
@@ -2143,21 +2252,14 @@ export async function handleAttendance(req: NextRequest) {
       if (body.action === "checkout" || !body.action) {
         if (original.membership_id !== auth.context.membership?.id)
           return jsonError("You can only check out your own attendance.", 403);
-        // Idempotent: a double-tap on the new Check out button must not push the
-        // recorded checkout time later and silently lengthen the day.
-        if (original.check_out_at)
-          return NextResponse.json({
-            attendance: serializeAttendance(
-              original,
-              auth.context.appUser,
-              auth.context.membership,
-            ),
-          });
+        if (original.check_out_at) return jsonError("This attendance record is already checked out.", 409);
+        const today = dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+        if (original.attendance_date !== today)
+          return jsonError("You can only check out today's attendance record.", 403);
         const { data, error } = await admin
           .from("attendance_records")
           .update({
             check_out_at: new Date().toISOString(),
-            missing_checkout_status: "not_required",
           })
           .eq("id", attendanceId)
           .is("check_out_at", null)
@@ -2190,6 +2292,8 @@ export async function handleAttendance(req: NextRequest) {
       }
 
       if (!auth.context.isManager) return jsonError("Only managers can review attendance.", 403);
+      if (original.membership_id === auth.context.membership?.id)
+        return jsonError("Cannot review your own attendance.", 403);
       const now = new Date().toISOString();
       const transition = attendanceReviewTransition(
         body.action,
@@ -2231,7 +2335,22 @@ export async function handleAttendance(req: NextRequest) {
         sourceId: data.id,
         href: "/attendance",
       });
-      return NextResponse.json({ attendance: serializeAttendance(data) });
+      const { data: reviewedMembership, error: membershipError } = await admin
+        .from("memberships")
+        .select("*")
+        .eq("id", data.membership_id)
+        .maybeSingle();
+      if (membershipError) throw new Error(membershipError.message);
+      const reviewedUsers = reviewedMembership
+        ? await getAppUsersById([reviewedMembership.user_id])
+        : new Map<string, AnyRecord>();
+      return NextResponse.json({
+        attendance: serializeAttendance(
+          data,
+          reviewedMembership ? reviewedUsers.get(reviewedMembership.user_id) : null,
+          reviewedMembership,
+        ),
+      });
     }
 
     return jsonError("Unsupported method.", 405);
@@ -2314,6 +2433,54 @@ export async function serializeLeaveRows(context: DomainContext, scope: string |
   return [...full, ...half].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
+// Sums approved full-day leave for one membership/year/type. Draws on the same
+// leave_requests rows serializeLeaveRows already reads — no new columns needed to
+// track consumption, the approved rows themselves are the ledger.
+async function approvedLeaveDaysUsed(
+  membershipId: string,
+  year: number,
+  leaveType: "sick" | "casual",
+) {
+  const { data, error } = await db()
+    .from("leave_requests")
+    .select("requested_day_count,start_date,end_date")
+    .eq("requester_membership_id", membershipId)
+    .eq("leave_type", leaveType)
+    .eq("status", "approved")
+    .gte("start_date", `${year}-01-01`)
+    .lte("start_date", `${year}-12-31`);
+  if (error) throw new Error(error.message);
+  return (data ?? []).reduce(
+    (sum: number, row: AnyRecord) =>
+      sum + numberValue(row.requested_day_count, dateDiffDays(row.start_date, row.end_date)),
+    0,
+  );
+}
+
+export async function leaveBalanceForContext(context: DomainContext, year: number) {
+  const membershipId = context.membership?.id;
+  if (!membershipId) return null;
+  const sickAllowance = numberValue(context.location?.paid_sick_leaves_per_year, 0);
+  const casualAllowance = numberValue(context.location?.paid_casual_leaves_per_year, 0);
+  const [sickUsed, casualUsed] = await Promise.all([
+    approvedLeaveDaysUsed(membershipId, year, "sick"),
+    approvedLeaveDaysUsed(membershipId, year, "casual"),
+  ]);
+  return {
+    year,
+    sick: {
+      used: sickUsed,
+      allowance: sickAllowance,
+      remaining: Math.max(0, sickAllowance - sickUsed),
+    },
+    casual: {
+      used: casualUsed,
+      allowance: casualAllowance,
+      remaining: Math.max(0, casualAllowance - casualUsed),
+    },
+  };
+}
+
 export async function handleLeaveRequests(req: NextRequest) {
   const auth = await requireActiveContext();
   if (!auth.ok) return auth.response;
@@ -2321,7 +2488,13 @@ export async function handleLeaveRequests(req: NextRequest) {
   try {
     if (req.method === "GET") {
       const rows = await serializeLeaveRows(auth.context, getUrl(req).searchParams.get("scope"));
-      return NextResponse.json({ leaveRequests: rows });
+      const officeToday = parseIsoDateKey(
+        dateKeyInTimeZone(new Date(), auth.context.location?.timezone),
+      );
+      const leaveBalance = auth.context.isManager
+        ? null
+        : await leaveBalanceForContext(auth.context, (officeToday ?? new Date()).getUTCFullYear());
+      return NextResponse.json({ leaveRequests: rows, leaveBalance });
     }
 
     const body = await req.json();
@@ -2412,6 +2585,37 @@ export async function handleLeaveRequests(req: NextRequest) {
     const days = daysBetween(start, end);
     if (days > MAX_LEAVE_SPAN_DAYS)
       return jsonError(`A leave request cannot cover more than ${MAX_LEAVE_SPAN_DAYS} days.`);
+    const weekendDays = auth.context.location?.weekend_days ?? [5, 6];
+    const { data: holidayRows, error: holidayError } = await db()
+      .from("office_holidays")
+      .select("holiday_date")
+      .eq("location_id", auth.context.membership?.location_id)
+      .eq("is_active", true)
+      .gte("holiday_date", startDate)
+      .lte("holiday_date", endDate);
+    if (holidayError) throw new Error(holidayError.message);
+    const holidayDates = new Set<string>(
+      (holidayRows ?? []).map((r: AnyRecord) => String(r.holiday_date)),
+    );
+    const requestedDayCount = countWorkingDays(start, end, weekendDays, holidayDates);
+
+    const allowance = numberValue(
+      leaveType === "sick"
+        ? auth.context.location?.paid_sick_leaves_per_year
+        : auth.context.location?.paid_casual_leaves_per_year,
+      0,
+    );
+    const year = start.getUTCFullYear();
+    const used = await approvedLeaveDaysUsed(
+      auth.context.membership?.id,
+      year,
+      leaveType as "sick" | "casual",
+    );
+    if (used + requestedDayCount > allowance) {
+      return jsonError(
+        `This request exceeds your ${leaveType} leave balance for ${year}: ${used}/${allowance} days already used, ${requestedDayCount} requested.`,
+      );
+    }
     const { data, error } = await db()
       .from("leave_requests")
       .insert({
@@ -2421,7 +2625,7 @@ export async function handleLeaveRequests(req: NextRequest) {
         leave_type: leaveType,
         start_date: startDate,
         end_date: endDate,
-        requested_day_count: days,
+        requested_day_count: requestedDayCount,
         reason: normalizedText(body.reason) || "Leave request",
         status: "pending",
       })
@@ -2586,17 +2790,25 @@ export function serializeTask(
 }
 
 // The composer submits a membership id when a member is picked; older/free-text callers
-// send `assignedToName`. Resolve to a membership id (unique active-member name match),
-// falling back to null (unassigned / whole team) for "Workspace team", blanks, or ambiguity.
+// send `assignedToName`. Resolve to a membership id (unique active-member name match).
+// Zero or multiple matches is an error, not a silent unassignment.
 async function resolveAssigneeMembershipId(
   locationId: string | null | undefined,
   body: AnyRecord,
   members?: AnyRecord[],
-): Promise<string | null> {
+): Promise<{ id: string | null; error?: string }> {
   const explicit = body.assignedToMembershipId ?? body.assignedTo;
-  if (isUuid(explicit)) return explicit;
+  if (isUuid(explicit)) {
+    // A membership id is client-supplied and must be re-checked against this location's
+    // roster -- otherwise a manager could assign a task to a membership from another org/location.
+    const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
+    const target = roster.find((m: AnyRecord) => m.id === explicit);
+    if (!target || target.locationId !== locationId || target.status !== "active")
+      return { id: null, error: "Assignee must be an active member of this location." };
+    return { id: explicit };
+  }
   const name = normalizedText(body.assignedToName);
-  if (!name || name.toLowerCase() === "workspace team") return null;
+  if (!name || name.toLowerCase() === "workspace team") return { id: null };
   const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
   const matches = roster.filter(
     (m: AnyRecord) =>
@@ -2605,7 +2817,14 @@ async function resolveAssigneeMembershipId(
         .trim()
         .toLowerCase() === name.toLowerCase(),
   );
-  return matches.length === 1 ? matches[0].id : null;
+  if (matches.length === 1) return { id: matches[0].id };
+  return {
+    id: null,
+    error:
+      matches.length === 0
+        ? `No active member named "${name}" was found.`
+        : `Multiple active members are named "${name}". Assign by member id instead.`,
+  };
 }
 
 export async function handleTasks(req: NextRequest) {
@@ -2657,6 +2876,12 @@ export async function handleTasks(req: NextRequest) {
       "active",
       "deactivated",
     ]);
+    const assignee = await resolveAssigneeMembershipId(
+      auth.context.membership?.location_id,
+      body,
+      members,
+    );
+    if (assignee.error) return jsonError(assignee.error, 400);
     const { data, error } = await admin
       .from("tasks")
       .insert({
@@ -2667,11 +2892,7 @@ export async function handleTasks(req: NextRequest) {
         status: normalizeTaskStatus(body.status),
         priority: normalizedText(body.priority) || "medium",
         deadline: normalizedText(body.deadline) || null,
-        assigned_to_membership_id: await resolveAssigneeMembershipId(
-          auth.context.membership?.location_id,
-          body,
-          members,
-        ),
+        assigned_to_membership_id: assignee.id,
         assigned_by_membership_id: auth.context.membership?.id,
       })
       .select("*")
@@ -2769,17 +2990,23 @@ export async function handleTaskById(req: Request, taskId: string) {
       "active",
       "deactivated",
     ]);
-    if (
-      (body.assignedToMembershipId !== undefined ||
-        body.assignedToName !== undefined ||
-        body.assignedTo !== undefined) &&
-      auth.context.isManager
-    )
-      patch.assigned_to_membership_id = await resolveAssigneeMembershipId(
+    const explicitId = body.assignedToMembershipId ?? body.assignedTo;
+    const currentAssigneeName = members
+      .find((m: AnyRecord) => m.id === original.assigned_to_membership_id)
+      ?.name?.trim()
+      ?.toLowerCase();
+    const nameChanged =
+      body.assignedToName !== undefined &&
+      normalizedText(body.assignedToName).toLowerCase() !== (currentAssigneeName ?? "");
+    if (auth.context.isManager && (explicitId !== undefined || nameChanged)) {
+      const assignee = await resolveAssigneeMembershipId(
         auth.context.membership?.location_id,
         body,
         members,
       );
+      if (assignee.error) return jsonError(assignee.error, 400);
+      patch.assigned_to_membership_id = assignee.id;
+    }
     if (body.status !== undefined) patch.status = normalizeTaskStatus(body.status);
 
     const { data, error } = await admin
@@ -3048,11 +3275,11 @@ export async function handleNotices(req: NextRequest) {
       // that department (managers see everything). Filter in JS to avoid PostgREST .or() injection.
       let rows = (data ?? []) as AnyRecord[];
       if (!auth.context.isManager) {
-        const dept = normalizedText(auth.context.membership?.department);
+        const dept = normalizedText(auth.context.membership?.department).toLowerCase();
         rows = rows.filter((row) => {
           if (row.audience === "managers") return false;
           if (row.audience === "department")
-            return Boolean(dept) && normalizedText(row.department) === dept;
+            return Boolean(dept) && normalizedText(row.department).toLowerCase() === dept;
           return true;
         });
       }
@@ -4211,7 +4438,7 @@ export async function handleLocations() {
   if (!auth.ok) return auth.response;
   return NextResponse.json({
     locations: auth.context.location
-      ? [serializeLocation(auth.context.location, auth.context.organization)]
+      ? [serializeLocation(auth.context.location, auth.context.organization, auth.context.isOwner)]
       : [],
   });
 }
@@ -4283,6 +4510,9 @@ export async function handleProfile(req: Request) {
       membershipPatch.blood_group = bloodGroup || null;
     }
 
+    if (Object.keys(membershipPatch).length > 0 && !auth.context.membership?.id)
+      return jsonError("Join an organization before updating employee details.", 403);
+
     const admin = db();
     let user = auth.context.appUser;
     let membership = auth.context.membership;
@@ -4299,8 +4529,6 @@ export async function handleProfile(req: Request) {
     }
 
     if (Object.keys(membershipPatch).length > 0) {
-      if (!auth.context.membership?.id)
-        return jsonError("Join an organization before updating employee details.", 403);
       const { data, error } = await admin
         .from("memberships")
         .update(membershipPatch)
@@ -4348,14 +4576,16 @@ export async function handleMasterchart(req: NextRequest) {
 
   try {
     const url = getUrl(req);
-    const status = url.searchParams.get("status");
+    const status = normalizedText(url.searchParams.get("status"));
     const page = positivePage(url.searchParams.get("page"), 1);
     const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
     const search = normalizedText(url.searchParams.get("search")).toLowerCase();
     const department = normalizedText(url.searchParams.get("department"));
     const designation = normalizedText(url.searchParams.get("designation"));
-    const statuses =
-      status && status !== "all" ? [status] : ["active", "pending", "rejected", "deactivated"];
+    const MEMBERSHIP_STATUSES = ["active", "pending", "rejected", "deactivated"];
+    if (status && status !== "all" && !MEMBERSHIP_STATUSES.includes(status))
+      return jsonError("Invalid status.", 400);
+    const statuses = status && status !== "all" ? [status] : MEMBERSHIP_STATUSES;
     const memberships = await getMembershipsForLocation(
       auth.context.membership?.location_id,
       statuses,
@@ -4416,7 +4646,7 @@ export async function handleMasterchart(req: NextRequest) {
       summary: { totalEmployees: memberships.length, filteredEmployees: rows.length },
     });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load employees."), 500);
+    return serverError(error, "Failed to load employees.");
   }
 }
 
@@ -4477,9 +4707,16 @@ export async function handleEmployeeProfile(userId: string) {
     const appUser = users.get(member.user_id);
     const serializedEmployee = serializeMembership(member, appUser) as AnyRecord;
 
+    const officeToday = dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+    const dayStatusWindowStart = dateKeyInTimeZone(
+      new Date(Date.now() - 89 * 86400000),
+      auth.context.location?.timezone,
+    );
+
     const [
       attendanceResult,
       attendanceCountResult,
+      dayStatusResult,
       tasksResult,
       complaintsResult,
       meetingsResult,
@@ -4494,6 +4731,12 @@ export async function handleEmployeeProfile(userId: string) {
         .from("attendance_records")
         .select("*", { count: "exact", head: true })
         .eq("membership_id", member.id),
+      admin.rpc("get_member_day_status", {
+        p_location_id: member.location_id,
+        p_start_date: dayStatusWindowStart,
+        p_end_date: officeToday,
+        p_segment: "all",
+      }),
       admin
         .from("tasks")
         .select("*")
@@ -4517,11 +4760,15 @@ export async function handleEmployeeProfile(userId: string) {
 
     if (attendanceResult.error) throw new Error(attendanceResult.error.message);
     if (attendanceCountResult.error) throw new Error(attendanceCountResult.error.message);
+    if (dayStatusResult.error) throw new Error(dayStatusResult.error.message);
     if (tasksResult.error) throw new Error(tasksResult.error.message);
     if (complaintsResult.error) throw new Error(complaintsResult.error.message);
     if (meetingsResult.error) throw new Error(meetingsResult.error.message);
 
     const attendanceRows = (attendanceResult.data ?? []) as AnyRecord[];
+    const dayStatusRows = ((dayStatusResult.data ?? []) as AnyRecord[]).filter(
+      (row) => row.membership_id === member.id && !NON_ROSTER_DAY_STATUSES.has(row.day_status),
+    );
     const taskRows = (tasksResult.data ?? []) as AnyRecord[];
     const complaintRows = (complaintsResult.data ?? []) as AnyRecord[];
     const meetingRows = (meetingsResult.data ?? []) as AnyRecord[];
@@ -4563,10 +4810,8 @@ export async function handleEmployeeProfile(userId: string) {
       absent: 0,
     };
 
-    for (const row of attendanceRecords) {
-      if (row.status in attendanceCounts) {
-        attendanceCounts[row.status as keyof typeof attendanceCounts] += 1;
-      }
+    for (const row of dayStatusRows) {
+      attendanceCounts[trackerStatusFromDayStatus(row.day_status)] += 1;
     }
 
     const workingHistory = attendanceRecords
@@ -4668,51 +4913,73 @@ export async function handleDailyTracker(req: NextRequest) {
   try {
     const url = getUrl(req);
     const officeToday = dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
-    const selectedDate = url.searchParams.get("date") ?? officeToday;
+    const rawDate = normalizedText(url.searchParams.get("date"));
+    const selectedDate = rawDate || officeToday;
+    if (!parseIsoDateKey(selectedDate)) return jsonError("Invalid date.", 400);
     const page = positivePage(url.searchParams.get("page"), 1);
     const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
     const search = normalizedText(url.searchParams.get("search")).toLowerCase();
     const selectedStatus = normalizedText(url.searchParams.get("status"));
+    if (selectedStatus && selectedStatus !== "all" && !ATTENDANCE_UI_STATUSES.includes(selectedStatus))
+      return jsonError("Invalid status.", 400);
     const department = normalizedText(url.searchParams.get("department"));
     const designation = normalizedText(url.searchParams.get("designation"));
 
-    const [rawMembers, { data: attendance, error }] = await Promise.all([
-      getMembershipsForLocation(auth.context.membership?.location_id, ["active"]),
-      db()
-        .from("attendance_records")
-        .select("*")
-        .eq("location_id", auth.context.membership?.location_id)
-        .eq("attendance_date", selectedDate),
-    ]);
+    const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
+    const [rawMembers, { data: attendance, error: attendanceError }, { data: dailyStatusRows, error }] =
+      await Promise.all([
+        getMembershipsForLocation(auth.context.membership?.location_id, ["active"]),
+        db()
+          .from("attendance_records")
+          .select("*")
+          .eq("location_id", auth.context.membership?.location_id)
+          .eq("attendance_date", selectedDate),
+        db().rpc("get_member_day_status", {
+          p_location_id: auth.context.membership?.location_id,
+          p_start_date: selectedDate,
+          p_end_date: selectedDate,
+          p_segment: segment,
+        }),
+      ]);
+    if (attendanceError) throw new Error(attendanceError.message);
     if (error) throw new Error(error.message);
     const members = rawMembers.filter((m: AnyRecord) => !m.isOwner);
     const aMap = new Map<string, AnyRecord>(
       ((attendance ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]),
     );
+    const dMap = new Map<string, AnyRecord>(
+      ((dailyStatusRows ?? []) as AnyRecord[]).map((row: AnyRecord) => [row.membership_id, row]),
+    );
 
-    let rows = members.map((m: AnyRecord) => {
-      const record = aMap.get(m.id);
-      const status = record ? attendanceUiStatus(record) : "absent";
-      return {
-        userId: m.appUserId,
-        membershipId: m.id,
-        employeeId: m.employeeId || "—",
-        name: m.name,
-        role: m.role,
-        designation: m.designation || null,
-        department: m.department || null,
-        checkIn: record?.check_in_at ?? null,
-        checkOut: record?.check_out_at ?? null,
-        status,
-        managerApproved: !["pending", "rejected"].includes(
-          record?.remote_approval_status ?? "not_required",
-        ),
-        approvalRequired: ["pending"].includes(record?.remote_approval_status ?? "not_required"),
-        note: record?.remote_reason ?? record?.late_reason ?? null,
-        remoteApprovalStatus: record?.remote_approval_status ?? null,
-        lateExcuseStatus: record?.late_review_status ?? null,
-      };
-    });
+    let rows = members
+      .map((m: AnyRecord) => {
+        const daily = dMap.get(m.id);
+        // No roster row (or weekend/holiday/not-yet-joined) — the member had no
+        // expected working day, so they don't belong on this date's tracker.
+        if (!daily || NON_ROSTER_DAY_STATUSES.has(daily.day_status)) return null;
+        const record = aMap.get(m.id);
+        const status = trackerStatusFromDayStatus(daily.day_status);
+        return {
+          userId: m.appUserId,
+          membershipId: m.id,
+          employeeId: m.employeeId || "—",
+          name: m.name,
+          role: m.role,
+          designation: m.designation || null,
+          department: m.department || null,
+          checkIn: daily.check_in_at ?? null,
+          checkOut: daily.check_out_at ?? null,
+          status,
+          managerApproved: !["pending", "rejected"].includes(
+            daily.remote_approval_status ?? "not_required",
+          ),
+          approvalRequired: daily.remote_approval_status === "pending",
+          note: record?.remote_reason ?? record?.late_reason ?? null,
+          remoteApprovalStatus: daily.remote_approval_status ?? null,
+          lateExcuseStatus: daily.late_review_status ?? null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
 
     if (search)
       rows = rows.filter((row) =>
@@ -4773,7 +5040,7 @@ export async function handleDailyTracker(req: NextRequest) {
       },
     });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load daily tracker."), 500);
+    return serverError(error, "Failed to load daily tracker.");
   }
 }
 
@@ -5052,12 +5319,12 @@ export async function handlePerformanceIndex(req: NextRequest) {
     const url = getUrl(req);
     const officeTimezone = auth.context.location?.timezone;
     const startDate =
-      url.searchParams.get("startDate") ??
-      url.searchParams.get("start") ??
+      normalizedText(url.searchParams.get("startDate")) ||
+      normalizedText(url.searchParams.get("start")) ||
       dateKeyInTimeZone(new Date(Date.now() - 30 * 86400000), officeTimezone);
     const endDate =
-      url.searchParams.get("endDate") ??
-      url.searchParams.get("end") ??
+      normalizedText(url.searchParams.get("endDate")) ||
+      normalizedText(url.searchParams.get("end")) ||
       dateKeyInTimeZone(new Date(), officeTimezone);
     const rangeError = dateRangeError(startDate, endDate);
     if (rangeError) return jsonError(rangeError, 400);
@@ -5073,24 +5340,51 @@ export async function handlePerformanceIndex(req: NextRequest) {
     const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
 
     const locationId = auth.context.membership?.location_id;
-    const [{ data, error }, { data: dailyStatusData, error: dailyStatusError }, memberships] =
-      await Promise.all([
-        db().rpc("get_performance_index", {
-          p_location_id: locationId,
-          p_start_date: startDate,
-          p_end_date: endDate,
-          p_segment: segment,
-        }),
-        db().rpc("get_member_day_status", {
-          p_location_id: locationId,
-          p_start_date: startDate,
-          p_end_date: endDate,
-          p_segment: segment,
-        }),
-        getMembershipsForLocation(locationId, ["active", "deactivated"]),
-      ]);
+    const [
+      { data, error },
+      { data: dailyStatusData, error: dailyStatusError },
+      memberships,
+      { data: leaveRows, error: leaveError },
+    ] = await Promise.all([
+      db().rpc("get_performance_index", {
+        p_location_id: locationId,
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_segment: segment,
+      }),
+      db().rpc("get_member_day_status", {
+        p_location_id: locationId,
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_segment: segment,
+      }),
+      getMembershipsForLocation(locationId, ["active", "deactivated"]),
+      db()
+        .from("leave_requests")
+        .select("requester_membership_id, leave_type, start_date, end_date")
+        .eq("location_id", locationId)
+        .eq("status", "approved")
+        .lte("start_date", endDate)
+        .gte("end_date", startDate),
+    ]);
     if (error) throw new Error(error.message);
     if (dailyStatusError) throw new Error(dailyStatusError.message);
+    if (leaveError) throw new Error(leaveError.message);
+
+    const leaveTypeAgg = new Map<string, { sickDays: number; casualDays: number }>();
+    for (const leave of (leaveRows ?? []) as AnyRecord[]) {
+      if (leave.leave_type !== "sick" && leave.leave_type !== "casual") continue;
+      const overlapStart = leave.start_date > startDate ? leave.start_date : startDate;
+      const overlapEnd = leave.end_date < endDate ? leave.end_date : endDate;
+      const overlapDays = dateDiffDays(overlapStart, overlapEnd);
+      const current = leaveTypeAgg.get(leave.requester_membership_id) ?? {
+        sickDays: 0,
+        casualDays: 0,
+      };
+      if (leave.leave_type === "sick") current.sickDays += overlapDays;
+      else current.casualDays += overlapDays;
+      leaveTypeAgg.set(leave.requester_membership_id, current);
+    }
 
     const dailyAgg = new Map<
       string,
@@ -5138,6 +5432,7 @@ export async function handlePerformanceIndex(req: NextRequest) {
       const approvedLeaves = Number(row.approved_leave_days ?? 0);
       const effectiveExpectedDays = Math.max(expectedDays - approvedLeaves, 0);
       const daily = dailyAgg.get(row.membership_id);
+      const leave = leaveTypeAgg.get(row.membership_id);
       const workedDays = Number(row.worked_days ?? 0);
       const absenceDays = Number((daily?.absenceDays ?? Number(row.absent_days ?? 0)).toFixed(2));
       const trackedHours = Number(row.tracked_minutes ?? 0) / 60;
@@ -5164,11 +5459,10 @@ export async function handlePerformanceIndex(req: NextRequest) {
         absentCount: absenceDays,
         noShowCount: noShowDays,
         paidLeaveCount: approvedLeaves,
-        sickLeaveCount: 0,
-        casualLeaveCount: 0,
-        unpaidLeaveCount: Number(
-          (daily?.remoteRejectedDays ?? 0) + (daily?.remotePendingDays ?? 0),
-        ),
+        sickLeaveCount: leave?.sickDays ?? 0,
+        casualLeaveCount: leave?.casualDays ?? 0,
+        unpaidLeaveCount: Number(daily?.remoteRejectedDays ?? 0),
+        pendingReviewCount: Number(daily?.remotePendingDays ?? 0),
         approvedLeaves,
         totalWorkingHours: Number(trackedHours.toFixed(2)),
         attendanceScore,
@@ -5241,7 +5535,7 @@ export async function handlePerformanceIndex(req: NextRequest) {
       },
     });
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to load performance index."), 500);
+    return serverError(error, "Failed to load performance index.");
   }
 }
 
@@ -5287,6 +5581,7 @@ export async function handleEodSummary(req: NextRequest) {
       if (tooLong) return jsonError(tooLong);
       const date =
         normalizedText(body.date) || dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+      if (!parseIsoDateKey(date)) return jsonError("Invalid date.", 400);
       const { data, error } = await admin.rpc("upsert_eod_manager_note", {
         p_location_id: auth.context.membership?.location_id,
         p_summary_date: date,
@@ -5298,8 +5593,9 @@ export async function handleEodSummary(req: NextRequest) {
     }
 
     const date =
-      url.searchParams.get("date") ??
+      normalizedText(url.searchParams.get("date")) ||
       dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+    if (!parseIsoDateKey(date)) return jsonError("Invalid date.", 400);
     const { data, error } = await admin.rpc("get_eod_summary", {
       p_location_id: auth.context.membership?.location_id,
       p_summary_date: date,
@@ -5308,6 +5604,6 @@ export async function handleEodSummary(req: NextRequest) {
     const row = Array.isArray(data) ? data[0] : data;
     return NextResponse.json(eodPayload(row ?? null));
   } catch (error) {
-    return jsonError(safeMessage(error, "Failed to process EOD summary."), 500);
+    return serverError(error, "Failed to process EOD summary.");
   }
 }

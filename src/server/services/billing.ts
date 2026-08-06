@@ -664,7 +664,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
   // Validation API below is the authoritative check, but this blocks spoofed IPNs
   // outright (SSLCommerz best practice).
   const { storePassword } = getSslcommerzEnv();
-  if (normalizedText(payload.verify_sign) && !verifyIpnSignature(payload, storePassword)) {
+  if (!normalizedText(payload.verify_sign) || !verifyIpnSignature(payload, storePassword)) {
     await logPaymentEvent({
       organizationId: transaction.organization_id,
       transactionId: transaction.id,
@@ -1043,7 +1043,15 @@ export async function handleBillingSuccess(req: NextRequest) {
   try {
     const payload = await readGatewayPayload(req);
     const result = await finalizeValidatedPayment(payload, "success");
-    if (!result.ok) return redirectToBilling(req, { payment: "failed", reason: result.error });
+    if (!result.ok) {
+      if (result.status === 202) {
+        return redirectToBilling(req, {
+          payment: "review",
+          reason: "Your payment is under review and will be confirmed shortly.",
+        });
+      }
+      return redirectToBilling(req, { payment: "failed", reason: result.error });
+    }
     return redirectToBilling(req, { payment: "success" });
   } catch (error) {
     // Log the raw error server-side; never reflect internal messages into the user-facing URL.

@@ -182,38 +182,42 @@ export default function MyProfilePage() {
               </p>
             )}
           </ProfileField>
-          <ProfileField label="Address">
-            {editing ? (
-              <Textarea
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                placeholder="Your current address"
-              />
-            ) : (
-              <p className="text-sm font-medium text-[var(--color-foreground)]">
-                {form.address || "Not added"}
-              </p>
-            )}
-          </ProfileField>
-          <ProfileField label="Blood group">
-            {editing ? (
-              <select
-                value={form.bloodGroup}
-                onChange={(e) => setForm({ ...form, bloodGroup: e.target.value })}
-                className="h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] shadow-sm outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
-              >
-                {bloodGroupOptions.map((group) => (
-                  <option key={group || "empty"} value={group}>
-                    {group || "Select blood group"}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <p className="text-sm font-medium text-[var(--color-foreground)]">
-                {form.bloodGroup || "Not added"}
-              </p>
-            )}
-          </ProfileField>
+          {session?.user?.activeMembershipId ? (
+            <>
+              <ProfileField label="Address">
+                {editing ? (
+                  <Textarea
+                    value={form.address}
+                    onChange={(e) => setForm({ ...form, address: e.target.value })}
+                    placeholder="Your current address"
+                  />
+                ) : (
+                  <p className="text-sm font-medium text-[var(--color-foreground)]">
+                    {form.address || "Not added"}
+                  </p>
+                )}
+              </ProfileField>
+              <ProfileField label="Blood group">
+                {editing ? (
+                  <select
+                    value={form.bloodGroup}
+                    onChange={(e) => setForm({ ...form, bloodGroup: e.target.value })}
+                    className="h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] shadow-sm outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
+                  >
+                    {bloodGroupOptions.map((group) => (
+                      <option key={group || "empty"} value={group}>
+                        {group || "Select blood group"}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-sm font-medium text-[var(--color-foreground)]">
+                    {form.bloodGroup || "Not added"}
+                  </p>
+                )}
+              </ProfileField>
+            </>
+          ) : null}
           <ProfileField label="Access">
             <StatusBadge
               label={

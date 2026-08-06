@@ -112,7 +112,7 @@ export default function AttendancePage() {
   const myTodayRecord = todayRecords.find((r) => r.userId === currentUserId);
   const pendingApprovals = snapshot.attendance.filter(
     (r) =>
-      r.status === "late" ||
+      (r.status === "late" && r.lateExcuseStatus === "pending") ||
       (r.status === "remote" && r.remoteApprovalStatus === "pending") ||
       (r.status === "remote" && r.managerApproved === false),
   );

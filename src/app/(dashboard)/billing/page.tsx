@@ -308,12 +308,16 @@ export default function BillingPage() {
             "rounded-lg border px-4 py-3 text-sm",
             paymentResult === "success"
               ? "border-[var(--color-success-border)] bg-[var(--color-success-muted)] text-[var(--color-success-text)]"
-              : "border-[var(--color-warning-border)] bg-[var(--color-warning-muted)] text-[var(--color-warning-text)]",
+              : paymentResult === "review"
+                ? "border-[var(--color-info-border)] bg-[var(--color-info-surface)] text-[var(--color-info-text)]"
+                : "border-[var(--color-warning-border)] bg-[var(--color-warning-muted)] text-[var(--color-warning-text)]",
           )}
         >
           {paymentResult === "success"
             ? "Payment validated successfully. Your subscription status has been refreshed."
-            : `Payment status: ${paymentResult}${paymentReason ? ` - ${paymentReason}` : ""}`}
+            : paymentResult === "review"
+              ? `Payment under review${paymentReason ? ` - ${paymentReason}` : ""}. Access will be enabled shortly.`
+              : `Payment status: ${paymentResult}${paymentReason ? ` - ${paymentReason}` : ""}`}
         </div>
       )}
 

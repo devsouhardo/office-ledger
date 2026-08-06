@@ -53,6 +53,11 @@ export default function LeaveRequestsPage() {
   const [tab, setTab] = useState<Tab>("full");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("pending");
   const [items, setItems] = useState<LeaveRequest[]>([]);
+  const [leaveBalance, setLeaveBalance] = useState<{
+    year: number;
+    sick: { used: number; allowance: number; remaining: number };
+    casual: { used: number; allowance: number; remaining: number };
+  } | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState(false);
@@ -75,7 +80,9 @@ export default function LeaveRequestsPage() {
         cache: "no-store",
       });
       if (response.ok) {
-        setItems((await response.json()).leaveRequests ?? []);
+        const data = await response.json();
+        setItems(data.leaveRequests ?? []);
+        setLeaveBalance(data.leaveBalance ?? null);
         setLoadError(false);
       } else {
         setLoadError(true);
@@ -222,6 +229,23 @@ export default function LeaveRequestsPage() {
           Half-day requests
         </Button>
       </div>
+
+      {isEmployee && leaveBalance && (
+        <MetricStrip
+          metrics={[
+            {
+              label: `Sick leave remaining (${leaveBalance.year})`,
+              value: `${leaveBalance.sick.remaining}/${leaveBalance.sick.allowance}`,
+              tone: "info",
+            },
+            {
+              label: `Casual leave remaining (${leaveBalance.year})`,
+              value: `${leaveBalance.casual.remaining}/${leaveBalance.casual.allowance}`,
+              tone: "info",
+            },
+          ]}
+        />
+      )}
 
       {isManager && items.length > 0 && (
         <MetricStrip

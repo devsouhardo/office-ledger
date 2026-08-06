@@ -69,6 +69,12 @@ export default function SettingsPage() {
   };
   const setSnapshot = updateWorkspaceSnapshot;
   const [form, setForm] = useState(snapshot.settings);
+  // Kept as raw text so an emptied field doesn't snap to "0" mid-edit; only parsed
+  // into a number (and validated) when the form is submitted.
+  const [lateThresholdText, setLateThresholdText] = useState(
+    String(snapshot.settings.lateThresholdMinutes),
+  );
+  const [remoteDaysText, setRemoteDaysText] = useState(String(snapshot.settings.remoteDaysPerWeek));
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -89,7 +95,11 @@ export default function SettingsPage() {
   const fieldsLocked = !canEditSettings || !isEditing;
 
   useEffect(() => {
-    if (!hasLocalChanges) setForm(snapshot.settings);
+    if (!hasLocalChanges) {
+      setForm(snapshot.settings);
+      setLateThresholdText(String(snapshot.settings.lateThresholdMinutes));
+      setRemoteDaysText(String(snapshot.settings.remoteDaysPerWeek));
+    }
   }, [snapshot.settings, hasLocalChanges]);
 
   useEffect(() => {
@@ -125,6 +135,20 @@ export default function SettingsPage() {
 
   const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const lateThresholdMinutes = Number(lateThresholdText);
+    const remoteDaysPerWeek = Number(remoteDaysText);
+    if (!Number.isFinite(lateThresholdMinutes) || lateThresholdMinutes < 0) {
+      setSaveError("Enter a late threshold of 0 minutes or more.");
+      setSaveStatus("error");
+      setTimeout(() => setSaveStatus(""), 6000);
+      return;
+    }
+    if (!Number.isFinite(remoteDaysPerWeek) || remoteDaysPerWeek < 0) {
+      setSaveError("Enter a remote days per week value of 0 or more.");
+      setSaveStatus("error");
+      setTimeout(() => setSaveStatus(""), 6000);
+      return;
+    }
     setSaving(true);
     try {
       if (canEditSettings) {
@@ -134,9 +158,9 @@ export default function SettingsPage() {
           body: JSON.stringify({
             officeStartTime: form.officeStartTime,
             officeEndTime: form.officeEndTime,
-            lateThresholdMinutes: form.lateThresholdMinutes,
+            lateThresholdMinutes,
             weekendDays: form.weekendDays,
-            remoteDaysPerWeek: form.remoteDaysPerWeek,
+            remoteDaysPerWeek,
             requireManagerApproval: form.requireManagerApproval,
             scheduledBreaks: form.scheduledBreaks,
           }),
@@ -163,6 +187,8 @@ export default function SettingsPage() {
         };
         setSnapshot((current) => ({ ...current, settings: next }));
         setForm(next);
+        setLateThresholdText(String(next.lateThresholdMinutes));
+        setRemoteDaysText(String(next.remoteDaysPerWeek));
       }
       setHasLocalChanges(false);
       setIsEditing(false);
@@ -229,6 +255,8 @@ export default function SettingsPage() {
   };
   const handleCancelEdit = () => {
     setForm(snapshot.settings);
+    setLateThresholdText(String(snapshot.settings.lateThresholdMinutes));
+    setRemoteDaysText(String(snapshot.settings.remoteDaysPerWeek));
     setHasLocalChanges(false);
     setSaveStatus("");
     setIsEditing(false);
@@ -380,17 +408,25 @@ export default function SettingsPage() {
                     id: "late-threshold",
                     label: "Late threshold (minutes)",
                     type: "number",
-                    value: String(form.lateThresholdMinutes),
-                    onChange: (v: string) =>
-                      updateForm((current) => ({ ...current, lateThresholdMinutes: Number(v) })),
+                    min: 0,
+                    max: 1440,
+                    value: lateThresholdText,
+                    onChange: (v: string) => {
+                      setHasLocalChanges(true);
+                      setLateThresholdText(v);
+                    },
                   },
                   {
                     id: "remote-days",
                     label: "Remote days per week",
                     type: "number",
-                    value: String(form.remoteDaysPerWeek),
-                    onChange: (v: string) =>
-                      updateForm((current) => ({ ...current, remoteDaysPerWeek: Number(v) })),
+                    min: 0,
+                    max: 7,
+                    value: remoteDaysText,
+                    onChange: (v: string) => {
+                      setHasLocalChanges(true);
+                      setRemoteDaysText(v);
+                    },
                   },
                 ].map((field) => (
                   <div key={field.id} className="space-y-1.5">
@@ -398,6 +434,8 @@ export default function SettingsPage() {
                     <Input
                       id={field.id}
                       type={field.type}
+                      min={field.min}
+                      max={field.max}
                       value={field.value}
                       readOnly={fieldsLocked}
                       disabled={fieldsLocked}

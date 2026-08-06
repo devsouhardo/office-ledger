@@ -79,22 +79,28 @@ export function getDurationMetrics({
   const checkInTime = new Date(checkIn).getTime();
   if (Number.isNaN(checkInTime)) return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—" };
   let resolvedEnd = Number.NaN;
+  const isInProgress = !checkOut;
   if (checkOut) {
     resolvedEnd = new Date(checkOut).getTime();
   } else {
+    const now = Date.now();
     const checkInDate = new Date(checkIn);
     if (!Number.isNaN(checkInDate.getTime())) {
       const attendanceDate = formatDateKeyInTimeZone(checkInDate, timeZone);
-      resolvedEnd = dateTimeInTimeZone(attendanceDate, officeEndTime, timeZone)?.getTime() ?? NaN;
+      const officeEnd = dateTimeInTimeZone(attendanceDate, officeEndTime, timeZone)?.getTime() ?? NaN;
+      resolvedEnd =
+        Number.isNaN(officeEnd) || checkInTime > officeEnd ? now : Math.min(now, officeEnd);
     }
   }
   if (Number.isNaN(resolvedEnd) || resolvedEnd < checkInTime)
-    return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—" };
+    return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—", isInProgress };
   const totalMinutes = Number(((resolvedEnd - checkInTime) / 60000).toFixed(2));
+  const suffix = isInProgress ? " (in progress)" : "";
   return {
     totalMinutes,
-    hoursLabel: (totalMinutes / 60).toFixed(2),
-    minutesLabel: totalMinutes.toFixed(2),
+    hoursLabel: (totalMinutes / 60).toFixed(2) + suffix,
+    minutesLabel: totalMinutes.toFixed(2) + suffix,
+    isInProgress,
   };
 }
 
