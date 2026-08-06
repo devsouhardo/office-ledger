@@ -1997,6 +1997,22 @@ export async function handleAttendance(req: NextRequest) {
       }
 
       const lateByMinutes = calculateLateMinutes(auth.context.location, now);
+
+      if (auth.context.location?.require_late_reason && lateByMinutes > 0 && !lateReason) {
+        await logCheckInAttempt(
+          auth.context,
+          req,
+          checkInMode as "office" | "remote",
+          false,
+          "LATE_REASON_REQUIRED",
+          "A reason is required for late check-in.",
+        );
+        return NextResponse.json(
+          { error: "A reason is required for late check-in.", code: "LATE_REASON_REQUIRED" },
+          { status: 400 },
+        );
+      }
+
       const remoteNeedsApproval =
         checkInMode === "remote" && auth.context.location?.require_remote_approval !== false;
       const lateNeedsReview = lateByMinutes > 0;
