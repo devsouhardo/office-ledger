@@ -133,7 +133,12 @@ export async function sendEmailEvent(input: EmailEventInput) {
       .select("*")
       .single();
 
-    if (error) throw new Error(error.message);
+    if (error) {
+      // Provider already sent the email; a failure to persist "sent" must not
+      // flip the row to "failed" or it will trigger a duplicate resend.
+      console.error("Failed to persist sent email status", error.message);
+      return { status: "sent" as const, event: { ...event, status: "sent" as const } };
+    }
     return { status: "sent" as const, event: data };
   } catch (error) {
     const message = serializeError(error);
