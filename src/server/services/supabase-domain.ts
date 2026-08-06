@@ -5120,24 +5120,51 @@ export async function handlePerformanceIndex(req: NextRequest) {
     const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
 
     const locationId = auth.context.membership?.location_id;
-    const [{ data, error }, { data: dailyStatusData, error: dailyStatusError }, memberships] =
-      await Promise.all([
-        db().rpc("get_performance_index", {
-          p_location_id: locationId,
-          p_start_date: startDate,
-          p_end_date: endDate,
-          p_segment: segment,
-        }),
-        db().rpc("get_member_day_status", {
-          p_location_id: locationId,
-          p_start_date: startDate,
-          p_end_date: endDate,
-          p_segment: segment,
-        }),
-        getMembershipsForLocation(locationId, ["active", "deactivated"]),
-      ]);
+    const [
+      { data, error },
+      { data: dailyStatusData, error: dailyStatusError },
+      memberships,
+      { data: leaveRows, error: leaveError },
+    ] = await Promise.all([
+      db().rpc("get_performance_index", {
+        p_location_id: locationId,
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_segment: segment,
+      }),
+      db().rpc("get_member_day_status", {
+        p_location_id: locationId,
+        p_start_date: startDate,
+        p_end_date: endDate,
+        p_segment: segment,
+      }),
+      getMembershipsForLocation(locationId, ["active", "deactivated"]),
+      db()
+        .from("leave_requests")
+        .select("requester_membership_id, leave_type, start_date, end_date")
+        .eq("location_id", locationId)
+        .eq("status", "approved")
+        .lte("start_date", endDate)
+        .gte("end_date", startDate),
+    ]);
     if (error) throw new Error(error.message);
     if (dailyStatusError) throw new Error(dailyStatusError.message);
+    if (leaveError) throw new Error(leaveError.message);
+
+    const leaveTypeAgg = new Map<string, { sickDays: number; casualDays: number }>();
+    for (const leave of (leaveRows ?? []) as AnyRecord[]) {
+      if (leave.leave_type !== "sick" && leave.leave_type !== "casual") continue;
+      const overlapStart = leave.start_date > startDate ? leave.start_date : startDate;
+      const overlapEnd = leave.end_date < endDate ? leave.end_date : endDate;
+      const overlapDays = dateDiffDays(overlapStart, overlapEnd);
+      const current = leaveTypeAgg.get(leave.requester_membership_id) ?? {
+        sickDays: 0,
+        casualDays: 0,
+      };
+      if (leave.leave_type === "sick") current.sickDays += overlapDays;
+      else current.casualDays += overlapDays;
+      leaveTypeAgg.set(leave.requester_membership_id, current);
+    }
 
     const dailyAgg = new Map<
       string,
@@ -5185,6 +5212,7 @@ export async function handlePerformanceIndex(req: NextRequest) {
       const approvedLeaves = Number(row.approved_leave_days ?? 0);
       const effectiveExpectedDays = Math.max(expectedDays - approvedLeaves, 0);
       const daily = dailyAgg.get(row.membership_id);
+      const leave = leaveTypeAgg.get(row.membership_id);
       const workedDays = Number(row.worked_days ?? 0);
       const absenceDays = Number((daily?.absenceDays ?? Number(row.absent_days ?? 0)).toFixed(2));
       const trackedHours = Number(row.tracked_minutes ?? 0) / 60;
@@ -5211,11 +5239,10 @@ export async function handlePerformanceIndex(req: NextRequest) {
         absentCount: absenceDays,
         noShowCount: noShowDays,
         paidLeaveCount: approvedLeaves,
-        sickLeaveCount: 0,
-        casualLeaveCount: 0,
-        unpaidLeaveCount: Number(
-          (daily?.remoteRejectedDays ?? 0) + (daily?.remotePendingDays ?? 0),
-        ),
+        sickLeaveCount: leave?.sickDays ?? 0,
+        casualLeaveCount: leave?.casualDays ?? 0,
+        unpaidLeaveCount: Number(daily?.remoteRejectedDays ?? 0),
+        pendingReviewCount: Number(daily?.remotePendingDays ?? 0),
         approvedLeaves,
         totalWorkingHours: Number(trackedHours.toFixed(2)),
         attendanceScore,
