@@ -9,11 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import {
-  DASHBOARD_SPLASH_PENDING_KEY,
-  markSessionReady,
-  SESSION_PENDING_LOGIN_KEY,
-} from "@/lib/session-lifecycle";
+import { DASHBOARD_SPLASH_PENDING_KEY } from "@/lib/session-lifecycle";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { hydrateAppSession } from "@/lib/use-app-session";
 
@@ -87,7 +83,6 @@ function LoginPageContent() {
       }
 
       hydrateAppSession(session);
-      markSessionReady();
 
       if (!session.user?.phone) router.replace("/complete-profile");
       else if (!session.user?.activeMembershipId) router.replace("/setup-office");
@@ -114,7 +109,6 @@ function LoginPageContent() {
   const signInWithGoogle = async () => {
     setError("");
     setLoading(true);
-    window.sessionStorage.setItem(SESSION_PENDING_LOGIN_KEY, "1");
     const supabase = createSupabaseBrowserClient();
     // Use the live browser origin (not build-time NEXT_PUBLIC_SITE_URL) so the OAuth
     // callback returns to the exact host the user is on and matches Supabase's
@@ -125,7 +119,6 @@ function LoginPageContent() {
       options: { redirectTo: `${window.location.origin}/auth/callback` },
     });
     if (oauthError) {
-      window.sessionStorage.removeItem(SESSION_PENDING_LOGIN_KEY);
       setError(oauthError.message);
       setLoading(false);
     }

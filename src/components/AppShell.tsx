@@ -30,14 +30,6 @@ import {
   PUBLIC_ROUTES,
 } from "@/lib/navigation";
 import { clearSeenNoticeIds, getUnseenNoticeIds, markNoticesSeen } from "@/lib/notice-read-state";
-import {
-  clearSessionLifecycle,
-  hasTabSessionReady,
-  isLoginPending,
-  isPageReload,
-  markSessionReady,
-  unregisterSessionTab,
-} from "@/lib/session-lifecycle";
 import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import { useRealtimeSync } from "@/lib/use-realtime-sync";
 import { cn } from "@/lib/utils";
@@ -442,7 +434,6 @@ export default function AppShell({
   const [headerNotificationsLoading, setHeaderNotificationsLoading] = useState(false);
   const [headerNotificationsError, setHeaderNotificationsError] = useState(false);
   const [noticeDropdownOpen, setNoticeDropdownOpen] = useState(false);
-  const [sessionLifecycleAccepted, setSessionLifecycleAccepted] = useState(false);
   const [syncError, setSyncError] = useState(false);
   const [billingAccess, setBillingAccess] = useState<BillingAccessState | null>(
     initialBillingAccess,
@@ -484,8 +475,7 @@ export default function AppShell({
   useEffect(() => {
     setMounted(true);
   }, []);
-  const hasAcceptedSession =
-    status !== "authenticated" || sessionLifecycleAccepted || hasTabSessionReady();
+  const hasAcceptedSession = status === "authenticated";
   const requiresBillingGate =
     status === "authenticated" && role !== "superadmin" && hasActiveMembership;
   const platformSuspended =
@@ -508,40 +498,6 @@ export default function AppShell({
       return next;
     });
   };
-
-  // ── Session lifecycle ──────────────────────────────────────
-  useEffect(() => {
-    if (isPublicRoute || status !== "authenticated") {
-      setSessionLifecycleAccepted(false);
-      return;
-    }
-    const tabReady = hasTabSessionReady();
-    if (!tabReady) {
-      if (isPageReload() || isLoginPending()) {
-        markSessionReady();
-        setSessionLifecycleAccepted(true);
-      } else {
-        clearSessionLifecycle();
-        clearSeenNoticeIds();
-        resetWorkspaceSnapshot();
-        setSessionLifecycleAccepted(false);
-        void signOut({ redirect: false }).finally(() => {
-          router.replace("/login");
-          router.refresh();
-        });
-        return;
-      }
-    }
-    markSessionReady();
-    setSessionLifecycleAccepted(true);
-    const handlePageHide = () => {
-      unregisterSessionTab();
-    };
-    window.addEventListener("pagehide", handlePageHide);
-    return () => {
-      window.removeEventListener("pagehide", handlePageHide);
-    };
-  }, [isPublicRoute, router, status]);
 
   useEffect(() => {
     if (!requiresBillingGate || !hasAcceptedSession) {
@@ -1050,7 +1006,6 @@ export default function AppShell({
           : "Member";
 
   const handleLogout = () => {
-    clearSessionLifecycle();
     clearSeenNoticeIds(currentUserId);
     resetWorkspaceSnapshot();
     if (isSuperadminRoute && status !== "authenticated") {
