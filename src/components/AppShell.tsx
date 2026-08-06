@@ -52,7 +52,7 @@ let lastWorkspaceSyncAt = 0;
 function matchesPath(currentPath: string, href: string) {
   if (href === "/") return currentPath === "/";
   if (href === "/superadmin") return currentPath === "/superadmin";
-  return currentPath.startsWith(href);
+  return currentPath === href || currentPath.startsWith(`${href}/`);
 }
 
 function formatNoticeTimestamp(value?: string) {
