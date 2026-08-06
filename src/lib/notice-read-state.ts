@@ -7,12 +7,26 @@ function getNoticeSeenKey(userId?: string | null) {
   return `${NOTICE_SEEN_KEY_PREFIX}.${userId ?? "guest"}`;
 }
 
+function loadSeenNoticeIds(key: string): Set<string> {
+  if (typeof window === "undefined") return new Set<string>();
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? new Set(JSON.parse(raw) as string[]) : new Set<string>();
+  } catch {
+    return new Set<string>();
+  }
+}
+
 export function getSeenNoticeIds(userId?: string | null) {
   if (typeof window === "undefined") {
     return [] as string[];
   }
 
-  return [...(seenNoticeIdsByUser.get(getNoticeSeenKey(userId)) ?? new Set<string>())];
+  const key = getNoticeSeenKey(userId);
+  if (!seenNoticeIdsByUser.has(key)) {
+    seenNoticeIdsByUser.set(key, loadSeenNoticeIds(key));
+  }
+  return [...(seenNoticeIdsByUser.get(key) ?? new Set<string>())];
 }
 
 export function getUnseenNoticeIds(notices: NoticeRecord[], userId?: string | null) {
@@ -26,7 +40,9 @@ export function markNoticesSeen(noticeIds: string[], userId?: string | null) {
   }
 
   const nextSeen = Array.from(new Set([...getSeenNoticeIds(userId), ...noticeIds]));
-  seenNoticeIdsByUser.set(getNoticeSeenKey(userId), new Set(nextSeen));
+  const key = getNoticeSeenKey(userId);
+  seenNoticeIdsByUser.set(key, new Set(nextSeen));
+  window.localStorage.setItem(key, JSON.stringify(nextSeen));
   return nextSeen;
 }
 
