@@ -48,8 +48,7 @@ export default async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const { response, user } = await updateSupabaseSession(request);
 
-  if (pathname === "/" || pathname.startsWith("/auth/callback") || isPublicAsset(pathname))
-    return response;
+  if (pathname.startsWith("/auth/callback") || isPublicAsset(pathname)) return response;
 
   if (startsWithAny(pathname, superadminPrefixes)) return response;
 
@@ -72,7 +71,7 @@ export default async function proxy(request: NextRequest) {
   const hasActiveMembership = Boolean(membership?.status === "active") || isSuperadmin;
   const role = isSuperadmin ? "superadmin" : membership?.role;
 
-  if (startsWithAny(pathname, authPages)) {
+  if (pathname === "/" || startsWithAny(pathname, authPages)) {
     const target = !completeProfile
       ? "/complete-profile"
       : !hasActiveMembership
