@@ -480,7 +480,11 @@ function throttleInviteLookup(req: NextRequest, action: string, callerId: string
   return null;
 }
 
-export function serializeLocation(location: AnyRecord | null, organization?: AnyRecord | null) {
+export function serializeLocation(
+  location: AnyRecord | null,
+  organization?: AnyRecord | null,
+  isOwnerCaller = false,
+) {
   if (!location) return null;
   return {
     id: location.id,
@@ -489,10 +493,10 @@ export function serializeLocation(location: AnyRecord | null, organization?: Any
     name: organization?.name ?? location.name,
     workspaceName: location.name,
     companyName: organization?.name ?? location.name,
-    billingEmail: organization?.billing_email ?? "",
+    billingEmail: isOwnerCaller ? (organization?.billing_email ?? "") : "",
     address: location.address ?? "",
     timezone: location.timezone ?? "Asia/Dhaka",
-    inviteCode: location.invite_code ?? "",
+    inviteCode: isOwnerCaller ? (location.invite_code ?? "") : "",
     capacity: 0,
     officeStartTime: location.office_start_time ?? "09:00",
     officeEndTime: location.office_end_time ?? "17:00",
@@ -1211,7 +1215,7 @@ export async function handleSetupOrganization(req: Request) {
       after: organization,
     });
 
-    const workspace = serializeLocation(location, organization);
+    const workspace = serializeLocation(location, organization, true);
     return NextResponse.json(
       {
         workspace: {
@@ -1233,6 +1237,7 @@ export async function handleCurrentMembership() {
   const auth = await requireContext({ allowPending: true });
   if (!auth.ok) return auth.response;
   const user = auth.context.appUser;
+  const membershipActive = auth.context.membership?.status === "active";
   return NextResponse.json({
     user: user
       ? {
@@ -1244,14 +1249,18 @@ export async function handleCurrentMembership() {
       : null,
     membership: serializeMembership(auth.context.membership, user),
     organization: auth.context.organization
-      ? {
-          id: auth.context.organization.id,
-          name: auth.context.organization.name,
-          billingEmail: auth.context.organization.billing_email,
-        }
+      ? membershipActive
+        ? {
+            id: auth.context.organization.id,
+            name: auth.context.organization.name,
+            billingEmail: auth.context.isOwner ? auth.context.organization.billing_email : "",
+          }
+        : { id: auth.context.organization.id, name: auth.context.organization.name }
       : null,
     location: auth.context.location
-      ? serializeLocation(auth.context.location, auth.context.organization)
+      ? membershipActive
+        ? serializeLocation(auth.context.location, auth.context.organization, auth.context.isOwner)
+        : { id: auth.context.location.id, name: auth.context.location.name }
       : null,
   });
 }
@@ -1341,7 +1350,9 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ workspace: serializeLocation(location, organization) });
+    return NextResponse.json({
+      workspace: serializeLocation(location, organization, isOwner(auth.context)),
+    });
   } catch (error) {
     return jsonError(safeMessage(error, "Failed to load workspace."), 500);
   }
@@ -4211,7 +4222,7 @@ export async function handleLocations() {
   if (!auth.ok) return auth.response;
   return NextResponse.json({
     locations: auth.context.location
-      ? [serializeLocation(auth.context.location, auth.context.organization)]
+      ? [serializeLocation(auth.context.location, auth.context.organization, auth.context.isOwner)]
       : [],
   });
 }
