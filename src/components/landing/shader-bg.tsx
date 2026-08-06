@@ -10,7 +10,7 @@
 
 import { useEffect, useRef } from "react";
 import { useReducedMotion } from "@/lib/use-reduced-motion";
-import { scrollProgress, scrollVelocity } from "./scroll-engine";
+import { scrollProgress, scrollVelocity } from "./scroll-values";
 
 const VERT = `
 attribute vec2 uv;

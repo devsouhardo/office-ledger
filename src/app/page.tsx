@@ -12,8 +12,6 @@ import { CommandCenter } from "@/components/landing/command-center";
 import { Marquee } from "@/components/landing/marquee";
 import type { Step } from "@/components/landing/pinned-steps";
 import { DemoTag, EASE_EXPO, Reveal, TiltCard } from "@/components/landing/primitives";
-import { ScrollEngine } from "@/components/landing/scroll-engine";
-import { ShaderBg } from "@/components/landing/shader-bg";
 import {
   AnalyticsBoard,
   EmployeeWorkdayCard,
@@ -31,6 +29,15 @@ const FeatureWall = dynamic(() =>
 );
 const PinnedSteps = dynamic(() =>
   import("@/components/landing/pinned-steps").then((m) => m.PinnedSteps),
+);
+// Pure eye candy, no SSR value (WebGL canvas / smooth-scroll rig): keep them
+// out of the critical bundle entirely and mount client-side after first paint.
+const ShaderBg = dynamic(() => import("@/components/landing/shader-bg").then((m) => m.ShaderBg), {
+  ssr: false,
+});
+const ScrollEngine = dynamic(
+  () => import("@/components/landing/scroll-engine").then((m) => m.ScrollEngine),
+  { ssr: false },
 );
 
 const managerPoints = [

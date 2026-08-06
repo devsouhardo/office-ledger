@@ -18,7 +18,7 @@ import {
 } from "framer-motion";
 import { useEffect, useRef } from "react";
 import { useReducedMotion } from "@/lib/use-reduced-motion";
-import { scrollVelocity } from "./scroll-engine";
+import { scrollVelocity } from "./scroll-values";
 
 export function Marquee({ items, baseSpeed = 36 }: { items: string[]; baseSpeed?: number }) {
   const reduce = useReducedMotion();
