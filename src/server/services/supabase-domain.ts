@@ -2198,6 +2198,8 @@ export async function handleAttendance(req: NextRequest) {
       }
 
       if (!auth.context.isManager) return jsonError("Only managers can review attendance.", 403);
+      if (original.membership_id === auth.context.membership?.id)
+        return jsonError("Cannot review your own attendance.", 403);
       const now = new Date().toISOString();
       const transition = attendanceReviewTransition(
         body.action,
