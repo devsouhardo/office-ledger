@@ -1629,18 +1629,22 @@ export async function handleMembershipAction(req: Request, membershipId: string)
         patch.joining_date = normalizedText(body.joiningDate) || null;
     }
 
-    const { data: updated, error: updateError } = await admin
-      .from("memberships")
-      .update(patch)
-      .eq("id", membershipId)
-      .select("*")
-      .single();
+    // Approve/reject are compare-and-set on the pending status: the guard above can pass for
+    // two concurrent requests before either commits, so the update itself must re-check
+    // status = "pending" and no-op (409) for the loser rather than blindly overwriting
+    // whatever the winner already committed.
+    const isPendingDecision = action === "approve" || action === "reject";
+    let updateQuery = admin.from("memberships").update(patch).eq("id", membershipId);
+    if (isPendingDecision) updateQuery = updateQuery.eq("status", "pending");
+    const { data: updated, error: updateError } = await updateQuery.select("*").maybeSingle();
     if (updateError) {
       if (isUniqueConstraintError(updateError)) {
         return jsonError("That employee ID is already assigned in this organization.", 409);
       }
       throw new Error(updateError.message);
     }
+    if (!updated)
+      return jsonError("Only pending join requests can be approved or rejected.", 409);
 
     if (updated.status === "active")
       await admin
