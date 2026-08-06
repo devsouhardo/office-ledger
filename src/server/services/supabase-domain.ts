@@ -4491,9 +4491,16 @@ export async function handleEmployeeProfile(userId: string) {
     const appUser = users.get(member.user_id);
     const serializedEmployee = serializeMembership(member, appUser) as AnyRecord;
 
+    const officeToday = dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+    const dayStatusWindowStart = dateKeyInTimeZone(
+      new Date(Date.now() - 89 * 86400000),
+      auth.context.location?.timezone,
+    );
+
     const [
       attendanceResult,
       attendanceCountResult,
+      dayStatusResult,
       tasksResult,
       complaintsResult,
       meetingsResult,
@@ -4508,6 +4515,12 @@ export async function handleEmployeeProfile(userId: string) {
         .from("attendance_records")
         .select("*", { count: "exact", head: true })
         .eq("membership_id", member.id),
+      admin.rpc("get_member_day_status", {
+        p_location_id: member.location_id,
+        p_start_date: dayStatusWindowStart,
+        p_end_date: officeToday,
+        p_segment: "all",
+      }),
       admin
         .from("tasks")
         .select("*")
@@ -4531,11 +4544,15 @@ export async function handleEmployeeProfile(userId: string) {
 
     if (attendanceResult.error) throw new Error(attendanceResult.error.message);
     if (attendanceCountResult.error) throw new Error(attendanceCountResult.error.message);
+    if (dayStatusResult.error) throw new Error(dayStatusResult.error.message);
     if (tasksResult.error) throw new Error(tasksResult.error.message);
     if (complaintsResult.error) throw new Error(complaintsResult.error.message);
     if (meetingsResult.error) throw new Error(meetingsResult.error.message);
 
     const attendanceRows = (attendanceResult.data ?? []) as AnyRecord[];
+    const dayStatusRows = ((dayStatusResult.data ?? []) as AnyRecord[]).filter(
+      (row) => row.membership_id === member.id && !NON_ROSTER_DAY_STATUSES.has(row.day_status),
+    );
     const taskRows = (tasksResult.data ?? []) as AnyRecord[];
     const complaintRows = (complaintsResult.data ?? []) as AnyRecord[];
     const meetingRows = (meetingsResult.data ?? []) as AnyRecord[];
@@ -4577,10 +4594,8 @@ export async function handleEmployeeProfile(userId: string) {
       absent: 0,
     };
 
-    for (const row of attendanceRecords) {
-      if (row.status in attendanceCounts) {
-        attendanceCounts[row.status as keyof typeof attendanceCounts] += 1;
-      }
+    for (const row of dayStatusRows) {
+      attendanceCounts[trackerStatusFromDayStatus(row.day_status)] += 1;
     }
 
     const workingHistory = attendanceRecords
