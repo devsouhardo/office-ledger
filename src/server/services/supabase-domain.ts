@@ -242,6 +242,22 @@ export function dateDiffDays(startDate: string, endDate: string) {
   return daysBetween(start, end);
 }
 
+function countWorkingDays(
+  start: Date,
+  end: Date,
+  weekendDays: number[],
+  holidayDates: Set<string>,
+) {
+  let count = 0;
+  for (let time = start.getTime(); time <= end.getTime(); time += 86400000) {
+    const day = new Date(time);
+    if (weekendDays.includes(day.getUTCDay())) continue;
+    if (holidayDates.has(day.toISOString().slice(0, 10))) continue;
+    count += 1;
+  }
+  return Math.max(count, 0);
+}
+
 function arrayUnique(values: Array<string | null | undefined>) {
   return Array.from(new Set(values.map((value) => normalizedText(value)).filter(Boolean))).sort(
     (a, b) => a.localeCompare(b),
@@ -1775,6 +1791,7 @@ function attendanceUiStatus(row: AnyRecord) {
   if (row.remote_approval_status === "pending") return "remote";
   if (row.remote_approval_status === "rejected") return "absent";
   if (row.check_in_mode === "remote") return "remote";
+  if (row.late_review_status === "excused") return "present";
   if (row.late_by_minutes > 0 || ["pending", "kept_late"].includes(row.late_review_status))
     return "late";
   return "present";
@@ -2566,6 +2583,19 @@ export async function handleLeaveRequests(req: NextRequest) {
     const days = daysBetween(start, end);
     if (days > MAX_LEAVE_SPAN_DAYS)
       return jsonError(`A leave request cannot cover more than ${MAX_LEAVE_SPAN_DAYS} days.`);
+    const weekendDays = auth.context.location?.weekend_days ?? [5, 6];
+    const { data: holidayRows, error: holidayError } = await db()
+      .from("office_holidays")
+      .select("holiday_date")
+      .eq("location_id", auth.context.membership?.location_id)
+      .eq("is_active", true)
+      .gte("holiday_date", startDate)
+      .lte("holiday_date", endDate);
+    if (holidayError) throw new Error(holidayError.message);
+    const holidayDates = new Set<string>(
+      (holidayRows ?? []).map((r: AnyRecord) => String(r.holiday_date)),
+    );
+    const requestedDayCount = countWorkingDays(start, end, weekendDays, holidayDates);
 
     const allowance = numberValue(
       leaveType === "sick"
@@ -2579,12 +2609,11 @@ export async function handleLeaveRequests(req: NextRequest) {
       year,
       leaveType as "sick" | "casual",
     );
-    if (used + days > allowance) {
+    if (used + requestedDayCount > allowance) {
       return jsonError(
-        `This request exceeds your ${leaveType} leave balance for ${year}: ${used}/${allowance} days already used, ${days} requested.`,
+        `This request exceeds your ${leaveType} leave balance for ${year}: ${used}/${allowance} days already used, ${requestedDayCount} requested.`,
       );
     }
-
     const { data, error } = await db()
       .from("leave_requests")
       .insert({
@@ -2594,7 +2623,7 @@ export async function handleLeaveRequests(req: NextRequest) {
         leave_type: leaveType,
         start_date: startDate,
         end_date: endDate,
-        requested_day_count: days,
+        requested_day_count: requestedDayCount,
         reason: normalizedText(body.reason) || "Leave request",
         status: "pending",
       })
@@ -2758,16 +2787,14 @@ export function serializeTask(
   };
 }
 
-class InvalidAssigneeError extends Error {}
-
 // The composer submits a membership id when a member is picked; older/free-text callers
-// send `assignedToName`. Resolve to a membership id (unique active-member name match),
-// falling back to null (unassigned / whole team) for "Workspace team", blanks, or ambiguity.
+// send `assignedToName`. Resolve to a membership id (unique active-member name match).
+// Zero or multiple matches is an error, not a silent unassignment.
 async function resolveAssigneeMembershipId(
   locationId: string | null | undefined,
   body: AnyRecord,
   members?: AnyRecord[],
-): Promise<string | null> {
+): Promise<{ id: string | null; error?: string }> {
   const explicit = body.assignedToMembershipId ?? body.assignedTo;
   if (isUuid(explicit)) {
     // A membership id is client-supplied and must be re-checked against this location's
@@ -2775,11 +2802,11 @@ async function resolveAssigneeMembershipId(
     const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
     const target = roster.find((m: AnyRecord) => m.id === explicit);
     if (!target || target.locationId !== locationId || target.status !== "active")
-      throw new InvalidAssigneeError("Assignee must be an active member of this location.");
-    return explicit;
+      return { id: null, error: "Assignee must be an active member of this location." };
+    return { id: explicit };
   }
   const name = normalizedText(body.assignedToName);
-  if (!name || name.toLowerCase() === "workspace team") return null;
+  if (!name || name.toLowerCase() === "workspace team") return { id: null };
   const roster = members ?? (await getMembershipsForLocation(locationId, ["active"]));
   const matches = roster.filter(
     (m: AnyRecord) =>
@@ -2788,7 +2815,14 @@ async function resolveAssigneeMembershipId(
         .trim()
         .toLowerCase() === name.toLowerCase(),
   );
-  return matches.length === 1 ? matches[0].id : null;
+  if (matches.length === 1) return { id: matches[0].id };
+  return {
+    id: null,
+    error:
+      matches.length === 0
+        ? `No active member named "${name}" was found.`
+        : `Multiple active members are named "${name}". Assign by member id instead.`,
+  };
 }
 
 export async function handleTasks(req: NextRequest) {
@@ -2840,6 +2874,12 @@ export async function handleTasks(req: NextRequest) {
       "active",
       "deactivated",
     ]);
+    const assignee = await resolveAssigneeMembershipId(
+      auth.context.membership?.location_id,
+      body,
+      members,
+    );
+    if (assignee.error) return jsonError(assignee.error, 400);
     const { data, error } = await admin
       .from("tasks")
       .insert({
@@ -2850,11 +2890,7 @@ export async function handleTasks(req: NextRequest) {
         status: normalizeTaskStatus(body.status),
         priority: normalizedText(body.priority) || "medium",
         deadline: normalizedText(body.deadline) || null,
-        assigned_to_membership_id: await resolveAssigneeMembershipId(
-          auth.context.membership?.location_id,
-          body,
-          members,
-        ),
+        assigned_to_membership_id: assignee.id,
         assigned_by_membership_id: auth.context.membership?.id,
       })
       .select("*")
@@ -2885,7 +2921,6 @@ export async function handleTasks(req: NextRequest) {
       { status: 201 },
     );
   } catch (error) {
-    if (error instanceof InvalidAssigneeError) return jsonError(error.message, 400);
     return jsonError(safeMessage(error, "Failed to process task."), 500);
   }
 }
@@ -2953,17 +2988,23 @@ export async function handleTaskById(req: Request, taskId: string) {
       "active",
       "deactivated",
     ]);
-    if (
-      (body.assignedToMembershipId !== undefined ||
-        body.assignedToName !== undefined ||
-        body.assignedTo !== undefined) &&
-      auth.context.isManager
-    )
-      patch.assigned_to_membership_id = await resolveAssigneeMembershipId(
+    const explicitId = body.assignedToMembershipId ?? body.assignedTo;
+    const currentAssigneeName = members
+      .find((m: AnyRecord) => m.id === original.assigned_to_membership_id)
+      ?.name?.trim()
+      ?.toLowerCase();
+    const nameChanged =
+      body.assignedToName !== undefined &&
+      normalizedText(body.assignedToName).toLowerCase() !== (currentAssigneeName ?? "");
+    if (auth.context.isManager && (explicitId !== undefined || nameChanged)) {
+      const assignee = await resolveAssigneeMembershipId(
         auth.context.membership?.location_id,
         body,
         members,
       );
+      if (assignee.error) return jsonError(assignee.error, 400);
+      patch.assigned_to_membership_id = assignee.id;
+    }
     if (body.status !== undefined) patch.status = normalizeTaskStatus(body.status);
 
     const { data, error } = await admin
@@ -2997,7 +3038,6 @@ export async function handleTaskById(req: Request, taskId: string) {
       ),
     });
   } catch (error) {
-    if (error instanceof InvalidAssigneeError) return jsonError(error.message, 400);
     return jsonError(safeMessage(error, "Failed to update task."), 500);
   }
 }
@@ -3233,11 +3273,11 @@ export async function handleNotices(req: NextRequest) {
       // that department (managers see everything). Filter in JS to avoid PostgREST .or() injection.
       let rows = (data ?? []) as AnyRecord[];
       if (!auth.context.isManager) {
-        const dept = normalizedText(auth.context.membership?.department);
+        const dept = normalizedText(auth.context.membership?.department).toLowerCase();
         rows = rows.filter((row) => {
           if (row.audience === "managers") return false;
           if (row.audience === "department")
-            return Boolean(dept) && normalizedText(row.department) === dept;
+            return Boolean(dept) && normalizedText(row.department).toLowerCase() === dept;
           return true;
         });
       }
