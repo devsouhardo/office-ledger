@@ -70,6 +70,12 @@ export function normalizedText(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+const IANA_TIME_ZONES = new Set(Intl.supportedValuesOf("timeZone"));
+
+export function isValidTimeZone(value: string) {
+  return IANA_TIME_ZONES.has(value);
+}
+
 const FIELD_CAPS: Record<string, number> = { title: 200, name: 120, fullName: 120, phone: 32 };
 
 // Everything else a user types (description/content/reason/note) shares the default cap.
@@ -1113,6 +1119,8 @@ export async function handleSetupOrganization(req: Request) {
         `Please provide the ${formatList(missing)} before creating the organization.`,
       );
     if (!isValidEmail(billingEmail)) return jsonError("Enter a valid billing email address.");
+    if (body.timezone !== undefined && normalizedText(body.timezone) && !isValidTimeZone(normalizedText(body.timezone)))
+      return jsonError("Enter a valid IANA timezone.");
 
     const admin = db();
     const { data: existingOpen, error: existingError } = await admin
@@ -1290,7 +1298,11 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
         orgPatch.billing_email = normalizeEmail(body.billingEmail);
       }
       if (body.address) locPatch.address = normalizedText(body.address);
-      if (body.timezone) locPatch.timezone = normalizedText(body.timezone);
+      if (body.timezone) {
+        if (!isValidTimeZone(normalizedText(body.timezone)))
+          return jsonError("Enter a valid IANA timezone.");
+        locPatch.timezone = normalizedText(body.timezone);
+      }
       if (body.officeStartTime) locPatch.office_start_time = normalizedText(body.officeStartTime);
       if (body.officeEndTime) locPatch.office_end_time = normalizedText(body.officeEndTime);
       if (Array.isArray(body.weekendDays))

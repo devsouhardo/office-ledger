@@ -46,6 +46,8 @@ const dayOptions: Array<{ value: WeekendDay; label: string }> = [
 
 const bloodGroupOptions = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
+const timeZoneOptions = Intl.supportedValuesOf("timeZone");
+
 export default function SetupOfficePage() {
   const { data: session, status, update } = useSession();
   const setSnapshot = updateWorkspaceSnapshot;
@@ -664,11 +666,18 @@ export default function SetupOfficePage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="c-tz">Timezone</Label>
-                  <Input
+                  <select
                     id="c-tz"
                     value={createForm.timezone}
                     onChange={(e) => updateCreateForm({ timezone: e.target.value })}
-                  />
+                    className="h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-3 text-sm text-[var(--color-foreground)] shadow-sm outline-none focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary)]/20"
+                  >
+                    {timeZoneOptions.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div className="space-y-1.5 md:col-span-2">
                   <Label htmlFor="c-addr">Address</Label>
