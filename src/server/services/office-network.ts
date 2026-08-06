@@ -138,9 +138,32 @@ function normalizeCidrInput(value: string) {
   return raw;
 }
 
+// Postgres's `cidr` column type rejects any address with host bits set (e.g.
+// 103.25.47.10/24 — the last octet isn't zero for a /24). Zero those bits out so a
+// manually entered address always lands on its network address before it hits the DB.
+function maskIpv4ToNetwork(ip: string, prefix: number) {
+  if (prefix >= 32) return ip;
+  const parts = ip.split(".").map(Number);
+  const hostBits = 32 - prefix;
+  const mask = (0xff << hostBits) & 0xff;
+  parts[3] = parts[3] & mask;
+  return parts.join(".");
+}
+
+function maskIpv6ToNetwork(ip: string, prefix: number) {
+  if (prefix >= 128 || ip.endsWith("::")) return ip;
+  const hostBits = 128 - prefix;
+  const mask = (0xffff << hostBits) & 0xffff;
+  const parts = ip.split(":");
+  const lastIndex = parts.length - 1;
+  const lastValue = Number.parseInt(parts[lastIndex], 16) || 0;
+  parts[lastIndex] = (lastValue & mask).toString(16);
+  return parts.join(":");
+}
+
 function validateManualNetworkInput(value: string) {
-  const network = normalizeCidrInput(value);
-  const [ipPart, prefixPart] = network.split("/");
+  const normalized = normalizeCidrInput(value);
+  const [ipPart, prefixPart] = normalized.split("/");
   const version = isIP(ipPart);
   const prefix = Number(prefixPart);
 
@@ -172,7 +195,8 @@ function validateManualNetworkInput(value: string) {
     };
   }
 
-  return { ok: true as const, network };
+  const maskedIp = version === 4 ? maskIpv4ToNetwork(ipPart, prefix) : maskIpv6ToNetwork(ipPart, prefix);
+  return { ok: true as const, network: `${maskedIp}/${prefix}` };
 }
 
 function serializeCandidate(candidate: {
