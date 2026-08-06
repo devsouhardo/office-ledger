@@ -11,7 +11,7 @@ import {
   Wifi,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   EmptyState,
   InlineAlert,
@@ -28,7 +28,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
-import { type AttendanceRecord, useWorkspaceStore } from "@/lib/workspace-store";
+import {
+  type AttendanceRecord,
+  updateWorkspaceSnapshot,
+  useWorkspaceSlice,
+} from "@/lib/workspace-store";
 
 type CheckInType = "office" | "remote";
 type NetworkStatus = {
@@ -54,9 +58,13 @@ const STATUS_LABEL: Record<string, string> = {
 const STATUS_TONE: Record<string, "success" | "warning" | "caution" | "info" | "muted" | "danger"> =
   { present: "success", late: "caution", remote: "info", on_leave: "muted", absent: "danger" };
 
-function formatTime(iso?: string) {
+function formatTime(iso: string | undefined, timeZone: string) {
   if (!iso) return "—";
-  return new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleTimeString("en-US", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 function todayKey(timeZone: string) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -76,7 +84,11 @@ function paginateRows<T>(rows: T[], page: number, pageSize: number) {
 
 export default function AttendancePage() {
   const { data: session, status: sessionStatus } = useSession();
-  const { snapshot, setSnapshot } = useWorkspaceStore();
+  const snapshot = {
+    attendance: useWorkspaceSlice("attendance"),
+    office: useWorkspaceSlice("office"),
+  };
+  const setSnapshot = updateWorkspaceSnapshot;
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -93,12 +105,10 @@ export default function AttendancePage() {
   const isManager = role === "manager" || role === "superadmin";
   const isOwner = Boolean(session?.user?.isSupermanager);
   const currentUserId = session?.user?.appUserId ?? session?.user?.id ?? "";
-  const today = todayKey(snapshot.office.timezone || "Asia/Dhaka");
+  const officeTimezone = snapshot.office.timezone || "Asia/Dhaka";
+  const today = todayKey(officeTimezone);
   const todayRecords = snapshot.attendance.filter((r) => r.date === today);
-  const paginatedTodayRecords = useMemo(
-    () => paginateRows(todayRecords, todayLogPage, todayLogPageSize),
-    [todayRecords, todayLogPage, todayLogPageSize],
-  );
+  const paginatedTodayRecords = paginateRows(todayRecords, todayLogPage, todayLogPageSize);
   const myTodayRecord = todayRecords.find((r) => r.userId === currentUserId);
   const pendingApprovals = snapshot.attendance.filter(
     (r) =>
@@ -344,7 +354,7 @@ export default function AttendancePage() {
         description={
           isOwner
             ? "You are exempt from personal check-in. Monitor attendance from the tracker."
-            : `Office and remote check-in for ${new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}.`
+            : `Office and remote check-in for ${new Date().toLocaleDateString("en-US", { timeZone: officeTimezone, weekday: "long", month: "short", day: "numeric" })}.`
         }
         actions={
           <Button
@@ -426,9 +436,9 @@ export default function AttendancePage() {
                   tone={STATUS_TONE[myTodayRecord.status] ?? "muted"}
                 />
                 <p className="text-sm text-[var(--color-success-text)]">
-                  Checked in at {formatTime(myTodayRecord.checkIn)}
+                  Checked in at {formatTime(myTodayRecord.checkIn, officeTimezone)}
                   {myTodayRecord.checkOut
-                    ? ` · Checked out at ${formatTime(myTodayRecord.checkOut)}`
+                    ? ` · Checked out at ${formatTime(myTodayRecord.checkOut, officeTimezone)}`
                     : null}
                 </p>
               </div>
@@ -564,7 +574,7 @@ export default function AttendancePage() {
                           />
                         </td>
                         <td className="py-3 pr-4 text-[var(--color-muted-foreground)]">
-                          {formatTime(record.checkIn)}
+                          {formatTime(record.checkIn, officeTimezone)}
                         </td>
                         <td className="py-3 text-xs text-[var(--color-muted-foreground)]">
                           {record.remoteApprovalStatus === "pending"

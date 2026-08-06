@@ -25,11 +25,18 @@ test("manager approval setting is respected for employee late and remote check-i
   assert.equal(shouldRequireManagerApproval("manager", "late", true), false);
 });
 
-test("attendance reason requirement follows manager approval setting", () => {
+test("attendance reason requirement follows independent office policy flags", () => {
+  const remoteOnly = { requireRemoteReason: true, requireLateReason: false };
+  const lateOnly = { requireRemoteReason: false, requireLateReason: true };
+  assert.equal(shouldRequireAttendanceReason("employee", "remote", remoteOnly), true);
+  assert.equal(shouldRequireAttendanceReason("employee", "late", remoteOnly), false);
+  assert.equal(shouldRequireAttendanceReason("employee", "remote", lateOnly), false);
+  assert.equal(shouldRequireAttendanceReason("employee", "late", lateOnly), true);
+  assert.equal(shouldRequireAttendanceReason("manager", "remote", remoteOnly), false);
+
+  // The legacy boolean form remains supported for callers outside the workspace snapshot.
   assert.equal(shouldRequireAttendanceReason("employee", "remote", true), true);
   assert.equal(shouldRequireAttendanceReason("employee", "remote", false), false);
-  assert.equal(shouldRequireAttendanceReason("employee", "late", false), false);
-  assert.equal(shouldRequireAttendanceReason("manager", "remote", true), false);
 });
 
 test("workspace settings payload normalizes valid manager input", () => {

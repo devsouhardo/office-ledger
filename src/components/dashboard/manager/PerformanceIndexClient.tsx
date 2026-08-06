@@ -14,7 +14,6 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useDebouncedValue } from "@/lib/use-debounced-value";
 import {
   DataTable,
   EmptyState,
@@ -48,11 +47,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type {
-  PerformanceIndexResponse,
-  PerformanceIndexRow,
-  PerformanceRankingMetric,
+import {
+  currentMonthRangeInTimeZone,
+  type PerformanceIndexResponse,
+  type PerformanceIndexRow,
+  type PerformanceRankingMetric,
 } from "@/lib/manager-reporting";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
+import { useWorkspaceSlice } from "@/lib/workspace-store";
 
 /* ── Types ─────────────────────────────────────────────────── */
 
@@ -141,16 +143,6 @@ const CORRECTABLE_STATUSES = [
 
 /* ── Helpers ───────────────────────────────────────────────── */
 
-function getCurrentMonthRange() {
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth() + 1;
-  return {
-    startDate: `${year}-${String(month).padStart(2, "0")}-01`,
-    endDate: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
-  };
-}
-
 function formatMetric(value: number, suffix = "") {
   const n = Number(value ?? 0);
   return `${Number.isFinite(n) ? n.toFixed(2) : "0.00"}${suffix}`;
@@ -208,12 +200,14 @@ function PerformanceIndexTable({
   loading,
   page,
   pageSize,
+  officeTimezone,
   onOpenDaily,
 }: {
   rows: PerformanceIndexRow[];
   loading: boolean;
   page: number;
   pageSize: number;
+  officeTimezone: string;
   onOpenDaily: (row: PerformanceIndexRow) => void;
 }) {
   if (loading) return <TableSkeleton rows={8} />;
@@ -307,8 +301,12 @@ function PerformanceIndexTable({
                   </td>
                   <td className="py-3.5 pr-4">{row.designation ?? "Not assigned"}</td>
                   <td className="py-3.5 pr-4">{row.department ?? "Unassigned"}</td>
-                  <td className="py-3.5 pr-4">{formatDateLabel(row.joiningDate)}</td>
-                  <td className="py-3.5 pr-4">{formatDateLabel(row.effectiveStart)}</td>
+                  <td className="py-3.5 pr-4">
+                    {formatDateLabel(row.joiningDate, officeTimezone)}
+                  </td>
+                  <td className="py-3.5 pr-4">
+                    {formatDateLabel(row.effectiveStart, officeTimezone)}
+                  </td>
                   <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">
                     {row.expectedWorkingDays}
                   </td>
@@ -416,7 +414,12 @@ function PerformanceIndexTable({
 /* ── Main Component ────────────────────────────────────────── */
 
 export default function PerformanceIndexClient() {
-  const { startDate: initialStartDate, endDate: initialEndDate } = getCurrentMonthRange();
+  const office = useWorkspaceSlice("office");
+  const workspaceTimezone = office.timezone || "Asia/Dhaka";
+  const { startDate: initialStartDate, endDate: initialEndDate } = currentMonthRangeInTimeZone(
+    new Date(),
+    workspaceTimezone,
+  );
 
   /* Ranking state */
   const [response, setResponse] = useState<PerformanceIndexResponse>(EMPTY_RESPONSE);
@@ -433,6 +436,7 @@ export default function PerformanceIndexClient() {
   const [errorText, setErrorText] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const deferredSearch = useDebouncedValue(search.trim(), 300);
+  const timelineWasEditedRef = useRef(false);
 
   /* Daily breakdown state */
   const [selectedRow, setSelectedRow] = useState<PerformanceIndexRow | null>(null);
@@ -450,6 +454,16 @@ export default function PerformanceIndexClient() {
     () => response.permissions?.canCorrectRecords ?? false,
     [response.permissions],
   );
+  const officeTimezone = response.filters.officeTimezone || workspaceTimezone;
+
+  /* The server snapshot carries a seed timezone. Rebase its untouched month
+   * default once the hydrated office slice supplies the authoritative zone. */
+  useEffect(() => {
+    if (timelineWasEditedRef.current) return;
+    const hydratedRange = currentMonthRangeInTimeZone(new Date(), workspaceTimezone);
+    setDraftStartDate(hydratedRange.startDate);
+    setDraftEndDate(hydratedRange.endDate);
+  }, [workspaceTimezone]);
 
   /* Reset page on filter change */
   useEffect(() => {
@@ -636,7 +650,7 @@ export default function PerformanceIndexClient() {
   };
 
   const timelineLabel = appliedTimeline
-    ? `${formatDateLabel(`${appliedTimeline.startDate}T00:00:00.000Z`)} to ${formatDateLabel(`${appliedTimeline.endDate}T00:00:00.000Z`)}`
+    ? `${formatDateLabel(appliedTimeline.startDate, officeTimezone)} to ${formatDateLabel(appliedTimeline.endDate, officeTimezone)}`
     : "No timeline selected";
 
   return (
@@ -683,7 +697,10 @@ export default function PerformanceIndexClient() {
               id="perf-start"
               type="date"
               value={draftStartDate}
-              onChange={(e) => setDraftStartDate(e.target.value)}
+              onChange={(e) => {
+                timelineWasEditedRef.current = true;
+                setDraftStartDate(e.target.value);
+              }}
             />
           </div>
           <div className="space-y-1.5">
@@ -692,7 +709,10 @@ export default function PerformanceIndexClient() {
               id="perf-end"
               type="date"
               value={draftEndDate}
-              onChange={(e) => setDraftEndDate(e.target.value)}
+              onChange={(e) => {
+                timelineWasEditedRef.current = true;
+                setDraftEndDate(e.target.value);
+              }}
             />
           </div>
         </div>
@@ -826,6 +846,7 @@ export default function PerformanceIndexClient() {
               loading={loading}
               page={page}
               pageSize={pageSize}
+              officeTimezone={officeTimezone}
               onOpenDaily={loadDailyRows}
             />
 
@@ -897,7 +918,7 @@ export default function PerformanceIndexClient() {
                             className="transition-colors hover:bg-[var(--color-primary-muted)]/40"
                           >
                             <td className="py-3.5 pr-4 font-semibold text-[var(--color-foreground)]">
-                              {formatDateLabel(`${day.workDate}T00:00:00.000Z`)}
+                              {formatDateLabel(day.workDate, officeTimezone)}
                             </td>
                             <td className="py-3.5 pr-4">
                               <div className="space-y-1">
@@ -920,8 +941,12 @@ export default function PerformanceIndexClient() {
                             <td className="py-3.5 pr-4">{day.expectedWorkFraction}</td>
                             <td className="py-3.5 pr-4">{day.workedFraction}</td>
                             <td className="py-3.5 pr-4">{day.absenceFraction}</td>
-                            <td className="py-3.5 pr-4">{formatDateTimeLabel(day.checkInAt)}</td>
-                            <td className="py-3.5 pr-4">{formatDateTimeLabel(day.checkOutAt)}</td>
+                            <td className="py-3.5 pr-4">
+                              {formatDateTimeLabel(day.checkInAt, officeTimezone)}
+                            </td>
+                            <td className="py-3.5 pr-4">
+                              {formatDateTimeLabel(day.checkOutAt, officeTimezone)}
+                            </td>
                             <td className="py-3.5 pr-4 text-xs leading-5">
                               <p>
                                 Late: {day.lateByMinutes}m, {prettyStatus(day.lateReviewStatus)}
@@ -976,7 +1001,7 @@ export default function PerformanceIndexClient() {
             <DialogTitle>Official correction</DialogTitle>
             <DialogDescription>
               {correctionTarget
-                ? `Correct ${correctionTarget.fullName} on ${formatDateLabel(`${correctionTarget.workDate}T00:00:00.000Z`)}. This creates one append-only official correction while preserving raw records.`
+                ? `Correct ${correctionTarget.fullName} on ${formatDateLabel(correctionTarget.workDate, officeTimezone)}. This creates one append-only official correction while preserving raw records.`
                 : ""}
             </DialogDescription>
           </DialogHeader>

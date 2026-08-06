@@ -5,12 +5,12 @@ import { useEffect, useRef } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export type RealtimeSyncHandlers = {
-  onAttendanceChange: () => void;
-  onNotificationsChange: () => void;
-  onTasksChange: () => void;
-  onMeetingsChange: () => void;
-  onComplaintsChange: () => void;
-  onNoticesChange: () => void;
+  onAttendanceChange?: () => void;
+  onNotificationsChange?: () => void;
+  onTasksChange?: () => void;
+  onMeetingsChange?: () => void;
+  onComplaintsChange?: () => void;
+  onNoticesChange?: () => void;
 };
 
 /** Ids the subscriptions are scoped to. Bindings whose id is missing are simply not opened. */
@@ -34,6 +34,12 @@ export function useRealtimeSync(
   });
 
   const { locationId, membershipId } = scope;
+  const attendanceEnabled = Boolean(handlers.onAttendanceChange);
+  const notificationsEnabled = Boolean(handlers.onNotificationsChange);
+  const tasksEnabled = Boolean(handlers.onTasksChange);
+  const meetingsEnabled = Boolean(handlers.onMeetingsChange);
+  const complaintsEnabled = Boolean(handlers.onComplaintsChange);
+  const noticesEnabled = Boolean(handlers.onNoticesChange);
 
   useEffect(() => {
     if (!enabled) return;
@@ -64,18 +70,22 @@ export function useRealtimeSync(
 
     if (locationId) {
       const inWorkspace = `location_id=eq.${locationId}`;
-      bind("attendance_records", inWorkspace, () => handlersRef.current.onAttendanceChange());
-      bind("tasks", inWorkspace, () => handlersRef.current.onTasksChange());
-      bind("meetings", inWorkspace, () => handlersRef.current.onMeetingsChange());
-      bind("complaints", inWorkspace, () => handlersRef.current.onComplaintsChange());
-      bind("announcements", inWorkspace, () => handlersRef.current.onNoticesChange());
+      if (attendanceEnabled)
+        bind("attendance_records", inWorkspace, () => handlersRef.current.onAttendanceChange?.());
+      if (tasksEnabled) bind("tasks", inWorkspace, () => handlersRef.current.onTasksChange?.());
+      if (meetingsEnabled)
+        bind("meetings", inWorkspace, () => handlersRef.current.onMeetingsChange?.());
+      if (complaintsEnabled)
+        bind("complaints", inWorkspace, () => handlersRef.current.onComplaintsChange?.());
+      if (noticesEnabled)
+        bind("announcements", inWorkspace, () => handlersRef.current.onNoticesChange?.());
     }
 
     // Notifications are per-recipient, not per-workspace: a colleague's notification is
     // never something this client needs to refetch for.
-    if (membershipId) {
+    if (membershipId && notificationsEnabled) {
       bind("notifications", `recipient_membership_id=eq.${membershipId}`, () =>
-        handlersRef.current.onNotificationsChange(),
+        handlersRef.current.onNotificationsChange?.(),
       );
     }
 
@@ -86,5 +96,15 @@ export function useRealtimeSync(
       timers.clear();
       supabase.removeChannel(channel);
     };
-  }, [enabled, locationId, membershipId]);
+  }, [
+    attendanceEnabled,
+    complaintsEnabled,
+    enabled,
+    locationId,
+    meetingsEnabled,
+    membershipId,
+    noticesEnabled,
+    notificationsEnabled,
+    tasksEnabled,
+  ]);
 }

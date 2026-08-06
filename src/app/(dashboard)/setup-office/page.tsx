@@ -18,7 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { getDashboardPathForRole } from "@/lib/navigation";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
-import { useWorkspaceStore } from "@/lib/workspace-store";
+import { updateWorkspaceSnapshot } from "@/lib/workspace-store";
 
 type WeekendDay = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 type Mode = "choose" | "join" | "create";
@@ -48,7 +48,7 @@ const bloodGroupOptions = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 
 export default function SetupOfficePage() {
   const { data: session, status, update } = useSession();
-  const { setSnapshot } = useWorkspaceStore();
+  const setSnapshot = updateWorkspaceSnapshot;
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("choose");
   const [state, setState] = useState<MembershipState | null>(null);

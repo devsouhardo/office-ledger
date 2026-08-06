@@ -11,7 +11,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ConfirmDialog, PageContainer, PageHeader } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,7 +25,8 @@ import {
   type TaskPriority,
   type TaskRecord,
   type TaskStatus,
-  useWorkspaceStore,
+  updateWorkspaceSnapshot,
+  useWorkspaceSlice,
 } from "@/lib/workspace-store";
 
 const COLUMNS = [
@@ -145,7 +146,8 @@ function getIssueNumber(id: string) {
 
 export default function TaskboardPage() {
   const { data: session } = useSession();
-  const { snapshot, setSnapshot } = useWorkspaceStore();
+  const snapshot = { tasks: useWorkspaceSlice("tasks") };
+  const setSnapshot = updateWorkspaceSnapshot;
   const [showComposer, setShowComposer] = useState(false);
   const [archiveView, setArchiveView] = useState<"active" | "archived">("active");
   const [saving, setSaving] = useState(false);
@@ -179,19 +181,15 @@ export default function TaskboardPage() {
   const canEditSelectedTask = canManageTasks && archiveView === "active";
   const tasks = snapshot.tasks;
 
-  const orderedTasks = useMemo(
-    () =>
-      [...tasks].sort((a, b) => {
-        const so =
-          COLUMNS.findIndex((c) => c.key === a.status) -
-          COLUMNS.findIndex((c) => c.key === b.status);
-        if (so !== 0) return so;
-        const dlo = a.deadline.localeCompare(b.deadline);
-        if (dlo !== 0) return dlo;
-        return a.title.localeCompare(b.title);
-      }),
-    [tasks],
-  );
+  const orderedTasks = [...tasks].sort((a, b) => {
+    const so =
+      COLUMNS.findIndex((c) => c.key === a.status) -
+      COLUMNS.findIndex((c) => c.key === b.status);
+    if (so !== 0) return so;
+    const dlo = a.deadline.localeCompare(b.deadline);
+    if (dlo !== 0) return dlo;
+    return a.title.localeCompare(b.title);
+  });
 
   const selectedTask = orderedTasks.find((t) => t.id === selectedTaskId) ?? null;
   // `retainedTask` (set in the effect below) keeps the Sheet's content during its close animation.

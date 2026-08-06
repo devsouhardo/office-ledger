@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
+import { useWorkspaceStore } from "@/lib/workspace-store";
 
 type BillingPlan = {
   id: string;
@@ -69,9 +70,10 @@ function formatMoney(amount?: number, currency = "BDT") {
   return `${currency} ${Number(amount ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function formatDate(value?: string | null) {
+function formatDate(value: string | null | undefined, timeZone: string) {
   if (!value) return "Not set";
   return new Date(value).toLocaleString("en-US", {
+    timeZone,
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -110,6 +112,8 @@ function statusTone(status?: string) {
 
 export default function BillingPage() {
   const { data: session, status: sessionStatus } = useSession();
+  const { snapshot } = useWorkspaceStore();
+  const officeTimezone = snapshot.office.timezone || "Asia/Dhaka";
   const router = useRouter();
   const searchParams = useSearchParams();
   const [billing, setBilling] = useState<BillingResponse | null>(null);
@@ -253,8 +257,8 @@ export default function BillingPage() {
     subscription?.effectiveStatus === "expired"
       ? "Expired"
       : subscription?.inGrace
-        ? formatDate(subscription.graceEndsAt)
-        : formatDate(subscription?.currentPeriodEnd);
+        ? formatDate(subscription.graceEndsAt, officeTimezone)
+        : formatDate(subscription?.currentPeriodEnd, officeTimezone);
   const easyCheckoutAttrs = {
     token: "office-ledger",
     postdata: checkoutPostData,
@@ -407,7 +411,8 @@ export default function BillingPage() {
                     <div className="rounded-lg border border-[var(--color-warning-border)] bg-[var(--color-warning-muted)] px-4 py-3 text-sm text-[var(--color-warning-text)]">
                       The paid period has ended. Your workspace is in a{" "}
                       {formatDuration(subscription.gracePeriodSeconds)} grace period until{" "}
-                      {formatDate(subscription.graceEndsAt)}. Renew now to avoid lockout.
+                      {formatDate(subscription.graceEndsAt, officeTimezone)}. Renew now to avoid
+                      lockout.
                     </div>
                   ) : (
                     <div className="rounded-lg border border-[var(--color-success-border)] bg-[var(--color-success-muted)] px-4 py-3 text-sm text-[var(--color-success-text)]">
@@ -453,7 +458,7 @@ export default function BillingPage() {
                           {latest.tranId}
                         </p>
                         <p className="text-xs text-[var(--color-muted-foreground)]">
-                          {new Date(latest.createdAt).toLocaleString()}
+                          {formatDate(latest.createdAt, officeTimezone)}
                         </p>
                       </div>
                       <Badge variant="outline">{latest.status}</Badge>
@@ -468,7 +473,7 @@ export default function BillingPage() {
                       <div>
                         <p className="text-xs text-[var(--color-muted-foreground)]">Validated</p>
                         <p className="font-medium text-[var(--color-foreground)]">
-                          {formatDate(latest.validatedAt)}
+                          {formatDate(latest.validatedAt, officeTimezone)}
                         </p>
                       </div>
                     </div>

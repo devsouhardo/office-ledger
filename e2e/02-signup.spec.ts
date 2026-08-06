@@ -76,10 +76,14 @@ test.describe
       await expect(page.getByText("Account created. Sign in to continue.")).toBeVisible();
     });
 
-    test("duplicate email cannot register again", async ({ page }) => {
+    test("duplicate email gets the same non-enumerable OTP response", async ({ page }) => {
       await page.goto("/register");
       await fillDetails(page);
       await page.getByRole("button", { name: "Send verification code" }).click();
-      await expect(page.getByText("An account with this email already exists.")).toBeVisible();
+      await expect(page.getByText(/We sent a 6 digit verification code/)).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByText(/account .* already exists/i)).toHaveCount(0);
+      await expect(page.locator("#otp")).toBeVisible();
     });
   });

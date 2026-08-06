@@ -215,6 +215,7 @@ export interface EmployeeMeetingEntry {
 }
 
 export interface EmployeeProfileResponse {
+  officeTimezone: string;
   employee: EmployeeProfileIdentity;
   employment: {
     monthsSinceJoined: number;
@@ -341,6 +342,71 @@ export function formatDateKeyInTimeZone(date: Date, timeZone: string) {
     month: "2-digit",
     day: "2-digit",
   }).format(date);
+}
+
+/** Preserve a database date value as a date-input key without applying a timezone. */
+export function dateOnlyInputValue(value: string | null | undefined) {
+  const match = value?.match(/^(\d{4}-\d{2}-\d{2})(?:$|T)/);
+  return match?.[1] ?? "";
+}
+
+export function currentMonthRangeInTimeZone(date: Date, timeZone: string) {
+  const [yearText, monthText] = formatDateKeyInTimeZone(date, timeZone).split("-");
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const endDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    startDate: `${yearText}-${monthText}-01`,
+    endDate: `${yearText}-${monthText}-${String(endDay).padStart(2, "0")}`,
+  };
+}
+
+function dateTimePartsInTimeZone(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  return {
+    year: value("year"),
+    month: value("month"),
+    day: value("day"),
+    hour: value("hour"),
+    minute: value("minute"),
+    second: value("second"),
+  };
+}
+
+/** Resolve an office-local date and time to its UTC instant. */
+export function dateTimeInTimeZone(dateKey: string, time: string, timeZone: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !/^\d{2}:\d{2}$/.test(time)) return null;
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const [hour, minute] = time.split(":").map(Number);
+  const desiredAsUtc = Date.UTC(year, month - 1, day, hour, minute, 0);
+  let candidate = desiredAsUtc;
+
+  // Resolve the zone offset at the target instant. The second pass handles an
+  // offset transition between the initial UTC guess and the resolved instant.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const actual = dateTimePartsInTimeZone(new Date(candidate), timeZone);
+    const actualAsUtc = Date.UTC(
+      actual.year,
+      actual.month - 1,
+      actual.day,
+      actual.hour,
+      actual.minute,
+      actual.second,
+    );
+    candidate += desiredAsUtc - actualAsUtc;
+  }
+  return new Date(candidate);
 }
 
 export function normalizeDateKey(value: string | null, fallback: string) {

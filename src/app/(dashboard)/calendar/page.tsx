@@ -15,7 +15,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
-import { type MeetingRecord, useWorkspaceStore } from "@/lib/workspace-store";
+import {
+  type MeetingRecord,
+  updateWorkspaceSnapshot,
+  useWorkspaceSlice,
+} from "@/lib/workspace-store";
 
 type Tab = "meetings" | "leave" | "holidays";
 type Holiday = {
@@ -100,7 +104,11 @@ function buildMonthDays(month: string): CalendarDay[] {
 export default function CalendarPage() {
   const { data: session, status: sessionStatus } = useSession();
   const searchParams = useSearchParams();
-  const { snapshot, setSnapshot } = useWorkspaceStore();
+  const snapshot = {
+    meetings: useWorkspaceSlice("meetings"),
+    settings: useWorkspaceSlice("settings"),
+  };
+  const setSnapshot = updateWorkspaceSnapshot;
   const [tab, setTab] = useState<Tab>((searchParams.get("tab") as Tab) || "meetings");
   const [month, setMonth] = useState(monthKey());
   const [holidays, setHolidays] = useState<Holiday[]>([]);

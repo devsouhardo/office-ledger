@@ -1,13 +1,15 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { after, type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows";
+import { hitRateLimit } from "@/server/services/rate-limit";
+import { maskIp, resolveRequestIp } from "@/server/services/request-ip";
 import { generateInviteCode, scrubAuditPayload } from "@/server/services/supabase-domain";
+import { filterPostgrestPage, loadAllPostgrestRows } from "./postgrest-pagination";
 import { cleanupAuthUsers } from "./purge-auth-cleanup";
 import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron";
 import { purgePlatformStatusError } from "./purge-organization-rules";
-import { graceEndsAt as computeGraceEndsAt } from "./subscription-lifecycle";
 import {
   createPurgeToken,
   hashPurgeToken,
@@ -16,6 +18,7 @@ import {
   safeEqual,
   validatePurgeToken,
 } from "./purge-token";
+import { graceEndsAt as computeGraceEndsAt } from "./subscription-lifecycle";
 import { clearUserRecordsCache } from "./user-records";
 
 type AnyRecord = Record<string, any>;
@@ -24,6 +27,11 @@ const SUPERADMIN_LOGIN_ID = "office-ledger-official.org";
 const SUPERADMIN_LOGIN_PASSWORD = process.env.SUPERADMIN_LOGIN_PASSWORD ?? "";
 const SUPERADMIN_ACCESS_COOKIE = "office_ledger_superadmin_access";
 const SUPERADMIN_ACCESS_TTL_SECONDS = 8 * 60 * 60;
+const SUPERADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const SUPERADMIN_LOGIN_PER_IP = 10;
+const SUPERADMIN_LOGIN_GLOBAL = 100;
+const INVALID_SUPERADMIN_CREDENTIALS = "Invalid superadmin credentials.";
+const SUPERADMIN_FILTER_SCAN_PAGE_SIZE = 200;
 
 function db() {
   return createSupabaseAdminClient() as any;
@@ -44,6 +52,49 @@ function superadminAccessKey() {
 
 function superadminPrincipal() {
   return SUPERADMIN_LOGIN_ID;
+}
+
+function opaqueKey(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function superadminRequestIp(req: NextRequest) {
+  const resolved = resolveRequestIp(req);
+  return {
+    key: resolved.usable && resolved.ip ? opaqueKey(resolved.ip) : "unresolved",
+    audit: {
+      ip: maskIp(resolved.ip),
+      source: resolved.source,
+      kind: resolved.kind,
+    },
+  };
+}
+
+function superadminLoginThrottle(req: NextRequest) {
+  const requestIp = superadminRequestIp(req);
+  const policies = [
+    { key: `superadmin:login:ip:${requestIp.key}`, limit: SUPERADMIN_LOGIN_PER_IP },
+    { key: "superadmin:login:global", limit: SUPERADMIN_LOGIN_GLOBAL },
+  ];
+
+  for (const policy of policies) {
+    const result = hitRateLimit(policy.key, policy.limit, SUPERADMIN_LOGIN_WINDOW_MS);
+    if (!result.allowed) return { blocked: true as const, ...result, requestIp };
+  }
+  return { blocked: false as const, requestIp };
+}
+
+function rateLimitError(retryAfterSeconds: number) {
+  return NextResponse.json(
+    { error: "Too many authentication attempts. Try again later." },
+    {
+      status: 429,
+      headers: {
+        "Cache-Control": "no-store",
+        "Retry-After": String(Math.max(1, retryAfterSeconds)),
+      },
+    },
+  );
 }
 
 function signAccessCookie(principal: string, expiresAt: number) {
@@ -161,18 +212,27 @@ export async function handleSuperadminAccess(req: NextRequest) {
     return NextResponse.json({ authenticated: false });
   }
 
+  const throttle = superadminLoginThrottle(req);
+  if (throttle.blocked) return rateLimitError(throttle.retryAfterSeconds);
+
   const body = await req.json().catch(() => ({}));
   const officialMail = normalizedText(body.officialMail);
   const password = typeof body.password === "string" ? body.password : "";
   const accessKey = normalizedText(body.accessKey);
-  if (
-    !safeEqual(officialMail, SUPERADMIN_LOGIN_ID) ||
-    !safeEqual(password, SUPERADMIN_LOGIN_PASSWORD)
-  ) {
-    return jsonError("Invalid superadmin login credentials.", 401);
-  }
-  if (!accessKey || !safeEqual(accessKey, superadminAccessKey())) {
-    return jsonError("Invalid superadmin access key.", 401);
+  // Evaluate every factor before combining the result so an invalid first factor does
+  // not create a factor-specific timing path. The response and audit shape are uniform.
+  const validOfficialMail = safeEqual(officialMail, SUPERADMIN_LOGIN_ID);
+  const validPassword = safeEqual(password, SUPERADMIN_LOGIN_PASSWORD);
+  const validAccessKey = safeEqual(accessKey, superadminAccessKey());
+  const validCredentials = validOfficialMail && validPassword && validAccessKey;
+  if (!validCredentials) {
+    await writePlatformAudit({
+      action: "superadmin.access.failed",
+      targetType: "superadmin_access",
+      reason: "Invalid credentials.",
+      after: { requestIp: throttle.requestIp.audit },
+    });
+    return jsonError(INVALID_SUPERADMIN_CREDENTIALS, 401);
   }
 
   await setSuperadminAccessCookie();
@@ -295,9 +355,10 @@ function serializeOrganization(
     subscription?: AnyRecord | null;
     memberCount?: number;
     locationCount?: number;
+    now?: Date;
   },
 ) {
-  const access = subscriptionAccess(input.subscription ?? null);
+  const access = subscriptionAccess(input.subscription ?? null, input.now);
   const ownerUser = input.owner?.user;
   return {
     id: row.id,
@@ -369,18 +430,42 @@ export async function handleSuperadminOverview() {
         console.error("[superadmin] opportunistic purge cleanup failed", error);
       }),
     );
-    const [orgs, users, activeSubscriptions, failedPayments, supportNotes] = await Promise.all([
-      admin.from("organizations").select("id, platform_status, created_at"),
-      admin.from("app_users").select("id, system_role, created_at"),
-      admin.from("organization_subscriptions").select("*, billing_plans(*)"),
-      admin.from("payment_transactions").select("id").in("status", ["failed", "mismatched"]),
-      admin.from("organization_support_notes").select("id"),
+    const [
+      orgs,
+      suspendedOrgs,
+      users,
+      superadmins,
+      subscriptionRows,
+      failedPayments,
+      supportNotes,
+    ] = await Promise.all([
+      admin.from("organizations").select("id", { count: "exact", head: true }),
+      admin
+        .from("organizations")
+        .select("id", { count: "exact", head: true })
+        .eq("platform_status", "suspended"),
+      admin.from("app_users").select("id", { count: "exact", head: true }),
+      admin
+        .from("app_users")
+        .select("id", { count: "exact", head: true })
+        .eq("system_role", "superadmin"),
+      loadAllPostgrestRows<AnyRecord>((from, to) =>
+        admin
+          .from("organization_subscriptions")
+          .select("*, billing_plans(*)")
+          .order("id", { ascending: true })
+          .range(from, to),
+      ),
+      admin
+        .from("payment_transactions")
+        .select("id", { count: "exact", head: true })
+        .in("status", ["failed", "mismatched"]),
+      admin.from("organization_support_notes").select("id", { count: "exact", head: true }),
     ]);
-    for (const result of [orgs, users, activeSubscriptions, failedPayments, supportNotes]) {
+    for (const result of [orgs, suspendedOrgs, users, superadmins, failedPayments, supportNotes]) {
       if (result.error) throw new Error(result.error.message);
     }
 
-    const subscriptionRows = activeSubscriptions.data ?? [];
     const effectiveCounts = subscriptionRows.reduce(
       (acc: Record<string, number>, row: AnyRecord) => {
         const status = subscriptionAccess(row).effectiveStatus;
@@ -392,18 +477,15 @@ export async function handleSuperadminOverview() {
 
     return NextResponse.json({
       metrics: {
-        organizations: orgs.data?.length ?? 0,
-        suspendedOrganizations: (orgs.data ?? []).filter(
-          (row: AnyRecord) => row.platform_status === "suspended",
-        ).length,
-        users: users.data?.length ?? 0,
-        superadmins: (users.data ?? []).filter((row: AnyRecord) => row.system_role === "superadmin")
-          .length,
+        organizations: orgs.count ?? 0,
+        suspendedOrganizations: suspendedOrgs.count ?? 0,
+        users: users.count ?? 0,
+        superadmins: superadmins.count ?? 0,
         subscriptionsActive: effectiveCounts.active ?? 0,
         subscriptionsGrace: effectiveCounts.grace ?? 0,
         subscriptionsExpired: effectiveCounts.expired ?? 0,
-        failedPayments: failedPayments.data?.length ?? 0,
-        supportNotes: supportNotes.data?.length ?? 0,
+        failedPayments: failedPayments.count ?? 0,
+        supportNotes: supportNotes.count ?? 0,
       },
     });
   } catch (error) {
@@ -419,6 +501,7 @@ export async function handleSuperadminOrganizations(req: NextRequest) {
   if (!auth.ok) return jsonError(auth.error, auth.status);
 
   try {
+    const admin = db();
     const url = new URL(req.url);
     const search = normalizedText(url.searchParams.get("search"));
     const platformStatus = normalizedText(url.searchParams.get("platformStatus"));
@@ -429,29 +512,52 @@ export async function handleSuperadminOrganizations(req: NextRequest) {
     const to = from + pageSize - 1;
     const hasBillingFilter = Boolean(billingStatus && billingStatus !== "all");
 
-    let query = db()
-      .from("organizations")
-      .select("*", { count: "exact" })
-      .order("created_at", { ascending: false });
-    if (search) {
-      // Strip PostgREST filter-grouping chars so a comma/paren in the term can't break .or() parsing (or inject filter syntax).
-      const safeSearch = search.replace(/[(),]/g, " ").trim();
-      if (safeSearch)
-        query = query.or(`name.ilike.%${safeSearch}%,billing_email.ilike.%${safeSearch}%`);
-    }
-    if (platformStatus && platformStatus !== "all")
-      query = query.eq("platform_status", platformStatus);
+    const organizationQuery = (withCount: boolean) => {
+      let query = withCount
+        ? admin.from("organizations").select("*", { count: "exact" })
+        : admin.from("organizations").select("*");
+      query = query.order("created_at", { ascending: false }).order("id", { ascending: true });
+      if (search) {
+        // Strip PostgREST filter-grouping chars so a comma/paren in the term can't break .or() parsing (or inject filter syntax).
+        const safeSearch = search.replace(/[(),]/g, " ").trim();
+        if (safeSearch)
+          query = query.or(`name.ilike.%${safeSearch}%,billing_email.ilike.%${safeSearch}%`);
+      }
+      if (platformStatus && platformStatus !== "all")
+        query = query.eq("platform_status", platformStatus);
+      return query;
+    };
 
-    // billingStatus is a computed field (effectiveStatus), so it must be applied AFTER
-    // serialization. When it is active we fetch the full matching set and paginate in JS —
-    // SQL .range() would slice before the filter and yield incomplete pages + wrong totals.
-    const {
-      data: rawRows,
-      error,
-      count,
-    } = hasBillingFilter ? await query : await query.range(from, to);
-    if (error) throw new Error(error.message);
-    const rows = rawRows ?? [];
+    let rows: AnyRecord[];
+    let totalItems: number;
+    const filteredAt = new Date();
+    if (hasBillingFilter) {
+      // effectiveStatus depends on period end + plan grace, so it cannot be expressed as
+      // a plain table predicate without a migration. Scan deterministic PostgREST ranges,
+      // classify each bounded batch, retain only the requested page, and count every match.
+      const filtered = await filterPostgrestPage<AnyRecord>({
+        fetchPage: (pageFrom, pageTo) => organizationQuery(false).range(pageFrom, pageTo),
+        matches: async (pageRows) => {
+          const subscriptions = await subscriptionsByOrg(pageRows.map((row: AnyRecord) => row.id));
+          return pageRows.map(
+            (row: AnyRecord) =>
+              subscriptionAccess(subscriptions.get(row.id) ?? null, filteredAt).effectiveStatus ===
+              billingStatus,
+          );
+        },
+        from,
+        to,
+        pageSize: SUPERADMIN_FILTER_SCAN_PAGE_SIZE,
+      });
+      rows = filtered.rows;
+      totalItems = filtered.totalItems;
+    } else {
+      const { data, error, count } = await organizationQuery(true).range(from, to);
+      if (error) throw new Error(error.message);
+      rows = data ?? [];
+      totalItems = count ?? rows.length;
+    }
+
     const orgIds = rows.map((row: AnyRecord) => row.id);
     const [owners, memberCounts, locationCounts, subscriptionMap] = await Promise.all([
       getOrgOwners(orgIds),
@@ -460,23 +566,15 @@ export async function handleSuperadminOrganizations(req: NextRequest) {
       subscriptionsByOrg(orgIds),
     ]);
 
-    let organizations = rows.map((row: AnyRecord) =>
+    const organizations = rows.map((row: AnyRecord) =>
       serializeOrganization(row, {
         owner: owners.get(row.id),
         memberCount: memberCounts.get(row.id),
         locationCount: locationCounts.get(row.id),
         subscription: subscriptionMap.get(row.id),
+        now: filteredAt,
       }),
     );
-
-    let totalItems = count ?? organizations.length;
-    if (hasBillingFilter) {
-      organizations = organizations.filter(
-        (org: AnyRecord) => org.subscription.effectiveStatus === billingStatus,
-      );
-      totalItems = organizations.length;
-      organizations = organizations.slice(from, to + 1);
-    }
 
     return NextResponse.json({
       organizations,
@@ -836,7 +934,20 @@ export async function handleSuperadminProvision(req: NextRequest) {
     }
 
     const admin = db();
-    let organization: AnyRecord;
+
+    // Complete all side-effect-free validation before creating a new organization. A
+    // duplicate manager used to return 409 after the organization insert, leaving an
+    // orphan that made every retry fail the billing-email uniqueness check.
+    const { data: existingAppUser, error: existingAppUserError } = await admin
+      .from("app_users")
+      .select("id")
+      .ilike("email", managerEmail)
+      .maybeSingle();
+    if (existingAppUserError) throw new Error(existingAppUserError.message);
+    if (existingAppUser)
+      return jsonError("An account with this manager email already exists.", 409);
+
+    let organization: AnyRecord | null = null;
 
     if (organizationMode === "existing") {
       const { data, error } = await admin
@@ -856,55 +967,53 @@ export async function handleSuperadminProvision(req: NextRequest) {
       if (billingDupError) throw new Error(billingDupError.message);
       if (duplicateBilling)
         return jsonError("An organization with this billing email already exists.", 409);
-
-      const { data, error } = await admin
-        .from("organizations")
-        .insert({
-          name: organizationName,
-          billing_email: billingEmail,
-          platform_status: "active",
-          created_by_user_id: null,
-        })
-        .select("*")
-        .single();
-      if (error) throw new Error(error.message);
-      organization = data;
     }
 
-    const { data: existingAppUser, error: existingAppUserError } = await admin
-      .from("app_users")
-      .select("id")
-      .ilike("email", managerEmail)
-      .maybeSingle();
-    if (existingAppUserError) throw new Error(existingAppUserError.message);
-    if (existingAppUser)
-      return jsonError("An account with this manager email already exists.", 409);
+    if (organization) {
+      const { data: duplicateEmployee, error: employeeDupError } = await admin
+        .from("memberships")
+        .select("id")
+        .eq("organization_id", organization.id)
+        .ilike("employee_id", managerEmployeeId)
+        .maybeSingle();
+      if (employeeDupError) throw new Error(employeeDupError.message);
+      if (duplicateEmployee)
+        return jsonError("A member with this employee ID already exists in the organization.", 409);
+    }
 
-    const { data: duplicateEmployee, error: employeeDupError } = await admin
-      .from("memberships")
-      .select("id")
-      .eq("organization_id", organization.id)
-      .ilike("employee_id", managerEmployeeId)
-      .maybeSingle();
-    if (employeeDupError) throw new Error(employeeDupError.message);
-    if (duplicateEmployee)
-      return jsonError("A member with this employee ID already exists in the organization.", 409);
-
-    const { data: createdAuth, error: createAuthError } = await admin.auth.admin.createUser({
-      email: managerEmail,
-      password: managerPassword,
-      email_confirm: true,
-      user_metadata: { full_name: managerName },
-    });
-    if (createAuthError) throw new Error(createAuthError.message);
-    const authUserId = createdAuth.user?.id;
-    if (!authUserId) throw new Error("Supabase did not return a manager user id.");
-
+    let authUserId: string | null = null;
     let appUser: AnyRecord | null = null;
     let location: AnyRecord | null = null;
     let membership: AnyRecord | null = null;
 
     try {
+      if (organizationMode === "new") {
+        const { data, error } = await admin
+          .from("organizations")
+          .insert({
+            name: organizationName,
+            billing_email: billingEmail,
+            platform_status: "active",
+            created_by_user_id: null,
+          })
+          .select("*")
+          .single();
+        if (error) throw new Error(error.message);
+        if (!data) throw new Error("Failed to create organization.");
+        organization = data;
+      }
+      if (!organization) throw new Error("Organization not found.");
+
+      const { data: createdAuth, error: createAuthError } = await admin.auth.admin.createUser({
+        email: managerEmail,
+        password: managerPassword,
+        email_confirm: true,
+        user_metadata: { full_name: managerName },
+      });
+      if (createAuthError) throw new Error(createAuthError.message);
+      authUserId = createdAuth.user?.id ?? null;
+      if (!authUserId) throw new Error("Supabase did not return a manager user id.");
+
       const { data: profile, error: profileError } = await admin
         .from("app_users")
         .insert({
@@ -965,10 +1074,12 @@ export async function handleSuperadminProvision(req: NextRequest) {
       clearUserRecordsCache();
     } catch (error) {
       // Supabase builders are thenable but not Promise instances — don't chain .catch().
-      try {
-        await admin.auth.admin.deleteUser(authUserId);
-      } catch {
-        /* best-effort rollback */
+      if (authUserId) {
+        try {
+          await admin.auth.admin.deleteUser(authUserId);
+        } catch {
+          /* best-effort rollback */
+        }
       }
       if (membership?.id) {
         try {
@@ -1002,7 +1113,7 @@ export async function handleSuperadminProvision(req: NextRequest) {
       throw error;
     }
 
-    if (!appUser || !location || !membership) {
+    if (!organization || !appUser || !location || !membership) {
       throw new Error("Provisioning completed without required records.");
     }
 

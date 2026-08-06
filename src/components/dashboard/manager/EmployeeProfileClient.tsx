@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  dateOnlyInputValue,
   type EmployeeComplaintEntry,
   type EmployeeProfileResponse,
   type EmployeeWorkingHoursEntry,
@@ -44,6 +45,7 @@ import { useAppSession as useSession } from "@/lib/use-app-session";
 const BLOOD_GROUP_OPTIONS = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
 const EMPTY_RESPONSE: EmployeeProfileResponse = {
+  officeTimezone: "UTC",
   employee: {
     userId: "",
     membershipId: "",
@@ -121,8 +123,10 @@ const tdBoldClass = "py-3.5 pr-4 font-medium text-[var(--color-foreground)]";
 
 function AttendanceHistoryTable({
   rows,
+  timeZone,
 }: {
   rows: EmployeeProfileResponse["attendance"]["records"];
+  timeZone: string;
 }) {
   if (rows.length === 0)
     return (
@@ -149,7 +153,7 @@ function AttendanceHistoryTable({
           <tbody className="divide-y divide-[var(--color-border)]">
             {rows.map((row) => (
               <tr key={row.attendanceId} className="align-top">
-                <td className={tdBoldClass}>{formatDateLabel(row.date)}</td>
+                <td className={tdBoldClass}>{formatDateLabel(row.date, timeZone)}</td>
                 <td className={tdClass}>
                   <TrackerStatusBadge
                     status={row.status}
@@ -157,8 +161,8 @@ function AttendanceHistoryTable({
                     approvalRequired={row.approvalRequired}
                   />
                 </td>
-                <td className={tdClass}>{formatTimeLabel(row.checkIn)}</td>
-                <td className={tdClass}>{formatTimeLabel(row.checkOut)}</td>
+                <td className={tdClass}>{formatTimeLabel(row.checkIn, timeZone)}</td>
+                <td className={tdClass}>{formatTimeLabel(row.checkOut, timeZone)}</td>
                 <td className={tdClass}>
                   {row.trackedMinutes !== null ? formatMinutes(row.trackedMinutes) : "—"}
                 </td>
@@ -192,7 +196,13 @@ function AttendanceHistoryTable({
   );
 }
 
-function WorkingHoursTable({ rows }: { rows: EmployeeWorkingHoursEntry[] }) {
+function WorkingHoursTable({
+  rows,
+  timeZone,
+}: {
+  rows: EmployeeWorkingHoursEntry[];
+  timeZone: string;
+}) {
   if (rows.length === 0)
     return (
       <EmptyState
@@ -216,9 +226,9 @@ function WorkingHoursTable({ rows }: { rows: EmployeeWorkingHoursEntry[] }) {
           <tbody className="divide-y divide-[var(--color-border)]">
             {rows.map((row) => (
               <tr key={row.attendanceId}>
-                <td className={tdBoldClass}>{formatDateLabel(row.date)}</td>
-                <td className={tdClass}>{formatTimeLabel(row.checkIn)}</td>
-                <td className={tdClass}>{formatTimeLabel(row.checkOut)}</td>
+                <td className={tdBoldClass}>{formatDateLabel(row.date, timeZone)}</td>
+                <td className={tdClass}>{formatTimeLabel(row.checkIn, timeZone)}</td>
+                <td className={tdClass}>{formatTimeLabel(row.checkOut, timeZone)}</td>
                 <td className="py-3.5 font-semibold text-[var(--color-foreground)]">
                   {formatMinutes(row.totalMinutes)}
                 </td>
@@ -246,7 +256,7 @@ function ComplaintStatusBadge({ status }: { status: EmployeeComplaintEntry["stat
   );
 }
 
-function ComplaintsTable({ rows }: { rows: EmployeeComplaintEntry[] }) {
+function ComplaintsTable({ rows, timeZone }: { rows: EmployeeComplaintEntry[]; timeZone: string }) {
   if (rows.length === 0)
     return (
       <EmptyState
@@ -280,7 +290,7 @@ function ComplaintsTable({ rows }: { rows: EmployeeComplaintEntry[] }) {
                 <td className={tdClass}>
                   <ComplaintStatusBadge status={row.status} />
                 </td>
-                <td className={tdClass}>{formatDateTimeLabel(row.createdAt)}</td>
+                <td className={tdClass}>{formatDateTimeLabel(row.createdAt, timeZone)}</td>
               </tr>
             ))}
           </tbody>
@@ -349,9 +359,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
           designation: normalized.employee.designation || "",
           address: normalized.employee.address || "",
           bloodGroup: normalized.employee.bloodGroup || "",
-          joiningDate: normalized.employee.joiningDate
-            ? normalized.employee.joiningDate.slice(0, 10)
-            : "",
+          joiningDate: dateOnlyInputValue(normalized.employee.joiningDate),
         });
       } catch (error: unknown) {
         if (controller.signal.aborted) return;
@@ -679,7 +687,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
                       items: [
                         {
                           icon: CalendarClock,
-                          text: `Joined ${formatDateLabel(response.employee.joiningDate)}`,
+                          text: `Joined ${formatDateLabel(response.employee.joiningDate, response.officeTimezone)}`,
                         },
                         {
                           icon: MapPinned,
@@ -779,14 +787,23 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
               />
               <SectionMetric
                 label="Most recent check in"
-                value={formatDateTimeLabel(response.workingHours.mostRecentCheckIn)}
+                value={formatDateTimeLabel(
+                  response.workingHours.mostRecentCheckIn,
+                  response.officeTimezone,
+                )}
               />
               <SectionMetric
                 label="Most recent check out"
-                value={formatDateTimeLabel(response.workingHours.mostRecentCheckOut)}
+                value={formatDateTimeLabel(
+                  response.workingHours.mostRecentCheckOut,
+                  response.officeTimezone,
+                )}
               />
             </div>
-            <WorkingHoursTable rows={paginatedWorkingHours.rows} />
+            <WorkingHoursTable
+              rows={paginatedWorkingHours.rows}
+              timeZone={response.officeTimezone}
+            />
             <div className="mt-4">
               <PaginationControls
                 page={paginatedWorkingHours.page}
@@ -820,7 +837,10 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
                 />
               ))}
             </div>
-            <AttendanceHistoryTable rows={paginatedAttendance.rows} />
+            <AttendanceHistoryTable
+              rows={paginatedAttendance.rows}
+              timeZone={response.officeTimezone}
+            />
             <div className="mt-4">
               <PaginationControls
                 page={paginatedAttendance.page}
@@ -847,7 +867,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
               <SectionMetric label="Reviewing" value={String(response.complaints.reviewing)} />
               <SectionMetric label="Resolved" value={String(response.complaints.resolved)} />
             </div>
-            <ComplaintsTable rows={paginatedComplaints.rows} />
+            <ComplaintsTable rows={paginatedComplaints.rows} timeZone={response.officeTimezone} />
             <div className="mt-4">
               <PaginationControls
                 page={paginatedComplaints.page}

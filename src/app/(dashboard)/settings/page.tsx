@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
-import { useWorkspaceStore } from "@/lib/workspace-store";
+import { updateWorkspaceSnapshot, useWorkspaceSlice } from "@/lib/workspace-store";
 
 const OfficeNetworkSettings = dynamic(
   () =>
@@ -63,7 +63,11 @@ const selectClass =
 export default function SettingsPage() {
   const searchParams = useSearchParams();
   const { data: session, status: sessionStatus } = useSession();
-  const { snapshot, setSnapshot } = useWorkspaceStore();
+  const snapshot = {
+    office: useWorkspaceSlice("office"),
+    settings: useWorkspaceSlice("settings"),
+  };
+  const setSnapshot = updateWorkspaceSnapshot;
   const [form, setForm] = useState(snapshot.settings);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
@@ -151,6 +155,8 @@ export default function SettingsPage() {
           weekendDays: Array.isArray(ws.weekendDays) ? ws.weekendDays : form.weekendDays,
           remoteDaysPerWeek: ws.remoteDaysPerWeek ?? form.remoteDaysPerWeek,
           requireManagerApproval: ws.requireManagerApproval ?? form.requireManagerApproval,
+          requireRemoteReason: ws.requireRemoteReason ?? form.requireRemoteReason,
+          requireLateReason: ws.requireLateReason ?? form.requireLateReason,
           scheduledBreaks: Array.isArray(ws.scheduledBreaks)
             ? ws.scheduledBreaks
             : form.scheduledBreaks,
@@ -720,7 +726,9 @@ export default function SettingsPage() {
                           {item.action.replaceAll("_", " ")}
                         </p>
                         <span className="text-xs text-[var(--color-muted-foreground)]">
-                          {new Date(item.createdAt).toLocaleString()}
+                          {new Date(item.createdAt).toLocaleString("en-US", {
+                            timeZone: snapshot.office.timezone || "Asia/Dhaka",
+                          })}
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs uppercase tracking-wider text-[var(--color-muted-foreground)]">

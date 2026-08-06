@@ -113,13 +113,20 @@ export function shouldRequireManagerApproval(
 export function shouldRequireAttendanceReason(
   role: string | null | undefined,
   status: string,
-  requireManagerApproval: boolean,
+  policy:
+    | boolean
+    | {
+        requireRemoteReason: boolean;
+        requireLateReason: boolean;
+      },
 ) {
-  if (role !== "employee" || !requireManagerApproval) {
-    return false;
-  }
-
-  return status === "late" || status === "remote";
+  if (role !== "employee") return false;
+  // Retain the boolean form for older callers while new code uses the two
+  // independent server-backed policy flags.
+  if (typeof policy === "boolean") return policy && (status === "late" || status === "remote");
+  if (status === "late") return policy.requireLateReason;
+  if (status === "remote") return policy.requireRemoteReason;
+  return false;
 }
 
 export function normalizeWorkspacePolicyInput(

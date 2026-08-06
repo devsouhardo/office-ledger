@@ -1,6 +1,6 @@
-// Fixed-window request counter for the handful of routes an authenticated stranger can
-// point at other tenants (invite preview / join). Not a general middleware -- call it from
-// the handler with whatever key identifies the caller.
+// Fixed-window request counter for the handful of abuse-sensitive routes (authentication,
+// registration, and invite preview/join). Not a general middleware -- call it from the
+// handler with whatever opaque key identifies the caller.
 //
 // ponytail: per-process Map, so a multi-instance deploy gives an attacker one budget per
 // instance. That is still a hard cap where there was none; move to a `rate_limits` table or

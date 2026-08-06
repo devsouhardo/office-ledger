@@ -1,4 +1,4 @@
-import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getVerifiedAuthUser } from "@/lib/supabase/auth-user";
@@ -17,7 +17,7 @@ import { clearUserRecordsCache, loadUserRecords } from "@/server/services/user-r
 
 export type AnyRecord = Record<string, any>;
 
-type DomainContext = {
+export type DomainContext = {
   authUser: { id: string; email?: string | null; user_metadata?: AnyRecord | null };
   appUser: AnyRecord | null;
   membership: AnyRecord | null;
@@ -34,6 +34,11 @@ const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 const SIGNUP_OTP_EXPIRES_MINUTES = 3;
 const SIGNUP_OTP_RESEND_SECONDS = 60;
+const REGISTER_THROTTLE_WINDOW_MS = 15 * 60 * 1000;
+const REGISTER_REQUEST_PER_IP = 20;
+const REGISTER_REQUEST_PER_EMAIL = 5;
+const REGISTER_VERIFY_PER_IP = 40;
+const REGISTER_VERIFY_PER_EMAIL = 10;
 // Invite lookups are the only routes a logged-in stranger can aim at another tenant, so cap
 // how fast one account (or one address) can walk the code space.
 const INVITE_LOOKUP_WINDOW_MS = 60_000;
@@ -237,17 +242,13 @@ function isOwner(context: DomainContext) {
   return Boolean(context.isOwner || context.isSuperadmin);
 }
 
-function canManageTarget(context: DomainContext, target: AnyRecord) {
+export function canManageTarget(context: DomainContext, target: AnyRecord) {
   if (context.isSuperadmin) return true;
   if (!context.membership) return false;
   if (target.organization_id !== context.membership.organization_id) return false;
+  if (target.location_id !== context.membership.location_id) return false;
   if (context.isOwner) return true;
-  return (
-    context.isManager &&
-    target.location_id === context.membership.location_id &&
-    target.role === "employee" &&
-    !target.is_owner
-  );
+  return context.isManager && target.role === "employee" && !target.is_owner;
 }
 
 export async function requireContext(
@@ -740,6 +741,53 @@ function generateSignupOtp() {
   return String(randomInt(0, 1_000_000)).padStart(6, "0");
 }
 
+function registrationOtpResponse() {
+  return NextResponse.json({
+    ok: true,
+    otpRequired: true,
+    message: "If this email is eligible, a verification code has been sent.",
+    expiresInMinutes: SIGNUP_OTP_EXPIRES_MINUTES,
+    resendAfterSeconds: SIGNUP_OTP_RESEND_SECONDS,
+  });
+}
+
+function registrationIdentityKey(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function throttleRegistration(req: Request, action: "request" | "verify", email: string) {
+  const resolved = resolveRequestIp(req as NextRequest);
+  const ipKey =
+    resolved.usable && resolved.ip ? registrationIdentityKey(resolved.ip) : "unresolved";
+  const policies = [
+    {
+      key: `register:${action}:ip:${ipKey}`,
+      limit: action === "request" ? REGISTER_REQUEST_PER_IP : REGISTER_VERIFY_PER_IP,
+    },
+    {
+      key: `register:${action}:email:${registrationIdentityKey(email)}`,
+      limit: action === "request" ? REGISTER_REQUEST_PER_EMAIL : REGISTER_VERIFY_PER_EMAIL,
+    },
+  ];
+
+  for (const policy of policies) {
+    const result = hitRateLimit(policy.key, policy.limit, REGISTER_THROTTLE_WINDOW_MS);
+    if (!result.allowed) {
+      return NextResponse.json(
+        { error: "Too many registration attempts. Try again later." },
+        {
+          status: 429,
+          headers: {
+            "Cache-Control": "no-store",
+            "Retry-After": String(Math.max(1, result.retryAfterSeconds)),
+          },
+        },
+      );
+    }
+  }
+  return null;
+}
+
 function isAuthAlreadyRegisteredError(error: unknown) {
   const message =
     error instanceof Error
@@ -797,13 +845,14 @@ async function validateRegisterPayload(body: AnyRecord) {
     .maybeSingle();
 
   if (error) return { ok: false as const, response: serverError(error, "Registration failed.") };
-  if (existingProfile)
-    return {
-      ok: false as const,
-      response: jsonError("An account with this email already exists.", 409),
-    };
-
-  return { ok: true as const, email, password, fullName, phone };
+  return {
+    ok: true as const,
+    email,
+    password,
+    fullName,
+    phone,
+    existingProfile: Boolean(existingProfile),
+  };
 }
 
 export async function handleRegisterRequestOtp(req: Request) {
@@ -811,8 +860,12 @@ export async function handleRegisterRequestOtp(req: Request) {
     const body = await req.json();
     const tooLong = tooLongField(body);
     if (tooLong) return jsonError(tooLong);
+    const email = normalizeEmail(body.email);
+    const throttled = throttleRegistration(req, "request", email);
+    if (throttled) return throttled;
     const payload = await validateRegisterPayload(body);
     if (!payload.ok) return payload.response;
+    if (payload.existingProfile) return registrationOtpResponse();
 
     const admin = db();
     const now = new Date();
@@ -829,11 +882,7 @@ export async function handleRegisterRequestOtp(req: Request) {
       .maybeSingle();
 
     if (recentError) throw new Error(recentError.message);
-    if (recentOtp)
-      return jsonError(
-        `Please wait ${SIGNUP_OTP_RESEND_SECONDS} seconds before requesting another code.`,
-        429,
-      );
+    if (recentOtp) return registrationOtpResponse();
 
     await admin
       .from("email_otps")
@@ -876,13 +925,7 @@ export async function handleRegisterRequestOtp(req: Request) {
       throw error;
     }
 
-    return NextResponse.json({
-      ok: true,
-      otpRequired: true,
-      expiresAt,
-      expiresInMinutes: SIGNUP_OTP_EXPIRES_MINUTES,
-      resendAfterSeconds: SIGNUP_OTP_RESEND_SECONDS,
-    });
+    return registrationOtpResponse();
   } catch (error) {
     return serverError(error, "Could not send verification code.");
   }
@@ -893,11 +936,16 @@ export async function handleRegisterVerify(req: Request) {
     const body = await req.json();
     const tooLong = tooLongField(body);
     if (tooLong) return jsonError(tooLong);
+    const email = normalizeEmail(body.email);
+    const throttled = throttleRegistration(req, "verify", email);
+    if (throttled) return throttled;
     const payload = await validateRegisterPayload(body);
     if (!payload.ok) return payload.response;
 
     const code = normalizedText(body.otp ?? body.code).replace(/\s/g, "");
     if (!/^\d{6}$/.test(code)) return jsonError("Enter the 6 digit verification code.");
+    if (payload.existingProfile)
+      return jsonError("Verification code expired. Request a new code.", 400);
 
     const admin = db();
     const { data: otp, error: otpError } = await admin
@@ -953,11 +1001,12 @@ export async function handleRegisterVerify(req: Request) {
         .maybeSingle();
 
       if (existingProfileError) throw new Error(existingProfileError.message);
-      if (existingProfile) return jsonError("An account with this email already exists.", 409);
+      if (existingProfile)
+        return jsonError("Registration could not be completed. Sign in or request a new code.");
 
       // The only way to reach this branch with no app_users row is an existing
       // Google-OAuth-only auth identity — never overwrite its password from here.
-      return jsonError("An account already exists for this email. Sign in instead.", 409);
+      return jsonError("Registration could not be completed. Sign in or request a new code.");
     }
 
     const userId = authUser?.id;
@@ -1518,6 +1567,7 @@ export async function handleMembershipAction(req: Request, membershipId: string)
           .from("memberships")
           .select("id", { count: "exact", head: true })
           .eq("organization_id", target.organization_id)
+          .eq("location_id", target.location_id)
           .eq("status", "active")
           .eq("is_owner", true);
         if ((count ?? 0) <= 1)
@@ -1545,6 +1595,7 @@ export async function handleMembershipAction(req: Request, membershipId: string)
         .from("memberships")
         .select("id", { count: "exact", head: true })
         .eq("organization_id", target.organization_id)
+        .eq("location_id", target.location_id)
         .eq("status", "active")
         .eq("is_owner", true);
       if ((count ?? 0) <= 1 && target.is_owner)
@@ -1720,6 +1771,66 @@ const ATTENDANCE_REVIEW_OUTCOME: Record<string, string> = {
   keep_late: "kept as late",
   review_missing_checkout: "missing checkout reviewed",
 };
+
+type AttendanceReviewTransition = {
+  pendingField: "remote_approval_status" | "late_review_status" | "missing_checkout_status";
+  patch: AnyRecord;
+};
+
+export function attendanceReviewTransition(
+  action: unknown,
+  reviewerMembershipId: string | null,
+  reviewedAt: string,
+  note?: unknown,
+): AttendanceReviewTransition | null {
+  if (action === "approve_remote")
+    return {
+      pendingField: "remote_approval_status",
+      patch: {
+        remote_approval_status: "approved",
+        remote_reviewed_by_membership_id: reviewerMembershipId,
+        remote_reviewed_at: reviewedAt,
+      },
+    };
+  if (action === "reject_remote")
+    return {
+      pendingField: "remote_approval_status",
+      patch: {
+        remote_approval_status: "rejected",
+        remote_reviewed_by_membership_id: reviewerMembershipId,
+        remote_reviewed_at: reviewedAt,
+        remote_rejection_note: normalizedText(note) || "Remote work rejected.",
+      },
+    };
+  if (action === "excuse_late")
+    return {
+      pendingField: "late_review_status",
+      patch: {
+        late_review_status: "excused",
+        late_reviewed_by_membership_id: reviewerMembershipId,
+        late_reviewed_at: reviewedAt,
+      },
+    };
+  if (action === "keep_late")
+    return {
+      pendingField: "late_review_status",
+      patch: {
+        late_review_status: "kept_late",
+        late_reviewed_by_membership_id: reviewerMembershipId,
+        late_reviewed_at: reviewedAt,
+      },
+    };
+  if (action === "review_missing_checkout")
+    return {
+      pendingField: "missing_checkout_status",
+      patch: {
+        missing_checkout_status: "reviewed",
+        missing_checkout_reviewed_by_membership_id: reviewerMembershipId,
+        missing_checkout_reviewed_at: reviewedAt,
+      },
+    };
+  return null;
+}
 
 export async function handleAttendance(req: NextRequest) {
   const auth = await requireActiveContext();
@@ -2049,53 +2160,55 @@ export async function handleAttendance(req: NextRequest) {
             missing_checkout_status: "not_required",
           })
           .eq("id", attendanceId)
+          .is("check_out_at", null)
           .select("*")
-          .single();
+          .maybeSingle();
         if (error) throw new Error(error.message);
+
+        let checkedOut = data;
+        if (!checkedOut) {
+          // Another request won the compare-and-set. Return that committed row
+          // so concurrent double-clicks receive the same idempotent outcome.
+          const { data: latest, error: latestError } = await admin
+            .from("attendance_records")
+            .select("*")
+            .eq("id", attendanceId)
+            .maybeSingle();
+          if (latestError) throw new Error(latestError.message);
+          if (!latest) return jsonError("Attendance record not found.", 404);
+          if (!latest.check_out_at)
+            return jsonError("Attendance checkout could not be claimed.", 409);
+          checkedOut = latest;
+        }
         return NextResponse.json({
-          attendance: serializeAttendance(data, auth.context.appUser, auth.context.membership),
+          attendance: serializeAttendance(
+            checkedOut,
+            auth.context.appUser,
+            auth.context.membership,
+          ),
         });
       }
 
       if (!auth.context.isManager) return jsonError("Only managers can review attendance.", 403);
-      const patch: AnyRecord = {};
       const now = new Date().toISOString();
-
-      if (body.action === "approve_remote") {
-        patch.remote_approval_status = "approved";
-        patch.remote_reviewed_by_membership_id = auth.context.membership?.id ?? null;
-        patch.remote_reviewed_at = now;
-      }
-      if (body.action === "reject_remote") {
-        patch.remote_approval_status = "rejected";
-        patch.remote_reviewed_by_membership_id = auth.context.membership?.id ?? null;
-        patch.remote_reviewed_at = now;
-        patch.remote_rejection_note = normalizedText(body.note) || "Remote work rejected.";
-      }
-      if (body.action === "excuse_late") {
-        patch.late_review_status = "excused";
-        patch.late_reviewed_by_membership_id = auth.context.membership?.id ?? null;
-        patch.late_reviewed_at = now;
-      }
-      if (body.action === "keep_late") {
-        patch.late_review_status = "kept_late";
-        patch.late_reviewed_by_membership_id = auth.context.membership?.id ?? null;
-        patch.late_reviewed_at = now;
-      }
-      if (body.action === "review_missing_checkout") {
-        patch.missing_checkout_status = "reviewed";
-        patch.missing_checkout_reviewed_by_membership_id = auth.context.membership?.id ?? null;
-        patch.missing_checkout_reviewed_at = now;
-      }
-
-      if (Object.keys(patch).length === 0) return jsonError("Unsupported attendance action.", 400);
+      const transition = attendanceReviewTransition(
+        body.action,
+        auth.context.membership?.id ?? null,
+        now,
+        body.note,
+      );
+      if (!transition) return jsonError("Unsupported attendance action.", 400);
+      if (original[transition.pendingField] !== "pending")
+        return jsonError("This attendance exception has already been reviewed.", 409);
       const { data, error } = await admin
         .from("attendance_records")
-        .update(patch)
+        .update(transition.patch)
         .eq("id", attendanceId)
+        .eq(transition.pendingField, "pending")
         .select("*")
-        .single();
+        .maybeSingle();
       if (error) throw new Error(error.message);
+      if (!data) return jsonError("This attendance exception has already been reviewed.", 409);
       await audit(auth.context, {
         action: `attendance.${body.action}`,
         targetType: "attendance_record",
@@ -2147,23 +2260,21 @@ export async function serializeLeaveRows(context: DomainContext, scope: string |
     halfQuery = halfQuery.eq("requester_membership_id", context.membership?.id);
   }
 
-  const [
-    { data: leaves, error: leaveError },
-    { data: halves, error: halfError },
-    memberships,
-  ] = await Promise.all([
-    leaveQuery,
-    halfQuery,
-    getMembershipsForLocation(context.membership?.location_id, [
-      "active",
-      "pending",
-      "deactivated",
-    ]),
-  ]);
+  const [{ data: leaves, error: leaveError }, { data: halves, error: halfError }, memberships] =
+    await Promise.all([
+      leaveQuery,
+      halfQuery,
+      getMembershipsForLocation(context.membership?.location_id, [
+        "active",
+        "pending",
+        "deactivated",
+      ]),
+    ]);
   if (leaveError) throw new Error(leaveError.message);
   if (halfError) throw new Error(halfError.message);
 
   const mMap = new Map<string, AnyRecord>(memberships.map((m: AnyRecord) => [m.id, m]));
+  const officeToday = dateKeyInTimeZone(new Date(), context.location?.timezone);
 
   const full = (leaves ?? []).map((row: AnyRecord) => ({
     id: row.id,
@@ -2178,7 +2289,7 @@ export async function serializeLeaveRows(context: DomainContext, scope: string |
     requestedDays: Number(row.requested_day_count ?? dateDiffDays(row.start_date, row.end_date)),
     reason: row.reason,
     status: row.status,
-    isRetroactive: row.start_date < todayKey(),
+    isRetroactive: row.start_date < officeToday,
     reviewNote: row.review_note ?? row.rejection_note ?? row.cancellation_note ?? null,
     createdAt: row.created_at,
   }));
@@ -2409,9 +2520,17 @@ export async function handleLeaveRequestAction(req: Request, requestId: string) 
       .from(table)
       .update(patch)
       .eq("id", requestId)
+      .eq("status", "pending")
       .select("*")
-      .single();
+      .maybeSingle();
     if (error) throw new Error(error.message);
+    if (!data)
+      return jsonError(
+        action === "cancel"
+          ? "This request is no longer pending."
+          : "This request has already been reviewed.",
+        409,
+      );
     await audit(auth.context, {
       action: `${table}.${patch.status}`,
       targetType: table,
@@ -3493,6 +3612,85 @@ export async function handleHolidayRequests() {
   }
 }
 
+export async function applyApprovedHolidayRequest(
+  admin: AnyRecord,
+  request: AnyRecord,
+  reviewerMembershipId: string | null,
+  approvedAt: string,
+) {
+  let result: AnyRecord;
+
+  if (request.action === "create") {
+    result = await admin
+      .from("office_holidays")
+      .insert({
+        organization_id: request.organization_id,
+        location_id: request.location_id,
+        holiday_date: request.requested_date,
+        title: request.requested_title,
+        note: request.requested_note,
+        created_by_membership_id: request.requested_by_membership_id,
+        approved_by_membership_id: reviewerMembershipId,
+        approved_at: approvedAt,
+        is_active: true,
+      })
+      .select("id")
+      .single();
+  } else {
+    if (!request.holiday_id) throw new Error("Holiday request has no target holiday.");
+    const holidayPatch =
+      request.action === "edit"
+        ? {
+            holiday_date: request.requested_date,
+            title: request.requested_title,
+            note: request.requested_note,
+            approved_by_membership_id: reviewerMembershipId,
+            approved_at: approvedAt,
+          }
+        : request.action === "remove"
+          ? {
+              is_active: false,
+              removed_by_membership_id: reviewerMembershipId,
+              removed_at: approvedAt,
+            }
+          : null;
+    if (!holidayPatch) throw new Error("Unsupported holiday request action.");
+    result = await admin
+      .from("office_holidays")
+      .update(holidayPatch)
+      .eq("id", request.holiday_id)
+      .eq("location_id", request.location_id)
+      .select("id")
+      .maybeSingle();
+  }
+
+  if (result.error) throw new Error(result.error.message);
+  if (!result.data) throw new Error("The holiday targeted by this request no longer exists.");
+  return result.data;
+}
+
+export async function rollbackHolidayRequestApproval(
+  admin: AnyRecord,
+  requestId: string,
+  reviewedAt: string,
+) {
+  const { data, error } = await admin
+    .from("holiday_change_requests")
+    .update({
+      status: "pending",
+      reviewed_by_membership_id: null,
+      reviewed_at: null,
+      rejection_note: null,
+    })
+    .eq("id", requestId)
+    .eq("status", "approved")
+    .eq("reviewed_at", reviewedAt)
+    .select("id")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error("The holiday request approval could not be rolled back safely.");
+}
+
 export async function handleHolidayRequestAction(req: Request, requestId: string) {
   const auth = await requireOwnerContext();
   if (!auth.ok) return auth.response;
@@ -3537,40 +3735,29 @@ export async function handleHolidayRequestAction(req: Request, requestId: string
     if (!data) return jsonError("This holiday request has already been reviewed.", 409);
 
     if (decision === "approved") {
-      if (request.action === "create") {
-        await admin.from("office_holidays").insert({
-          organization_id: request.organization_id,
-          location_id: request.location_id,
-          holiday_date: request.requested_date,
-          title: request.requested_title,
-          note: request.requested_note,
-          created_by_membership_id: request.requested_by_membership_id,
-          approved_by_membership_id: auth.context.membership?.id,
-          approved_at: new Date().toISOString(),
-          is_active: true,
-        });
-      }
-      if (request.action === "edit" && request.holiday_id) {
-        await admin
-          .from("office_holidays")
-          .update({
-            holiday_date: request.requested_date,
-            title: request.requested_title,
-            note: request.requested_note,
-            approved_by_membership_id: auth.context.membership?.id,
-            approved_at: new Date().toISOString(),
-          })
-          .eq("id", request.holiday_id);
-      }
-      if (request.action === "remove" && request.holiday_id) {
-        await admin
-          .from("office_holidays")
-          .update({
-            is_active: false,
-            removed_by_membership_id: auth.context.membership?.id,
-            removed_at: new Date().toISOString(),
-          })
-          .eq("id", request.holiday_id);
+      try {
+        await applyApprovedHolidayRequest(
+          admin,
+          request,
+          auth.context.membership?.id ?? null,
+          data.reviewed_at,
+        );
+      } catch (mutationError) {
+        try {
+          await rollbackHolidayRequestApproval(admin, requestId, data.reviewed_at);
+        } catch (rollbackError) {
+          return serverError(
+            new AggregateError(
+              [mutationError, rollbackError],
+              "Holiday mutation and approval rollback both failed.",
+            ),
+            "Failed to apply the holiday change and restore the request state.",
+          );
+        }
+        return serverError(
+          mutationError,
+          "Failed to apply the holiday change. The request was restored to pending.",
+        );
       }
     }
 
@@ -3992,10 +4179,13 @@ export async function handleAuditLog() {
   if (!auth.ok) return auth.response;
 
   try {
+    const locationId = auth.context.membership?.location_id ?? auth.context.location?.id;
+    if (!locationId) return jsonError("An active office location is required.", 403);
     const { data, error } = await db()
       .from("audit_logs")
       .select("*")
       .eq("organization_id", auth.context.membership?.organization_id)
+      .eq("location_id", locationId)
       .order("created_at", { ascending: false })
       .limit(250);
     if (error) throw new Error(error.message);
@@ -4412,6 +4602,7 @@ export async function handleEmployeeProfile(userId: string) {
     };
 
     return NextResponse.json({
+      officeTimezone: auth.context.location?.timezone ?? "UTC",
       employee,
       employment: {
         monthsSinceJoined,
@@ -4465,7 +4656,8 @@ export async function handleDailyTracker(req: NextRequest) {
 
   try {
     const url = getUrl(req);
-    const selectedDate = url.searchParams.get("date") ?? todayKey();
+    const officeToday = dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
+    const selectedDate = url.searchParams.get("date") ?? officeToday;
     const page = positivePage(url.searchParams.get("page"), 1);
     const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
     const search = normalizedText(url.searchParams.get("search")).toLowerCase();
@@ -4534,8 +4726,6 @@ export async function handleDailyTracker(req: NextRequest) {
     const activeSessionCount = rows.filter((row) => row.checkIn && !row.checkOut).length;
     const pendingApprovalCount = rows.filter((row) => row.approvalRequired).length;
     const checkedInCount = rows.filter((row) => row.status !== "absent").length;
-    const today = todayKey();
-
     return NextResponse.json({
       data: paginated.data,
       rows: paginated.data,
@@ -4554,7 +4744,7 @@ export async function handleDailyTracker(req: NextRequest) {
         officeTimezone: auth.context.location?.timezone ?? "UTC",
         officeEndTime: auth.context.location?.office_end_time ?? "17:00",
         requireManagerApproval: auth.context.location?.require_remote_approval !== false,
-        isToday: selectedDate === today,
+        isToday: selectedDate === officeToday,
       },
       pagination: {
         page: paginated.page,
@@ -4693,7 +4883,7 @@ export async function handlePerformanceCorrection(req: NextRequest) {
       return jsonError("A valid correction date is required.", 400);
     if (!reason) return jsonError("Correction reason is required.", 400);
     if (!dayStatus) return jsonError("Corrected status is required.", 400);
-    if (correctionDate >= todayKey())
+    if (correctionDate >= dateKeyInTimeZone(new Date(), auth.context.location?.timezone))
       return jsonError("Official corrections are allowed only for past days.", 400);
     const rangeError = dateRangeError(correctionDate, correctionDate);
     if (rangeError) return jsonError(rangeError, 400);
@@ -4849,11 +5039,15 @@ export async function handlePerformanceIndex(req: NextRequest) {
 
   try {
     const url = getUrl(req);
+    const officeTimezone = auth.context.location?.timezone;
     const startDate =
       url.searchParams.get("startDate") ??
       url.searchParams.get("start") ??
-      todayKey(new Date(Date.now() - 30 * 86400000));
-    const endDate = url.searchParams.get("endDate") ?? url.searchParams.get("end") ?? todayKey();
+      dateKeyInTimeZone(new Date(Date.now() - 30 * 86400000), officeTimezone);
+    const endDate =
+      url.searchParams.get("endDate") ??
+      url.searchParams.get("end") ??
+      dateKeyInTimeZone(new Date(), officeTimezone);
     const rangeError = dateRangeError(startDate, endDate);
     if (rangeError) return jsonError(rangeError, 400);
     const page = positivePage(url.searchParams.get("page"), 1);
@@ -4868,25 +5062,22 @@ export async function handlePerformanceIndex(req: NextRequest) {
     const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
 
     const locationId = auth.context.membership?.location_id;
-    const [
-      { data, error },
-      { data: dailyStatusData, error: dailyStatusError },
-      memberships,
-    ] = await Promise.all([
-      db().rpc("get_performance_index", {
-        p_location_id: locationId,
-        p_start_date: startDate,
-        p_end_date: endDate,
-        p_segment: segment,
-      }),
-      db().rpc("get_member_day_status", {
-        p_location_id: locationId,
-        p_start_date: startDate,
-        p_end_date: endDate,
-        p_segment: segment,
-      }),
-      getMembershipsForLocation(locationId, ["active", "deactivated"]),
-    ]);
+    const [{ data, error }, { data: dailyStatusData, error: dailyStatusError }, memberships] =
+      await Promise.all([
+        db().rpc("get_performance_index", {
+          p_location_id: locationId,
+          p_start_date: startDate,
+          p_end_date: endDate,
+          p_segment: segment,
+        }),
+        db().rpc("get_member_day_status", {
+          p_location_id: locationId,
+          p_start_date: startDate,
+          p_end_date: endDate,
+          p_segment: segment,
+        }),
+        getMembershipsForLocation(locationId, ["active", "deactivated"]),
+      ]);
     if (error) throw new Error(error.message);
     if (dailyStatusError) throw new Error(dailyStatusError.message);
 
@@ -5083,7 +5274,8 @@ export async function handleEodSummary(req: NextRequest) {
       const body = await req.json().catch(() => ({}));
       const tooLong = tooLongField(body);
       if (tooLong) return jsonError(tooLong);
-      const date = normalizedText(body.date) || todayKey();
+      const date =
+        normalizedText(body.date) || dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
       const { data, error } = await admin.rpc("upsert_eod_manager_note", {
         p_location_id: auth.context.membership?.location_id,
         p_summary_date: date,
@@ -5094,7 +5286,9 @@ export async function handleEodSummary(req: NextRequest) {
       return NextResponse.json(eodPayload(row ?? null));
     }
 
-    const date = url.searchParams.get("date") ?? todayKey();
+    const date =
+      url.searchParams.get("date") ??
+      dateKeyInTimeZone(new Date(), auth.context.location?.timezone);
     const { data, error } = await admin.rpc("get_eod_summary", {
       p_location_id: auth.context.membership?.location_id,
       p_summary_date: date,

@@ -2,7 +2,6 @@
 
 import { RefreshCw, Search } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useDebouncedValue } from "@/lib/use-debounced-value";
 import {
   DataTable,
   EmptyState,
@@ -30,13 +29,14 @@ import {
   MANAGER_TRACKER_STATUS_LABELS,
   type ManagerTrackerStatus,
 } from "@/lib/manager-reporting";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 
 const EMPTY_RESPONSE: DailyTrackerResponse = {
   data: [],
   filters: {
     departments: [],
     designations: [],
-    selectedDate: new Date().toLocaleDateString("en-CA"),
+    selectedDate: "",
     officeTimezone: "UTC",
     officeEndTime: "17:30",
     requireManagerApproval: true,
@@ -84,10 +84,12 @@ function DailyTrackerTable({
   rows,
   loading,
   officeEndTime,
+  officeTimezone,
 }: {
   rows: DailyTrackerRow[];
   loading: boolean;
   officeEndTime: string;
+  officeTimezone: string;
 }) {
   if (loading) return <TableSkeleton rows={6} />;
   if (rows.length === 0)
@@ -131,6 +133,7 @@ function DailyTrackerTable({
                   checkIn: row.checkIn,
                   checkOut: row.checkOut,
                   officeEndTime,
+                  timeZone: officeTimezone,
                 });
                 return (
                   <tr
@@ -146,10 +149,10 @@ function DailyTrackerTable({
                     <td className="py-3.5 pr-4">{row.designation ?? "Not assigned"}</td>
                     <td className="py-3.5 pr-4">{row.department ?? "Unassigned"}</td>
                     <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">
-                      {formatTimeLabel(row.checkIn)}
+                      {formatTimeLabel(row.checkIn, officeTimezone)}
                     </td>
                     <td className="py-3.5 pr-4 font-medium text-[var(--color-foreground)]">
-                      {formatTimeLabel(row.checkOut)}
+                      {formatTimeLabel(row.checkOut, officeTimezone)}
                     </td>
                     <td className="py-3.5 pr-4">
                       <TrackerStatusBadge
@@ -177,6 +180,7 @@ function DailyTrackerTable({
             checkIn: row.checkIn,
             checkOut: row.checkOut,
             officeEndTime,
+            timeZone: officeTimezone,
           });
           return (
             <MobileTableCard key={row.userId}>
@@ -195,7 +199,7 @@ function DailyTrackerTable({
                 <p>
                   Check-in:{" "}
                   <span className="font-medium text-[var(--color-foreground)]">
-                    {formatTimeLabel(row.checkIn)}
+                    {formatTimeLabel(row.checkIn, officeTimezone)}
                   </span>
                 </p>
                 <p>
@@ -237,11 +241,8 @@ export default function DailyTrackerClient() {
       try {
         setLoading(true);
         setErrorText("");
-        const query = new URLSearchParams({
-          page: String(page),
-          pageSize: String(pageSize),
-          date: selectedDate,
-        });
+        const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+        if (selectedDate) query.set("date", selectedDate);
         if (deferredSearch) query.set("search", deferredSearch);
         if (status !== "all") query.set("status", status);
         if (department !== "all") query.set("department", department);
@@ -252,7 +253,9 @@ export default function DailyTrackerClient() {
         });
         const data = (await response.json()) as DailyTrackerResponse & { error?: string };
         if (!response.ok) throw new Error(data.error || "Failed to load daily tracker.");
-        setResponse(normalizeDailyTrackerResponse(data));
+        const normalized = normalizeDailyTrackerResponse(data);
+        setResponse(normalized);
+        setSelectedDate((current) => current || normalized.filters.selectedDate);
       } catch (error: unknown) {
         if (controller.signal.aborted) return;
         setErrorText(error instanceof Error ? error.message : "Failed to load daily tracker.");
@@ -265,7 +268,14 @@ export default function DailyTrackerClient() {
 
   const resetFilters = () => {
     setSearch("");
-    setSelectedDate(new Date().toLocaleDateString("en-CA"));
+    setSelectedDate(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: response.filters.officeTimezone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date()),
+    );
     setStatus("all");
     setDepartment("all");
     setDesignation("all");
@@ -400,6 +410,7 @@ export default function DailyTrackerClient() {
           rows={response.data}
           loading={loading}
           officeEndTime={response.filters.officeEndTime}
+          officeTimezone={response.filters.officeTimezone}
         />
         <PaginationControls
           page={page}

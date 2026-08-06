@@ -20,7 +20,7 @@ import {
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   MetricStrip,
   PageContainer,
@@ -39,7 +39,11 @@ import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
 import { isWorkspaceInUse } from "@/lib/workspace-onboarding";
 import { shouldRequireAttendanceReason } from "@/lib/workspace-policy";
-import { type AttendanceStatus, useWorkspaceStore } from "@/lib/workspace-store";
+import {
+  type AttendanceStatus,
+  updateWorkspaceSnapshot,
+  useWorkspaceSlice,
+} from "@/lib/workspace-store";
 
 /* ── Lazy analytics ──────────────────────────────────────── */
 const CommandCenterAnalytics = dynamic(
@@ -128,19 +132,28 @@ function metricsFromEodPayload(payload: unknown): DashboardDayMetrics | null {
 function buildPersonalAttendanceTrend(
   myAttendance: Array<{ date: string; status: string }>,
   timeZone: string,
+  now = new Date(),
 ) {
   return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date();
-    date.setDate(date.getDate() - (6 - index));
+    const date = new Date(now.getTime() - (6 - index) * 86400000);
     const key = formatDateKeyInTimeZone(date, timeZone);
     const record = myAttendance.find((entry) => entry.date === key);
     const logged = record ? 1 : 0;
     return {
-      day: date.toLocaleDateString("en-US", { weekday: "short" }),
+      day: date.toLocaleDateString("en-US", { timeZone, weekday: "short" }),
       logged,
       score: logged,
       status: record ? (STATUS_LABEL[record.status] ?? record.status) : "No record",
     };
+  });
+}
+
+function formatOfficeTime(value: string | undefined, timeZone: string) {
+  if (!value) return "";
+  return new Date(value).toLocaleTimeString("en-US", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
@@ -245,12 +258,16 @@ function DrawnCheck({ className }: { className?: string }) {
 
 function AttendancePulse({
   myAttendanceToday,
-  requireManagerApproval,
+  requireRemoteReason,
+  requireLateReason,
+  timeZone,
   role,
   onCheckedIn,
 }: {
   myAttendanceToday: { status: string; checkIn?: string } | undefined;
-  requireManagerApproval: boolean;
+  requireRemoteReason: boolean;
+  requireLateReason: boolean;
+  timeZone: string;
   role?: string | null;
   onCheckedIn: (status: AttendanceStatus, note?: string) => Promise<void>;
 }) {
@@ -263,7 +280,10 @@ function AttendancePulse({
   const checkedIn = Boolean(myAttendanceToday);
   const needsReason =
     selectedStatus !== null &&
-    shouldRequireAttendanceReason(role, selectedStatus, requireManagerApproval);
+    shouldRequireAttendanceReason(role, selectedStatus, {
+      requireRemoteReason,
+      requireLateReason,
+    });
 
   const handleSubmit = async () => {
     if (!selectedStatus) {
@@ -318,7 +338,7 @@ function AttendancePulse({
             <span>
               {STATUS_LABEL[myAttendanceToday!.status] ?? "Checked in"}
               {myAttendanceToday?.checkIn
-                ? ` · ${new Date(myAttendanceToday.checkIn).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`
+                ? ` · ${formatOfficeTime(myAttendanceToday.checkIn, timeZone)}`
                 : ""}
             </span>
           </div>
@@ -425,6 +445,7 @@ function AttendancePulse({
 /* ── Manager daily summary card ──────────────────────────── */
 
 function ManagerDailySummary({
+  reportDate,
   officeName,
   presentToday,
   lateToday,
@@ -436,6 +457,7 @@ function ManagerDailySummary({
   meetingsToday,
   openIssues,
 }: {
+  reportDate: string;
   officeName: string;
   presentToday: number;
   lateToday: number;
@@ -448,7 +470,7 @@ function ManagerDailySummary({
   openIssues: number;
 }) {
   const [copied, setCopied] = useState(false);
-  const reportText = `Daily Summary: ${new Date().toLocaleDateString("en-GB")}
+  const reportText = `Daily Summary: ${reportDate}
 Office: ${officeName || "Workspace"}
 Attendance: ${presentToday} present (${lateToday} late, ${remoteToday} remote), ${absentToday} absent
 Tasks: ${pendingTasks} pending, ${urgentTasks} urgent, ${blockedTasks} blocked
@@ -984,12 +1006,23 @@ function ManagerFirstRun({
 
 export default function DashboardHome() {
   const { data: session, status: sessionStatus } = useSession();
-  const { snapshot, setSnapshot } = useWorkspaceStore();
+  const snapshot = {
+    attendance: useWorkspaceSlice("attendance"),
+    complaints: useWorkspaceSlice("complaints"),
+    joinedUserIds: useWorkspaceSlice("joinedUserIds"),
+    meetings: useWorkspaceSlice("meetings"),
+    notices: useWorkspaceSlice("notices"),
+    office: useWorkspaceSlice("office"),
+    settings: useWorkspaceSlice("settings"),
+    tasks: useWorkspaceSlice("tasks"),
+  };
+  const setSnapshot = updateWorkspaceSnapshot;
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [empCheckInBusy, setEmpCheckInBusy] = useState(false);
   const [empCheckInError, setEmpCheckInError] = useState("");
+  const [empCheckInReason, setEmpCheckInReason] = useState("");
   const role = session?.user?.effectiveRole ?? session?.user?.role;
   const isEmployee = role === "employee";
   const isOrganizationOwner = Boolean(session?.user?.isSupermanager);
@@ -1010,6 +1043,51 @@ export default function DashboardHome() {
   const currentUserName = session?.user?.name ?? "there";
   const currentUserId = session?.user?.appUserId ?? session?.user?.id ?? "guest";
   const currentUserFirstName = currentUserName.split(" ")[0]?.toLowerCase() ?? "";
+
+  // AppShell intentionally loads only shell-owned workspace identity/notices. The
+  // dashboard is the one page that renders all four operational collections, so it
+  // owns this parallel bootstrap and keeps the same realtime-populated store slices.
+  useEffect(() => {
+    if (sessionStatus !== "authenticated") return;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const responses = await Promise.all([
+          fetch("/api/attendance", { cache: "no-store" }),
+          fetch("/api/meetings", { cache: "no-store" }),
+          fetch("/api/tasks", { cache: "no-store" }),
+          fetch("/api/complaints", { cache: "no-store" }),
+        ]);
+        const [attendanceData, meetingsData, tasksData, complaintsData] = await Promise.all(
+          responses.map((response) =>
+            response.ok ? response.json().catch(() => null) : Promise.resolve(null),
+          ),
+        );
+        if (cancelled) return;
+        setSnapshot((current) => ({
+          ...current,
+          attendance: Array.isArray(attendanceData?.attendance)
+            ? attendanceData.attendance
+            : current.attendance,
+          meetings: Array.isArray(meetingsData?.meetings)
+            ? meetingsData.meetings
+            : current.meetings,
+          tasks: Array.isArray(tasksData?.tasks) ? tasksData.tasks : current.tasks,
+          complaints: Array.isArray(complaintsData?.complaints)
+            ? complaintsData.complaints
+            : current.complaints,
+        }));
+      } catch {
+        // Individual page widgets already render their empty/error-safe states; realtime
+        // remains connected and can populate a slice after a transient bootstrap failure.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionStatus, setSnapshot]);
 
   // Re-derived on an interval and on focus so a dashboard left open past
   // office-midnight doesn't keep serving yesterday's date/greeting.
@@ -1047,7 +1125,7 @@ export default function DashboardHome() {
     workedRate,
     urgentTaskCount,
     blockedTaskCount,
-  } = useMemo(() => {
+  } = (() => {
     const attendanceToday = snapshot.attendance.filter((e) => e.date === today);
     const meetingsToday = snapshot.meetings.filter((e) => e.date === today);
     const openIssues = snapshot.complaints.filter((e) => e.status !== "resolved");
@@ -1077,11 +1155,9 @@ export default function DashboardHome() {
     const blockedTaskCount = activeTasks.filter((e) => e.status === "blocked").length;
 
     return {
-      attendanceToday,
       meetingsToday,
       openIssues,
       activeTasks,
-      dayMetrics,
       presentTodayCount: dayMetrics.present,
       onSiteTodayCount: dayMetrics.onSite,
       lateTodayCount: dayMetrics.late,
@@ -1093,23 +1169,15 @@ export default function DashboardHome() {
       urgentTaskCount,
       blockedTaskCount,
     };
-  }, [
-    snapshot.attendance,
-    snapshot.meetings,
-    snapshot.complaints,
-    snapshot.tasks,
-    snapshot.joinedUserIds,
-    today,
-    officialDayMetrics,
-  ]);
+  })();
 
-  const { myAttendanceToday, myAttendanceRows } = useMemo(() => {
+  const { myAttendanceToday, myAttendanceRows } = (() => {
     const myAttendance = snapshot.attendance.filter((e) => e.userId === currentUserId);
     return {
       myAttendanceToday: myAttendance.find((e) => e.date === today),
       myAttendanceRows: myAttendance.map((r) => ({ date: r.date, status: r.status })),
     };
-  }, [snapshot.attendance, currentUserId, today]);
+  })();
 
   const greetingHour = Number(
     new Intl.DateTimeFormat("en-US", {
@@ -1121,21 +1189,20 @@ export default function DashboardHome() {
   const greeting =
     greetingHour < 12 ? "Good morning" : greetingHour < 17 ? "Good afternoon" : "Good evening";
 
-  const attendanceTrend = useMemo(() => {
+  const attendanceTrend = (() => {
     const countsByDate = new Map<string, number>();
     for (const record of snapshot.attendance) {
       countsByDate.set(record.date, (countsByDate.get(record.date) ?? 0) + 1);
     }
     return Array.from({ length: 7 }, (_, i) => {
-      const date = new Date();
-      date.setDate(date.getDate() - (6 - i));
-      const key = date.toISOString().split("T")[0];
+      const date = new Date(now.getTime() - (6 - i) * 86400000);
+      const key = formatDateKeyInTimeZone(date, officeTz);
       return {
-        day: date.toLocaleDateString("en-US", { weekday: "short" }),
+        day: date.toLocaleDateString("en-US", { timeZone: officeTz, weekday: "short" }),
         attendance: countsByDate.get(key) ?? 0,
       };
     });
-  }, [snapshot.attendance]);
+  })();
 
   // Fills mirror the app's status semantics so a color means the same thing
   // here as on the status badges: present=success, remote=info, late=caution,
@@ -1264,14 +1331,22 @@ export default function DashboardHome() {
     const lateDays = myAttendanceRows.filter((r) => r.status === "late").length;
     const checkedIn = Boolean(myAttendanceToday);
     const isNewEmployee = myAttendanceRows.length === 0;
-    const nowDate = new Date();
-    const personalAttendanceTrend = buildPersonalAttendanceTrend(myAttendanceRows, officeTz);
+    const personalAttendanceTrend = buildPersonalAttendanceTrend(myAttendanceRows, officeTz, now);
 
     const doCheckIn = async (status: AttendanceStatus) => {
+      if (
+        status === "remote" &&
+        snapshot.settings.requireRemoteReason &&
+        !empCheckInReason.trim()
+      ) {
+        setEmpCheckInError("Please add a brief reason for remote work.");
+        return;
+      }
       setEmpCheckInBusy(true);
       setEmpCheckInError("");
       try {
-        await handleInlineCheckIn(status);
+        await handleInlineCheckIn(status, empCheckInReason.trim() || undefined);
+        setEmpCheckInReason("");
       } catch (e) {
         setEmpCheckInError(e instanceof Error ? e.message : "Check-in failed. Try again.");
       } finally {
@@ -1287,7 +1362,7 @@ export default function DashboardHome() {
             checkedIn
               ? `Checked in as ${(STATUS_LABEL[myAttendanceToday!.status] ?? "present").toLowerCase()}${
                   myAttendanceToday?.checkIn
-                    ? ` at ${new Date(myAttendanceToday.checkIn).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`
+                    ? ` at ${formatOfficeTime(myAttendanceToday.checkIn, officeTz)}`
                     : ""
                 }.`
               : isNewEmployee
@@ -1371,6 +1446,21 @@ export default function DashboardHome() {
                 )}
               </div>
 
+              {!checkedIn &&
+              (snapshot.settings.requireRemoteReason || snapshot.settings.requireLateReason) ? (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-[var(--color-muted-foreground)]">
+                    Check-in reason
+                  </p>
+                  <Textarea
+                    value={empCheckInReason}
+                    onChange={(event) => setEmpCheckInReason(event.target.value)}
+                    placeholder="Add a remote-work reason or late-arrival explanation."
+                    className="min-h-[3.5rem]"
+                  />
+                </div>
+              ) : null}
+
               {empCheckInError ? (
                 <p
                   className="rounded-md border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-3 py-2 text-xs text-[var(--color-danger-text)]"
@@ -1444,7 +1534,11 @@ export default function DashboardHome() {
                     <CalendarClock className="h-3.5 w-3.5" />
                     {meeting.startTime} – {meeting.endTime}
                     <span className="rounded border border-[var(--color-border)] px-2 py-0.5 font-medium">
-                      {nowDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                      {now.toLocaleDateString("en-US", {
+                        timeZone: officeTz,
+                        month: "short",
+                        day: "numeric",
+                      })}
                     </span>
                   </div>
                 </li>
@@ -1528,13 +1622,16 @@ export default function DashboardHome() {
           ) : (
             <AttendancePulse
               myAttendanceToday={myAttendanceToday}
-              requireManagerApproval={snapshot.settings.requireManagerApproval}
+              requireRemoteReason={snapshot.settings.requireRemoteReason}
+              requireLateReason={snapshot.settings.requireLateReason}
+              timeZone={officeTz}
               role={role}
               onCheckedIn={handleInlineCheckIn}
             />
           )}
 
           <ManagerDailySummary
+            reportDate={today}
             officeName={snapshot.office.name}
             presentToday={presentTodayCount}
             lateToday={lateTodayCount}

@@ -3,6 +3,8 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  dateTimeInTimeZone,
+  formatDateKeyInTimeZone,
   MANAGER_REPORT_PAGE_SIZES,
   MANAGER_TRACKER_STATUS_LABELS,
   type ManagerTrackerStatus,
@@ -24,21 +26,31 @@ function getPageWindow(page: number, totalPages: number) {
   return Array.from({ length: end - adjustedStart + 1 }, (_, i) => adjustedStart + i);
 }
 
-export function formatDateLabel(value: string | null) {
+export function formatDateLabel(value: string | null, timeZone?: string) {
+  if (!value) return "—";
+  const isDateKey = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const date = new Date(isDateKey ? `${value}T00:00:00.000Z` : value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-BD", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    ...(isDateKey ? { timeZone: "UTC" } : timeZone ? { timeZone } : {}),
+  });
+}
+
+export function formatTimeLabel(value: string | null, timeZone?: string) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("en-BD", { year: "numeric", month: "short", day: "numeric" });
+  return date.toLocaleTimeString("en-BD", {
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(timeZone ? { timeZone } : {}),
+  });
 }
 
-export function formatTimeLabel(value: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleTimeString("en-BD", { hour: "2-digit", minute: "2-digit" });
-}
-
-export function formatDateTimeLabel(value: string | null) {
+export function formatDateTimeLabel(value: string | null, timeZone?: string) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
@@ -48,6 +60,7 @@ export function formatDateTimeLabel(value: string | null) {
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    ...(timeZone ? { timeZone } : {}),
   });
 }
 
@@ -55,10 +68,12 @@ export function getDurationMetrics({
   checkIn,
   checkOut,
   officeEndTime,
+  timeZone,
 }: {
   checkIn: string | null;
   checkOut: string | null;
   officeEndTime: string;
+  timeZone: string;
 }) {
   if (!checkIn) return { totalMinutes: null, hoursLabel: "—", minutesLabel: "—" };
   const checkInTime = new Date(checkIn).getTime();
@@ -68,11 +83,9 @@ export function getDurationMetrics({
     resolvedEnd = new Date(checkOut).getTime();
   } else {
     const checkInDate = new Date(checkIn);
-    if (!Number.isNaN(checkInDate.getTime()) && /^\d{2}:\d{2}$/.test(officeEndTime)) {
-      const [endHour, endMinute] = officeEndTime.split(":").map(Number);
-      const endDate = new Date(checkInDate);
-      endDate.setHours(endHour, endMinute, 0, 0);
-      resolvedEnd = endDate.getTime();
+    if (!Number.isNaN(checkInDate.getTime())) {
+      const attendanceDate = formatDateKeyInTimeZone(checkInDate, timeZone);
+      resolvedEnd = dateTimeInTimeZone(attendanceDate, officeEndTime, timeZone)?.getTime() ?? NaN;
     }
   }
   if (Number.isNaN(resolvedEnd) || resolvedEnd < checkInTime)

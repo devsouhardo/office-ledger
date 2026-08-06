@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
-import { useWorkspaceStore } from "@/lib/workspace-store";
+import { updateWorkspaceSnapshot, useWorkspaceSlice } from "@/lib/workspace-store";
 
 const STATUS_TONE: Record<string, string> = {
   new: "badge-danger",
@@ -30,7 +30,8 @@ const selectClass =
 
 export default function ComplaintsPage() {
   const { data: session } = useSession();
-  const { snapshot, setSnapshot } = useWorkspaceStore();
+  const snapshot = { complaints: useWorkspaceSlice("complaints") };
+  const setSnapshot = updateWorkspaceSnapshot;
   const [initialLoading, setInitialLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState("");

@@ -21,6 +21,7 @@ export type BillingAdminClient = { from: (table: string) => any };
 // with DEFAULT_BILLING_PLAN_CODE unset can't subscribe a customer to a test plan.
 const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_monthly";
 const VALID_GATEWAY_STATUSES = new Set(["VALID", "VALIDATED"]);
+const CALLBACK_MUTABLE_TRANSACTION_STATUSES = ["initiated", "pending", "failed", "cancelled"];
 
 function db() {
   return createSupabaseAdminClient() as any;
@@ -103,15 +104,45 @@ function planReminderBeforeSeconds(plan?: AnyRecord | null) {
     : DEFAULT_REMINDER_BEFORE_SECONDS;
 }
 
-function periodEndFor(plan: AnyRecord, start: Date) {
+export function periodEndFor(plan: AnyRecord, start: Date) {
   const next = new Date(start);
   const count = planIntervalCount(plan);
   const unit = planIntervalUnit(plan);
   if (unit === "minute") next.setTime(next.getTime() + count * 60 * 1000);
   else if (unit === "day") next.setUTCDate(next.getUTCDate() + count);
-  else if (unit === "year") next.setFullYear(next.getFullYear() + count);
-  else next.setMonth(next.getMonth() + count);
+  else if (unit === "year") next.setUTCFullYear(next.getUTCFullYear() + count);
+  else next.setUTCMonth(next.getUTCMonth() + count);
   return next;
+}
+
+/**
+ * Compare-and-set a callback-owned transaction update without allowing a stale
+ * success/IPN request to overwrite a transaction another callback finalized.
+ */
+export async function updateUnfinalizedPaymentTransaction(
+  transactionId: string,
+  patch: AnyRecord,
+  admin: BillingAdminClient = db(),
+) {
+  const { data, error } = await admin
+    .from("payment_transactions")
+    .update(patch)
+    .eq("id", transactionId)
+    .in("status", CALLBACK_MUTABLE_TRANSACTION_STATUSES)
+    .select("*")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as AnyRecord | null;
+}
+
+async function transactionAfterLostCallbackRace(transactionId: string) {
+  const { data, error } = await db()
+    .from("payment_transactions")
+    .select("*")
+    .eq("id", transactionId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as AnyRecord | null;
 }
 
 function subscriptionAccess(row: AnyRecord | null, now = new Date(), plan?: AnyRecord | null) {
@@ -664,18 +695,21 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     const reason = !isValid
       ? `Invalid gateway status: ${gatewayStatus || "unknown"}`
       : "Gateway validation did not match local transaction.";
-    const { error } = await db()
-      .from("payment_transactions")
-      .update({
-        status: "mismatched",
-        val_id: valId,
-        callback_payload: payload,
-        validated_payload: validation,
-        failure_reason: reason,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", transaction.id);
-    if (error) throw new Error(error.message);
+    const updated = await updateUnfinalizedPaymentTransaction(transaction.id, {
+      status: "mismatched",
+      val_id: valId,
+      callback_payload: payload,
+      validated_payload: validation,
+      failure_reason: reason,
+      updated_at: new Date().toISOString(),
+    });
+    if (!updated) {
+      const latest = await transactionAfterLostCallbackRace(transaction.id);
+      if (latest && (latest.status === "valid" || latest.status === "validated")) {
+        return await reconcileActivationForValidatedTransaction(latest);
+      }
+      return { ok: false as const, error: reason, status: 400 };
+    }
     await logPaymentEvent({
       organizationId: transaction.organization_id,
       transactionId: transaction.id,
@@ -688,16 +722,25 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
   // SSLCommerz fraud scoring: a valid-but-risky (risk_level = 1) payment must be
   // held for manual review instead of auto-activating (SSLCommerz best practice).
   if (normalizedText(validation.risk_level) === "1") {
-    await db()
-      .from("payment_transactions")
-      .update({
-        val_id: valId,
-        callback_payload: payload,
-        validated_payload: validation,
-        failure_reason: `Held for manual review (risk: ${normalizedText(validation.risk_title) || "flagged"}).`,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", transaction.id);
+    const held = await updateUnfinalizedPaymentTransaction(transaction.id, {
+      val_id: valId,
+      callback_payload: payload,
+      validated_payload: validation,
+      failure_reason: `Held for manual review (risk: ${normalizedText(validation.risk_title) || "flagged"}).`,
+      updated_at: new Date().toISOString(),
+    });
+    if (!held) {
+      const latest = await transactionAfterLostCallbackRace(transaction.id);
+      if (latest && (latest.status === "valid" || latest.status === "validated")) {
+        return await reconcileActivationForValidatedTransaction(latest);
+      }
+      return {
+        ok: false as const,
+        error:
+          "Payment received and is being verified. Access will be enabled after a quick review.",
+        status: 202,
+      };
+    }
     await logPaymentEvent({
       organizationId: transaction.organization_id,
       transactionId: transaction.id,

@@ -33,7 +33,11 @@ import { clearSeenNoticeIds, getUnseenNoticeIds, markNoticesSeen } from "@/lib/n
 import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
 import { useRealtimeSync } from "@/lib/use-realtime-sync";
 import { cn } from "@/lib/utils";
-import { resetWorkspaceSnapshot, useWorkspaceStore } from "@/lib/workspace-store";
+import {
+  resetWorkspaceSnapshot,
+  updateWorkspaceSnapshot,
+  useWorkspaceSlice,
+} from "@/lib/workspace-store";
 
 const SIDEBAR_KEY = "ol-sidebar-collapsed";
 const HEADER_NAV_TARGETS = new Set(["/attendance-tracker"]);
@@ -418,7 +422,11 @@ export default function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, status } = useSession();
-  const { snapshot, setSnapshot } = useWorkspaceStore();
+  const office = useWorkspaceSlice("office");
+  const meetings = useWorkspaceSlice("meetings");
+  const notices = useWorkspaceSlice("notices");
+  const snapshot = { office, meetings, notices };
+  const setSnapshot = updateWorkspaceSnapshot;
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
     try {
@@ -465,6 +473,14 @@ export default function AppShell({
   const currentLocationId = session?.user?.locationId;
   const currentMembershipId = session?.user?.activeMembershipId;
   const hasWorkspaceContext = Boolean(currentLocationId || currentMembershipId);
+  const isWorkspaceDashboard =
+    pathname === "/manager-dashboard" || pathname === "/employee-dashboard";
+  const needsAttendanceRealtime =
+    isWorkspaceDashboard || pathname === "/attendance" || pathname.startsWith("/attendance/");
+  const needsTasksRealtime =
+    isWorkspaceDashboard || pathname === "/taskboard" || pathname.startsWith("/taskboard/");
+  const needsComplaintsRealtime =
+    isWorkspaceDashboard || pathname === "/complaints" || pathname.startsWith("/complaints/");
   const requiresWorkspaceSetup =
     status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
   // The shell reads sessionStorage/localStorage while rendering, which the server
@@ -729,15 +745,13 @@ export default function AppShell({
 
       const syncPromise = (async () => {
         try {
-          const [workspaceRes, attendanceRes, noticesRes, complaintsRes, tasksRes, meetingsRes] =
-            await Promise.all([
-              fetch("/api/workspaces/current", { cache: "no-store" }),
-              fetch("/api/attendance", { cache: "no-store" }),
-              fetch("/api/notices", { cache: "no-store" }),
-              fetch("/api/complaints", { cache: "no-store" }),
-              fetch("/api/tasks", { cache: "no-store" }),
-              fetch("/api/meetings", { cache: "no-store" }),
-            ]);
+          // The shell owns only workspace identity/settings and the notices dropdown.
+          // Page-sized collections are loaded by their page, avoiding a six-endpoint burst
+          // (and duplicate list request) on every navigation.
+          const [workspaceRes, noticesRes] = await Promise.all([
+            fetch("/api/workspaces/current", { cache: "no-store" }),
+            fetch("/api/notices", { cache: "no-store" }),
+          ]);
           // 402 = billing gate (unpaid org); that's handled by the /billing redirect, not a sync
           // failure, so don't alarm the user with an un-dismissable "Sync failed" banner.
           if (!workspaceRes.ok) {
@@ -745,11 +759,7 @@ export default function AppShell({
             return;
           }
           const data = await workspaceRes.json();
-          const attendanceData = attendanceRes.ok ? await attendanceRes.json() : { attendance: [] };
           const noticesData = noticesRes.ok ? await noticesRes.json() : { notices: [] };
-          const complaintsData = complaintsRes.ok ? await complaintsRes.json() : { complaints: [] };
-          const tasksData = tasksRes.ok ? await tasksRes.json() : { tasks: [] };
-          const meetingsData = meetingsRes.ok ? await meetingsRes.json() : { meetings: [] };
           if (cancelled || !data.workspace) return;
           setSnapshot((current) => ({
             ...current,
@@ -775,6 +785,10 @@ export default function AppShell({
                 data.workspace.remoteDaysPerWeek ?? current.settings.remoteDaysPerWeek,
               requireManagerApproval:
                 data.workspace.requireManagerApproval ?? current.settings.requireManagerApproval,
+              requireRemoteReason:
+                data.workspace.requireRemoteReason ?? current.settings.requireRemoteReason,
+              requireLateReason:
+                data.workspace.requireLateReason ?? current.settings.requireLateReason,
               scheduledBreaks: Array.isArray(data.workspace.scheduledBreaks)
                 ? data.workspace.scheduledBreaks
                 : current.settings.scheduledBreaks,
@@ -782,16 +796,6 @@ export default function AppShell({
             joinedUserIds: currentUserId
               ? Array.from(new Set([...current.joinedUserIds, currentUserId]))
               : current.joinedUserIds,
-            attendance: Array.isArray(attendanceData.attendance)
-              ? attendanceData.attendance
-              : current.attendance,
-            meetings: Array.isArray(meetingsData.meetings)
-              ? meetingsData.meetings
-              : current.meetings,
-            tasks: Array.isArray(tasksData.tasks) ? tasksData.tasks : current.tasks,
-            complaints: Array.isArray(complaintsData.complaints)
-              ? complaintsData.complaints
-              : current.complaints,
             notices: Array.isArray(noticesData.notices) ? noticesData.notices : current.notices,
           }));
           lastWorkspaceSyncAt = Date.now();
@@ -835,11 +839,12 @@ export default function AppShell({
     hasWorkspaceContext && status === "authenticated" && hasAcceptedSession,
     { locationId: currentLocationId, membershipId: currentMembershipId },
     {
-      onAttendanceChange: syncAttendance,
+      onAttendanceChange: needsAttendanceRealtime ? syncAttendance : undefined,
       onNotificationsChange: syncNotificationCount,
-      onTasksChange: syncTasks,
+      onTasksChange: needsTasksRealtime ? syncTasks : undefined,
+      // Meetings stay live globally because the shell emits cross-page "new meeting" toasts.
       onMeetingsChange: syncMeetings,
-      onComplaintsChange: syncComplaints,
+      onComplaintsChange: needsComplaintsRealtime ? syncComplaints : undefined,
       onNoticesChange: syncNotices,
     },
   );

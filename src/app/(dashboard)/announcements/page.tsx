@@ -19,7 +19,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { getUnseenNoticeIds } from "@/lib/notice-read-state";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
-import { type NoticeRecord, useWorkspaceStore } from "@/lib/workspace-store";
+import {
+  type NoticeRecord,
+  updateWorkspaceSnapshot,
+  useWorkspaceSlice,
+} from "@/lib/workspace-store";
 
 type ApiNotice = {
   id: string;
@@ -60,7 +64,8 @@ const selectClass =
 
 export default function AnnouncementsPage() {
   const { data: session, status: sessionStatus } = useSession();
-  const { snapshot, setSnapshot } = useWorkspaceStore();
+  const snapshot = { notices: useWorkspaceSlice("notices") };
+  const setSnapshot = updateWorkspaceSnapshot;
   const [initialLoading, setInitialLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");

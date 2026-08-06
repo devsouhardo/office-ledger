@@ -1,8 +1,17 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { validateSameOriginJsonRequest } from "@/server/services/request-security";
 import { loadUserRecords } from "@/server/services/user-records";
 
 export async function POST(request: NextRequest) {
+  const security = validateSameOriginJsonRequest(request);
+  if (!security.ok) {
+    return NextResponse.json(
+      { error: security.error },
+      { status: security.status, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   const body = await request.json().catch(() => ({}));
   const accessToken = typeof body.access_token === "string" ? body.access_token : "";
   const refreshToken = typeof body.refresh_token === "string" ? body.refresh_token : "";

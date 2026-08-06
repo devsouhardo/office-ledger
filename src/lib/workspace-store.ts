@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 export type AttendanceStatus = "present" | "late" | "remote" | "on_leave" | "absent";
 export type LeaveType = "paid" | "sick" | "casual" | "unpaid";
@@ -110,6 +110,8 @@ export interface WorkspaceSettings {
   weekendDays: number[];
   remoteDaysPerWeek: number;
   requireManagerApproval: boolean;
+  requireRemoteReason: boolean;
+  requireLateReason: boolean;
   scheduledBreaks: ScheduledBreak[];
 }
 
@@ -125,6 +127,7 @@ export interface WorkspaceSnapshot {
 }
 
 const listeners = new Set<() => void>();
+const sliceListeners = new Map<keyof WorkspaceSnapshot, Set<() => void>>();
 
 function buildSeedSnapshot(): WorkspaceSnapshot {
   return {
@@ -151,6 +154,8 @@ function buildSeedSnapshot(): WorkspaceSnapshot {
       weekendDays: [5, 6],
       remoteDaysPerWeek: 2,
       requireManagerApproval: true,
+      requireRemoteReason: false,
+      requireLateReason: true,
       scheduledBreaks: [],
     },
   };
@@ -166,21 +171,34 @@ function normalizeSnapshot(
 ): WorkspaceSnapshot {
   const seed = buildSeedSnapshot();
   const source = snapshot ?? {};
-  const office = { ...seed.office, ...(source.office ?? {}) };
-  const settings = { ...seed.settings, ...(source.settings ?? {}) };
   const sameSlice = <K extends keyof WorkspaceSnapshot>(key: K) =>
     current !== null && source[key] === current[key];
+  const office = sameSlice("office")
+    ? (current as WorkspaceSnapshot).office
+    : { ...seed.office, ...(source.office ?? {}) };
+  const rawSettings = sameSlice("settings")
+    ? (current as WorkspaceSnapshot).settings
+    : { ...seed.settings, ...(source.settings ?? {}) };
+  const settings = sameSlice("settings")
+    ? rawSettings
+    : {
+        ...rawSettings,
+        weekendDays: Array.isArray(rawSettings.weekendDays)
+          ? rawSettings.weekendDays
+          : seed.settings.weekendDays,
+        scheduledBreaks: Array.isArray(rawSettings.scheduledBreaks)
+          ? rawSettings.scheduledBreaks
+          : [],
+      };
 
-  return {
+  const normalized: WorkspaceSnapshot = {
     office,
-    settings: {
-      ...settings,
-      weekendDays: Array.isArray(settings.weekendDays)
-        ? settings.weekendDays
-        : seed.settings.weekendDays,
-      scheduledBreaks: Array.isArray(settings.scheduledBreaks) ? settings.scheduledBreaks : [],
-    },
-    joinedUserIds: Array.isArray(source.joinedUserIds) ? [...new Set(source.joinedUserIds)] : [],
+    settings,
+    joinedUserIds: sameSlice("joinedUserIds")
+      ? (current as WorkspaceSnapshot).joinedUserIds
+      : Array.isArray(source.joinedUserIds)
+        ? [...new Set(source.joinedUserIds)]
+        : [],
     attendance: sameSlice("attendance")
       ? (current as WorkspaceSnapshot).attendance
       : (Array.isArray(source.attendance) ? source.attendance : [])
@@ -236,15 +254,33 @@ function normalizeSnapshot(
             stringValue(right.createdAt).localeCompare(stringValue(left.createdAt)),
           ),
   };
+
+  if (
+    current &&
+    (Object.keys(normalized) as (keyof WorkspaceSnapshot)[]).every(
+      (key) => normalized[key] === current[key],
+    )
+  ) {
+    return current;
+  }
+
+  return normalized;
 }
 
 const serverSnapshot = normalizeSnapshot(buildSeedSnapshot());
 let cachedSnapshot = serverSnapshot;
 
-function emitChange() {
+function emitChange(previous: WorkspaceSnapshot, next: WorkspaceSnapshot) {
   listeners.forEach((listener) => {
     listener();
   });
+
+  for (const key of Object.keys(next) as (keyof WorkspaceSnapshot)[]) {
+    if (previous[key] === next[key]) continue;
+    sliceListeners.get(key)?.forEach((listener) => {
+      listener();
+    });
+  }
 }
 
 function subscribe(listener: () => void) {
@@ -252,6 +288,23 @@ function subscribe(listener: () => void) {
 
   return () => {
     listeners.delete(listener);
+  };
+}
+
+export function subscribeWorkspaceSlice<K extends keyof WorkspaceSnapshot>(
+  key: K,
+  listener: () => void,
+) {
+  let listenersForSlice = sliceListeners.get(key);
+  if (!listenersForSlice) {
+    listenersForSlice = new Set();
+    sliceListeners.set(key, listenersForSlice);
+  }
+  listenersForSlice.add(listener);
+
+  return () => {
+    listenersForSlice.delete(listener);
+    if (listenersForSlice.size === 0) sliceListeners.delete(key);
   };
 }
 
@@ -267,21 +320,33 @@ export function updateWorkspaceSnapshot(
   next: WorkspaceSnapshot | ((current: WorkspaceSnapshot) => WorkspaceSnapshot),
 ) {
   const current = cachedSnapshot;
-  const snapshot = normalizeSnapshot(
-    typeof next === "function" ? next(current) : next,
-    current,
-  );
+  const snapshot = normalizeSnapshot(typeof next === "function" ? next(current) : next, current);
 
+  if (snapshot === current) return;
   cachedSnapshot = snapshot;
-
-  emitChange();
+  emitChange(current, snapshot);
 }
 
 export function resetWorkspaceSnapshot() {
+  const current = cachedSnapshot;
+  if (current === serverSnapshot) return;
   cachedSnapshot = serverSnapshot;
-  emitChange();
+  emitChange(current, serverSnapshot);
 }
 
+/** Subscribe to one referentially-stable workspace slice instead of the whole snapshot. */
+export function useWorkspaceSlice<K extends keyof WorkspaceSnapshot>(key: K): WorkspaceSnapshot[K] {
+  const subscribeToSlice = useCallback(
+    (listener: () => void) => subscribeWorkspaceSlice(key, listener),
+    [key],
+  );
+  const getClientSlice = useCallback(() => cachedSnapshot[key], [key]);
+  const getServerSlice = useCallback(() => serverSnapshot[key], [key]);
+
+  return useSyncExternalStore(subscribeToSlice, getClientSlice, getServerSlice);
+}
+
+/** @deprecated Prefer useWorkspaceSlice so unrelated slice updates do not re-render consumers. */
 export function useWorkspaceStore() {
   const snapshot = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
 
