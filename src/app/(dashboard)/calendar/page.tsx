@@ -195,7 +195,10 @@ export default function CalendarPage() {
       return;
     }
     const existing = holidayByDate.get(date);
-    if (existing && !window.confirm(`Remove ${existing.title} as an office holiday on ${formatDate(date)}?`))
+    if (
+      existing &&
+      !window.confirm(`Remove ${existing.title} as an office holiday on ${formatDate(date)}?`)
+    )
       return;
     setSaving(true);
     setError("");

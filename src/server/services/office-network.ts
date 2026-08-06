@@ -195,7 +195,8 @@ function validateManualNetworkInput(value: string) {
     };
   }
 
-  const maskedIp = version === 4 ? maskIpv4ToNetwork(ipPart, prefix) : maskIpv6ToNetwork(ipPart, prefix);
+  const maskedIp =
+    version === 4 ? maskIpv4ToNetwork(ipPart, prefix) : maskIpv6ToNetwork(ipPart, prefix);
   return { ok: true as const, network: `${maskedIp}/${prefix}` };
 }
 

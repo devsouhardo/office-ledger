@@ -71,7 +71,9 @@ export default function SettingsPage() {
   const [form, setForm] = useState(snapshot.settings);
   // Kept as raw text so an emptied field doesn't snap to "0" mid-edit; only parsed
   // into a number (and validated) when the form is submitted.
-  const [lateThresholdText, setLateThresholdText] = useState(String(snapshot.settings.lateThresholdMinutes));
+  const [lateThresholdText, setLateThresholdText] = useState(
+    String(snapshot.settings.lateThresholdMinutes),
+  );
   const [remoteDaysText, setRemoteDaysText] = useState(String(snapshot.settings.remoteDaysPerWeek));
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");

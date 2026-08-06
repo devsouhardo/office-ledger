@@ -1119,7 +1119,11 @@ export async function handleSetupOrganization(req: Request) {
         `Please provide the ${formatList(missing)} before creating the organization.`,
       );
     if (!isValidEmail(billingEmail)) return jsonError("Enter a valid billing email address.");
-    if (body.timezone !== undefined && normalizedText(body.timezone) && !isValidTimeZone(normalizedText(body.timezone)))
+    if (
+      body.timezone !== undefined &&
+      normalizedText(body.timezone) &&
+      !isValidTimeZone(normalizedText(body.timezone))
+    )
       return jsonError("Enter a valid IANA timezone.");
 
     const admin = db();
@@ -1308,7 +1312,12 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (Array.isArray(body.weekendDays))
         locPatch.weekend_days = sanitizeWeekendDays(body.weekendDays);
       if (body.lateThresholdMinutes !== undefined)
-        locPatch.late_threshold_minutes = clampedNumberValue(body.lateThresholdMinutes, 15, 0, 1440);
+        locPatch.late_threshold_minutes = clampedNumberValue(
+          body.lateThresholdMinutes,
+          15,
+          0,
+          1440,
+        );
       if (body.remoteDaysPerWeek !== undefined)
         locPatch.remote_days_per_week = clampedNumberValue(body.remoteDaysPerWeek, 0, 0, 7);
       if (body.remoteWorkAllowed !== undefined)
@@ -1320,9 +1329,19 @@ export async function handleWorkspaceCurrent(req: NextRequest) {
       if (body.requireLateReason !== undefined)
         locPatch.require_late_reason = Boolean(body.requireLateReason);
       if (body.paidSickLeavesPerYear !== undefined)
-        locPatch.paid_sick_leaves_per_year = clampedNumberValue(body.paidSickLeavesPerYear, 0, 0, 365);
+        locPatch.paid_sick_leaves_per_year = clampedNumberValue(
+          body.paidSickLeavesPerYear,
+          0,
+          0,
+          365,
+        );
       if (body.paidCasualLeavesPerYear !== undefined)
-        locPatch.paid_casual_leaves_per_year = clampedNumberValue(body.paidCasualLeavesPerYear, 0, 0, 365);
+        locPatch.paid_casual_leaves_per_year = clampedNumberValue(
+          body.paidCasualLeavesPerYear,
+          0,
+          0,
+          365,
+        );
       if (Array.isArray(body.scheduledBreaks))
         locPatch.scheduled_breaks = sanitizeScheduledBreaks(body.scheduledBreaks);
 
@@ -2341,6 +2360,54 @@ export async function serializeLeaveRows(context: DomainContext, scope: string |
   return [...full, ...half].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
+// Sums approved full-day leave for one membership/year/type. Draws on the same
+// leave_requests rows serializeLeaveRows already reads — no new columns needed to
+// track consumption, the approved rows themselves are the ledger.
+async function approvedLeaveDaysUsed(
+  membershipId: string,
+  year: number,
+  leaveType: "sick" | "casual",
+) {
+  const { data, error } = await db()
+    .from("leave_requests")
+    .select("requested_day_count,start_date,end_date")
+    .eq("requester_membership_id", membershipId)
+    .eq("leave_type", leaveType)
+    .eq("status", "approved")
+    .gte("start_date", `${year}-01-01`)
+    .lte("start_date", `${year}-12-31`);
+  if (error) throw new Error(error.message);
+  return (data ?? []).reduce(
+    (sum: number, row: AnyRecord) =>
+      sum + numberValue(row.requested_day_count, dateDiffDays(row.start_date, row.end_date)),
+    0,
+  );
+}
+
+export async function leaveBalanceForContext(context: DomainContext, year: number) {
+  const membershipId = context.membership?.id;
+  if (!membershipId) return null;
+  const sickAllowance = numberValue(context.location?.paid_sick_leaves_per_year, 0);
+  const casualAllowance = numberValue(context.location?.paid_casual_leaves_per_year, 0);
+  const [sickUsed, casualUsed] = await Promise.all([
+    approvedLeaveDaysUsed(membershipId, year, "sick"),
+    approvedLeaveDaysUsed(membershipId, year, "casual"),
+  ]);
+  return {
+    year,
+    sick: {
+      used: sickUsed,
+      allowance: sickAllowance,
+      remaining: Math.max(0, sickAllowance - sickUsed),
+    },
+    casual: {
+      used: casualUsed,
+      allowance: casualAllowance,
+      remaining: Math.max(0, casualAllowance - casualUsed),
+    },
+  };
+}
+
 export async function handleLeaveRequests(req: NextRequest) {
   const auth = await requireActiveContext();
   if (!auth.ok) return auth.response;
@@ -2348,7 +2415,13 @@ export async function handleLeaveRequests(req: NextRequest) {
   try {
     if (req.method === "GET") {
       const rows = await serializeLeaveRows(auth.context, getUrl(req).searchParams.get("scope"));
-      return NextResponse.json({ leaveRequests: rows });
+      const officeToday = parseIsoDateKey(
+        dateKeyInTimeZone(new Date(), auth.context.location?.timezone),
+      );
+      const leaveBalance = auth.context.isManager
+        ? null
+        : await leaveBalanceForContext(auth.context, (officeToday ?? new Date()).getUTCFullYear());
+      return NextResponse.json({ leaveRequests: rows, leaveBalance });
     }
 
     const body = await req.json();
@@ -2439,6 +2512,25 @@ export async function handleLeaveRequests(req: NextRequest) {
     const days = daysBetween(start, end);
     if (days > MAX_LEAVE_SPAN_DAYS)
       return jsonError(`A leave request cannot cover more than ${MAX_LEAVE_SPAN_DAYS} days.`);
+
+    const allowance = numberValue(
+      leaveType === "sick"
+        ? auth.context.location?.paid_sick_leaves_per_year
+        : auth.context.location?.paid_casual_leaves_per_year,
+      0,
+    );
+    const year = start.getUTCFullYear();
+    const used = await approvedLeaveDaysUsed(
+      auth.context.membership?.id,
+      year,
+      leaveType as "sick" | "casual",
+    );
+    if (used + days > allowance) {
+      return jsonError(
+        `This request exceeds your ${leaveType} leave balance for ${year}: ${used}/${allowance} days already used, ${days} requested.`,
+      );
+    }
+
     const { data, error } = await db()
       .from("leave_requests")
       .insert({
@@ -4504,43 +4596,38 @@ export async function handleEmployeeProfile(userId: string) {
     const appUser = users.get(member.user_id);
     const serializedEmployee = serializeMembership(member, appUser) as AnyRecord;
 
-    const [
-      attendanceResult,
-      attendanceCountResult,
-      tasksResult,
-      complaintsResult,
-      meetingsResult,
-    ] = await Promise.all([
-      admin
-        .from("attendance_records")
-        .select("*")
-        .eq("membership_id", member.id)
-        .order("attendance_date", { ascending: false })
-        .limit(90),
-      admin
-        .from("attendance_records")
-        .select("*", { count: "exact", head: true })
-        .eq("membership_id", member.id),
-      admin
-        .from("tasks")
-        .select("*")
-        .eq("assigned_to_membership_id", member.id)
-        .order("created_at", { ascending: false })
-        .limit(100),
-      admin
-        .from("complaints")
-        .select("*")
-        .eq("created_by_membership_id", member.id)
-        .eq("is_anonymous", false)
-        .order("created_at", { ascending: false })
-        .limit(100),
-      admin
-        .from("meetings")
-        .select("*")
-        .eq("location_id", member.location_id)
-        .order("meeting_date", { ascending: false })
-        .limit(50),
-    ]);
+    const [attendanceResult, attendanceCountResult, tasksResult, complaintsResult, meetingsResult] =
+      await Promise.all([
+        admin
+          .from("attendance_records")
+          .select("*")
+          .eq("membership_id", member.id)
+          .order("attendance_date", { ascending: false })
+          .limit(90),
+        admin
+          .from("attendance_records")
+          .select("*", { count: "exact", head: true })
+          .eq("membership_id", member.id),
+        admin
+          .from("tasks")
+          .select("*")
+          .eq("assigned_to_membership_id", member.id)
+          .order("created_at", { ascending: false })
+          .limit(100),
+        admin
+          .from("complaints")
+          .select("*")
+          .eq("created_by_membership_id", member.id)
+          .eq("is_anonymous", false)
+          .order("created_at", { ascending: false })
+          .limit(100),
+        admin
+          .from("meetings")
+          .select("*")
+          .eq("location_id", member.location_id)
+          .order("meeting_date", { ascending: false })
+          .limit(50),
+      ]);
 
     if (attendanceResult.error) throw new Error(attendanceResult.error.message);
     if (attendanceCountResult.error) throw new Error(attendanceCountResult.error.message);
