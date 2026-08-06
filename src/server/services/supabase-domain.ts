@@ -3093,11 +3093,11 @@ export async function handleNotices(req: NextRequest) {
       // that department (managers see everything). Filter in JS to avoid PostgREST .or() injection.
       let rows = (data ?? []) as AnyRecord[];
       if (!auth.context.isManager) {
-        const dept = normalizedText(auth.context.membership?.department);
+        const dept = normalizedText(auth.context.membership?.department).toLowerCase();
         rows = rows.filter((row) => {
           if (row.audience === "managers") return false;
           if (row.audience === "department")
-            return Boolean(dept) && normalizedText(row.department) === dept;
+            return Boolean(dept) && normalizedText(row.department).toLowerCase() === dept;
           return true;
         });
       }
