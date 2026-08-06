@@ -2241,7 +2241,22 @@ export async function handleAttendance(req: NextRequest) {
         sourceId: data.id,
         href: "/attendance",
       });
-      return NextResponse.json({ attendance: serializeAttendance(data) });
+      const { data: reviewedMembership, error: membershipError } = await admin
+        .from("memberships")
+        .select("*")
+        .eq("id", data.membership_id)
+        .maybeSingle();
+      if (membershipError) throw new Error(membershipError.message);
+      const reviewedUsers = reviewedMembership
+        ? await getAppUsersById([reviewedMembership.user_id])
+        : new Map<string, AnyRecord>();
+      return NextResponse.json({
+        attendance: serializeAttendance(
+          data,
+          reviewedMembership ? reviewedUsers.get(reviewedMembership.user_id) : null,
+          reviewedMembership,
+        ),
+      });
     }
 
     return jsonError("Unsupported method.", 405);
