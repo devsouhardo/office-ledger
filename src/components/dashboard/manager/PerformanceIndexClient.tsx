@@ -604,6 +604,7 @@ export default function PerformanceIndexClient() {
       setCorrectionTarget(null);
       setCorrectionForm(null);
       if (selectedRow) void loadDailyRows(selectedRow);
+      setRefreshKey((c) => c + 1);
     } catch (error: unknown) {
       setDailyError(error instanceof Error ? error.message : "Failed to create correction.");
     } finally {
