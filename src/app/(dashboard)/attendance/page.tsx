@@ -371,6 +371,8 @@ export default function AttendancePage() {
         }
       />
 
+      {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Present"
@@ -473,7 +475,6 @@ export default function AttendancePage() {
                   {busy ? "Checking out..." : "Check out"}
                 </Button>
               )}
-              {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
             </div>
           ) : (
             <div className="space-y-4">
@@ -533,7 +534,6 @@ export default function AttendancePage() {
                   className="min-h-[4.5rem]"
                 />
               </div>
-              {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
             </div>
           )}
         </SectionCard>

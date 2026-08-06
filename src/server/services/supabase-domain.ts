@@ -4477,13 +4477,23 @@ export async function handleEmployeeProfile(userId: string) {
     const appUser = users.get(member.user_id);
     const serializedEmployee = serializeMembership(member, appUser) as AnyRecord;
 
-    const [attendanceResult, tasksResult, complaintsResult, meetingsResult] = await Promise.all([
+    const [
+      attendanceResult,
+      attendanceCountResult,
+      tasksResult,
+      complaintsResult,
+      meetingsResult,
+    ] = await Promise.all([
       admin
         .from("attendance_records")
         .select("*")
         .eq("membership_id", member.id)
         .order("attendance_date", { ascending: false })
         .limit(90),
+      admin
+        .from("attendance_records")
+        .select("*", { count: "exact", head: true })
+        .eq("membership_id", member.id),
       admin
         .from("tasks")
         .select("*")
@@ -4506,6 +4516,7 @@ export async function handleEmployeeProfile(userId: string) {
     ]);
 
     if (attendanceResult.error) throw new Error(attendanceResult.error.message);
+    if (attendanceCountResult.error) throw new Error(attendanceCountResult.error.message);
     if (tasksResult.error) throw new Error(tasksResult.error.message);
     if (complaintsResult.error) throw new Error(complaintsResult.error.message);
     if (meetingsResult.error) throw new Error(meetingsResult.error.message);
@@ -4607,7 +4618,7 @@ export async function handleEmployeeProfile(userId: string) {
       employment: {
         monthsSinceJoined,
         daysSinceJoined,
-        totalAttendanceDays: attendanceRecords.length,
+        totalAttendanceDays: attendanceCountResult.count ?? attendanceRecords.length,
         totalAssignedTasks: taskRecords.length,
         totalComplaints: complaintRecords.length,
         totalMeetings: meetingRecords.length,

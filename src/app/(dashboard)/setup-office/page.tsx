@@ -53,6 +53,8 @@ export default function SetupOfficePage() {
   const [mode, setMode] = useState<Mode>("choose");
   const [state, setState] = useState<MembershipState | null>(null);
   const [loadingState, setLoadingState] = useState(true);
+  const [stateLoadError, setStateLoadError] = useState(false);
+  const [stateRetryKey, setStateRetryKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -100,10 +102,15 @@ export default function SetupOfficePage() {
     let cancelled = false;
     void (async () => {
       if (status !== "authenticated") return;
+      setLoadingState(true);
+      setStateLoadError(false);
       try {
         const response = await fetch("/api/memberships/current", { cache: "no-store" });
+        if (!response.ok) throw new Error("Failed to load workspace status");
         const data = await response.json();
         if (!cancelled) setState(data);
+      } catch {
+        if (!cancelled) setStateLoadError(true);
       } finally {
         if (!cancelled) setLoadingState(false);
       }
@@ -111,7 +118,7 @@ export default function SetupOfficePage() {
     return () => {
       cancelled = true;
     };
-  }, [status]);
+  }, [status, stateRetryKey]);
 
   useEffect(() => {
     if (!activeMembership) return;
@@ -318,6 +325,23 @@ export default function SetupOfficePage() {
   };
 
   if (status === "loading" || loadingState) return <PageLoadingSkeleton rows={6} />;
+
+  if (stateLoadError) {
+    return (
+      <PageContainer>
+        <EmptyState
+          title="Could not check workspace status"
+          description="We couldn't confirm your workspace access. Please retry before continuing."
+          action={
+            <Button onClick={() => setStateRetryKey((key) => key + 1)}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </Button>
+          }
+        />
+      </PageContainer>
+    );
+  }
 
   const blockedState = pendingMembership || rejectedMembership || deactivatedMembership;
 

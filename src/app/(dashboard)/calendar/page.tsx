@@ -2,7 +2,7 @@
 
 import { ChevronLeft, ChevronRight, RefreshCw, Trash2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   EmptyState,
   PageContainer,
@@ -146,7 +146,9 @@ export default function CalendarPage() {
   const selectedHoliday = holidayByDate.get(selectedDate);
   const selectedPending = pendingByDate.get(selectedDate);
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadSeq.current;
     try {
       const [meetingsRes, holidaysRes, leaveRes, hReqRes] = await Promise.all([
         fetch("/api/meetings", { cache: "no-store" }),
@@ -156,6 +158,7 @@ export default function CalendarPage() {
           ? fetch("/api/office-holidays/requests", { cache: "no-store" })
           : Promise.resolve(null),
       ]);
+      if (requestId !== loadSeq.current) return;
       if (meetingsRes.ok) {
         const d = await meetingsRes.json();
         if (Array.isArray(d.meetings))
@@ -176,7 +179,7 @@ export default function CalendarPage() {
       }
       setError("");
     } catch {
-      setError("Failed to load calendar data.");
+      if (requestId === loadSeq.current) setError("Failed to load calendar data.");
     }
   }, [isManager, month, setSnapshot]);
 

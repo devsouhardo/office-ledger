@@ -502,6 +502,7 @@ export default function PerformanceIndexClient() {
         const data = (await result.json()) as PerformanceIndexResponse & { error?: string };
         if (!result.ok) throw new Error(data.error || "Failed to load the performance index.");
         setResponse(data);
+        setPage((p) => Math.min(p, Math.max(1, data.pagination.totalPages)));
       } catch (error: unknown) {
         if (controller.signal.aborted) return;
         setErrorText(
@@ -526,7 +527,9 @@ export default function PerformanceIndexClient() {
   ]);
 
   /* Load daily breakdown */
+  const dailyRequestRef = useRef(0);
   const loadDailyRows = async (row: PerformanceIndexRow) => {
+    const requestId = ++dailyRequestRef.current;
     setSelectedRow(row);
     setDailyRows([]);
     setDailyError("");
@@ -543,11 +546,13 @@ export default function PerformanceIndexClient() {
       });
       const data = await result.json();
       if (!result.ok) throw new Error(data.error || "Failed to load daily rows.");
+      if (requestId !== dailyRequestRef.current) return;
       setDailyRows((data.data ?? data.rows ?? []) as PerformanceDayRow[]);
     } catch (error: unknown) {
+      if (requestId !== dailyRequestRef.current) return;
       setDailyError(error instanceof Error ? error.message : "Failed to load daily breakdown.");
     } finally {
-      setDailyLoading(false);
+      if (requestId === dailyRequestRef.current) setDailyLoading(false);
     }
   };
 

@@ -484,7 +484,7 @@ export default function ManagerInboxPage() {
       />
 
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
-      {!loading && total === 0 ? (
+      {!loading && !error && total === 0 ? (
         <InlineAlert tone="success">
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4" />

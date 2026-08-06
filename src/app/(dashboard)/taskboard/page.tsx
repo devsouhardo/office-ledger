@@ -175,11 +175,14 @@ export default function TaskboardPage() {
   const [composer, setComposer] = useState(EMPTY_FORM);
   const [errorText, setErrorText] = useState("");
   const [archiveConfirmId, setArchiveConfirmId] = useState<string | null>(null);
+  // Kept out of the shared workspace snapshot: background realtime/5-min sync overwrites
+  // snapshot.tasks with the active list, which would clobber this view otherwise.
+  const [archivedTasks, setArchivedTasks] = useState<TaskRecord[]>([]);
 
   const currentRole = session?.user?.effectiveRole ?? session?.user?.role;
   const canManageTasks = currentRole === "manager" || currentRole === "superadmin";
   const canEditSelectedTask = canManageTasks && archiveView === "active";
-  const tasks = snapshot.tasks;
+  const tasks = archiveView === "archived" ? archivedTasks : snapshot.tasks;
 
   const orderedTasks = [...tasks].sort((a, b) => {
     const so =
@@ -201,8 +204,12 @@ export default function TaskboardPage() {
       const response = await fetch(`/api/tasks?status=${archiveView}`, { cache: "no-store" });
       if (!response.ok || cancelled) return;
       const data = await response.json();
-      if (!cancelled && Array.isArray(data.tasks))
+      if (cancelled || !Array.isArray(data.tasks)) return;
+      if (archiveView === "archived") {
+        setArchivedTasks(data.tasks as TaskRecord[]);
+      } else {
         setSnapshot((c) => ({ ...c, tasks: data.tasks as TaskRecord[] }));
+      }
     })();
     return () => {
       cancelled = true;
@@ -258,7 +265,12 @@ export default function TaskboardPage() {
       status: selectedTask.status,
       assignedToName: selectedTask.assignedToName,
     });
-  }, [selectedTask]);
+    // Deliberately keyed on the id, not the `selectedTask` object: background sync
+    // (realtime/5-min) replaces `tasks` with freshly parsed objects, changing
+    // `selectedTask`'s identity even when nothing changed — resetting on that would
+    // silently wipe unsaved edits in issueDraft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTaskId]);
 
   const handleCreateTask = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

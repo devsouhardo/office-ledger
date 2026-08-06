@@ -178,6 +178,7 @@ export default function EmployeeMasterchartClient() {
         const data = (await response.json()) as EmployeeMasterchartResponse & { error?: string };
         if (!response.ok) throw new Error(data.error || "Failed to load employee list.");
         setResponse(data);
+        setPage((p) => Math.min(p, Math.max(1, data.pagination.totalPages)));
       } catch (error: unknown) {
         if (controller.signal.aborted) return;
         setErrorText(error instanceof Error ? error.message : "Failed to load employee list.");

@@ -10,7 +10,7 @@ import {
   Save,
   ShieldCheck,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalloutCard,
   EmptyState,
@@ -119,21 +119,25 @@ export default function EODSummaryPage() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++loadSeq.current;
     setLoading(true);
     setError("");
     try {
       const res = await fetch(`/api/eod-summary?date=${date}`, { cache: "no-store" });
       const payload = (await res.json().catch(() => null)) as EodApiResponse | null;
       if (!res.ok || !payload) throw new Error(payload?.error || "Failed to load summary.");
+      if (requestId !== loadSeq.current) return;
       setData(payload);
       setManagerNote(
         payload.eod?.manager_note ?? (payload.summary?.managerNote as string | undefined) ?? "",
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load summary.");
+      if (requestId === loadSeq.current)
+        setError(e instanceof Error ? e.message : "Failed to load summary.");
     } finally {
-      setLoading(false);
+      if (requestId === loadSeq.current) setLoading(false);
     }
   }, [date]);
 

@@ -7,7 +7,7 @@ import { hitRateLimit } from "@/server/services/rate-limit";
 import { maskIp, resolveRequestIp } from "@/server/services/request-ip";
 import { generateInviteCode, scrubAuditPayload } from "@/server/services/supabase-domain";
 import { filterPostgrestPage, loadAllPostgrestRows } from "./postgrest-pagination";
-import { cleanupAuthUsers } from "./purge-auth-cleanup";
+import { cleanupAuthUsers, type CleanupAuthUsersResult } from "./purge-auth-cleanup";
 import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron";
 import { purgePlatformStatusError } from "./purge-organization-rules";
 import {
@@ -1310,13 +1310,24 @@ export async function handleSuperadminPurgeExecute(req: NextRequest, organizatio
       after: result,
     });
 
-    const authCleanup = await cleanupAuthUsers(organizationId, db());
+    // The org purge already succeeded at this point; a transient failure here must not
+    // turn into a 500, since a retry would then 404 against an org that no longer exists.
+    let authCleanup: CleanupAuthUsersResult | "deferred";
+    let authCleanupError: string | undefined;
+    try {
+      authCleanup = await cleanupAuthUsers(organizationId, db());
+    } catch (cleanupError) {
+      authCleanup = "deferred";
+      authCleanupError =
+        cleanupError instanceof Error ? cleanupError.message : "Auth cleanup failed.";
+    }
 
     return NextResponse.json({
       success: true,
       organizationName: result.organizationName,
       purgedAt: result.purgedAt,
       authCleanup,
+      ...(authCleanupError ? { authCleanupError } : {}),
     });
   } catch (error) {
     // After a successful RPC the org is already gone — keep the used token for replay protection.

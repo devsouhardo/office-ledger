@@ -75,8 +75,8 @@ export function formatMoney(amount?: number, currency = "BDT") {
   return `${currency} ${Number(amount ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export async function getJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { cache: "no-store" });
+export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { cache: "no-store", signal });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.error || "Request failed.");
   return data as T;

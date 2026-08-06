@@ -2,7 +2,7 @@
 "use client";
 
 import { RefreshCw, Search } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   EmptyState,
   PageContainer,
@@ -23,23 +23,31 @@ export default function OrgDirectoryClient() {
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");
 
+  const abortRef = useRef<AbortController | null>(null);
+
   const load = async (term = search) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setErrorText("");
     try {
       const data = await getJson<{ organizations: OrgRow[] }>(
         `/api/superadmin/organizations?search=${encodeURIComponent(term)}&pageSize=50`,
+        controller.signal,
       );
       setOrganizations(data.organizations ?? []);
     } catch (error) {
+      if (controller.signal.aborted) return;
       setErrorText(error instanceof Error ? error.message : "Failed to load organizations.");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
     void load("");
+    return () => abortRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

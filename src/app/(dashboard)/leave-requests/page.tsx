@@ -55,6 +55,8 @@ export default function LeaveRequestsPage() {
   const [items, setItems] = useState<LeaveRequest[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState(false);
+  const [successMessage, setSuccessMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -72,7 +74,14 @@ export default function LeaveRequestsPage() {
       const response = await fetch(`/api/leave-requests${isManager ? "?scope=workspace" : ""}`, {
         cache: "no-store",
       });
-      if (response.ok) setItems((await response.json()).leaveRequests ?? []);
+      if (response.ok) {
+        setItems((await response.json()).leaveRequests ?? []);
+        setLoadError(false);
+      } else {
+        setLoadError(true);
+      }
+    } catch {
+      setLoadError(true);
     } finally {
       setInitialLoading(false);
     }
@@ -85,6 +94,7 @@ export default function LeaveRequestsPage() {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setError("");
+    setSuccessMessage("");
     setSaving(true);
     const body =
       tab === "full"
@@ -118,6 +128,7 @@ export default function LeaveRequestsPage() {
           halfDayPeriod: "first_half",
           reason: "",
         });
+        setSuccessMessage("Request submitted successfully.");
         await load();
       }
     } catch {
@@ -315,6 +326,7 @@ export default function LeaveRequestsPage() {
             </div>
 
             {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
+            {successMessage ? <InlineAlert tone="success">{successMessage}</InlineAlert> : null}
 
             <Button disabled={saving}>
               <CalendarDays className="h-4 w-4" />
@@ -360,6 +372,17 @@ export default function LeaveRequestsPage() {
         {error && !isEmployee ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
         {initialLoading ? (
           <ListSkeleton rows={4} />
+        ) : loadError ? (
+          <EmptyState
+            title="Could not load requests"
+            description="Something went wrong while loading requests."
+            action={
+              <Button size="sm" variant="outline" onClick={() => void load()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </Button>
+            }
+          />
         ) : filtered.length ? (
           <div className="space-y-2.5">
             {filtered.map((item) => {

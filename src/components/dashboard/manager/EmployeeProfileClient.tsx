@@ -41,6 +41,7 @@ import {
   MANAGER_TRACKER_STATUS_LABELS,
 } from "@/lib/manager-reporting";
 import { useAppSession as useSession } from "@/lib/use-app-session";
+import { cn } from "@/lib/utils";
 
 const BLOOD_GROUP_OPTIONS = ["", "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
@@ -442,8 +443,13 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
       )}
       {loading && !response.employee.userId && <PageLoadingSkeleton rows={6} />}
 
-      {!loading && (
-        <>
+      {(!loading || response.employee.userId) && (
+        <div
+          className={cn(
+            "space-y-6 transition-opacity",
+            loading && "pointer-events-none opacity-60",
+          )}
+        >
           <SectionCard
             title="Member management"
             description="Company-side employee information is controlled here."
@@ -822,7 +828,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
 
           <SectionCard
             title="Attendance record"
-            description="Full attendance history with approval state, notes, and tracked time."
+            description="Most recent 90 attendance records with approval state, notes, and tracked time."
           >
             <div className="mb-5 grid gap-3 md:grid-cols-3 xl:grid-cols-5">
               {Object.entries(response.attendance.counts).map(([status, count]) => (
@@ -890,7 +896,7 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
               description="The requested employee record could not be loaded for this workspace."
             />
           )}
-        </>
+        </div>
       )}
     </PageContainer>
   );

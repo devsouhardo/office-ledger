@@ -143,8 +143,15 @@ export function OfficeNetworkSettings() {
     setMessage(null);
     try {
       const text = await action();
-      await loadNetworks();
       setMessage({ tone: "success", text });
+      try {
+        await loadNetworks();
+      } catch {
+        setMessage({
+          tone: "warning",
+          text: `${text} (list may be out of date — refresh to confirm)`,
+        });
+      }
     } catch (error) {
       setMessage({
         tone: "danger",

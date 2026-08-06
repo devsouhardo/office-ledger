@@ -23,7 +23,7 @@ import OrgDetailBillingCard from "./OrgDetailBillingCard";
 import OrgDetailHeader from "./OrgDetailHeader";
 import OrgDetailHealthCard from "./OrgDetailHealthCard";
 import OrgDetailOperationsCard from "./OrgDetailOperationsCard";
-import { type AuditLogRow, getJson, type OrgRow, type SupportNoteRow } from "./org-types";
+import type { AuditLogRow, OrgRow, SupportNoteRow } from "./org-types";
 
 type ReasonAction = {
   title: string;
@@ -84,18 +84,20 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
     setLoading(true);
     setErrorText("");
     try {
-      const data = await getJson<{
-        organization: OrgRow;
-        notes: SupportNoteRow[];
-        audit: AuditLogRow[];
-      }>(`/api/superadmin/organizations/${organizationId}`);
+      const response = await fetch(`/api/superadmin/organizations/${organizationId}`, {
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => null);
       if (!mountedRef.current || requestId !== loadRequestRef.current) return;
+      if (!response.ok) {
+        if (response.status === 404) setOrg(null);
+        throw new Error(data?.error || "Failed to load organization.");
+      }
       setOrg(data.organization);
       setNotes(data.notes ?? []);
       setAudit(data.audit ?? []);
     } catch (error) {
       if (!mountedRef.current || requestId !== loadRequestRef.current) return;
-      setOrg(null);
       setErrorText(error instanceof Error ? error.message : "Failed to load organization.");
     } finally {
       if (mountedRef.current && requestId === loadRequestRef.current) setLoading(false);
@@ -370,8 +372,11 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
       <OrgDetailHeader org={org} loading={loading} onRefresh={() => void load()} />
 
       {errorText ? (
-        <div className="rounded-lg border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-4 py-3 text-sm text-[var(--color-danger-text)]">
-          {errorText}
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-4 py-3 text-sm text-[var(--color-danger-text)]">
+          <span>{errorText}</span>
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+            Retry
+          </Button>
         </div>
       ) : null}
       {successText ? (

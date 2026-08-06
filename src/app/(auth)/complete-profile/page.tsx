@@ -18,31 +18,38 @@ function CompleteProfileContent() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [initializing, setInitializing] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     async function loadUser() {
-      const supabase = createSupabaseBrowserClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (cancelled) return;
-      if (!user) {
-        router.replace("/login");
-        return;
+      try {
+        const supabase = createSupabaseBrowserClient();
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (cancelled) return;
+        if (!user) {
+          router.replace("/login");
+          return;
+        }
+        setEmail(user.email || "");
+        setForm((current) => ({
+          ...current,
+          fullName: user.user_metadata?.full_name || user.user_metadata?.name || current.fullName,
+        }));
+      } catch {
+        if (!cancelled) setLoadError(true);
+      } finally {
+        if (!cancelled) setInitializing(false);
       }
-      setEmail(user.email || "");
-      setForm((current) => ({
-        ...current,
-        fullName: user.user_metadata?.full_name || user.user_metadata?.name || current.fullName,
-      }));
-      setInitializing(false);
     }
     void loadUser();
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, retryKey]);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -69,6 +76,25 @@ function CompleteProfileContent() {
   }
 
   if (initializing) return <div className="min-h-screen" />;
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-4 text-center">
+        <p className="text-sm text-[var(--color-danger-text)]">
+          Could not load your account. Please try again.
+        </p>
+        <Button
+          onClick={() => {
+            setInitializing(true);
+            setLoadError(false);
+            setRetryKey((key) => key + 1);
+          }}
+        >
+          Retry
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <AuthLayout

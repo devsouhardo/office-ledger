@@ -175,25 +175,31 @@ export default function BillingPage() {
     );
   }, [isOwner, router, session?.user?.effectiveRole, session?.user?.role, sessionStatus]);
 
-  const loadBilling = async () => {
+  const loadBilling = async (cancelledRef?: { cancelled: boolean }) => {
     setLoading(true);
     setErrorText("");
     try {
       const response = await fetch("/api/billing/subscription", { cache: "no-store" });
       const data = await response.json().catch(() => null);
+      if (cancelledRef?.cancelled) return;
       if (!response.ok) throw new Error(data?.error || "Failed to load billing status.");
       setBilling(data);
       setSelectedPlanCode((current) => current || data?.plan?.code || data?.plans?.[0]?.code || "");
     } catch (error) {
+      if (cancelledRef?.cancelled) return;
       setErrorText(error instanceof Error ? error.message : "Failed to load billing status.");
     } finally {
-      setLoading(false);
+      if (!cancelledRef?.cancelled) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    void loadBilling();
+    const cancelledRef = { cancelled: false };
+    void loadBilling(cancelledRef);
+    return () => {
+      cancelledRef.cancelled = true;
+    };
   }, [sessionStatus]);
 
   useEffect(() => {
@@ -312,8 +318,11 @@ export default function BillingPage() {
       )}
 
       {errorText && (
-        <div className="rounded-lg border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-4 py-3 text-sm text-[var(--color-danger-text)]">
-          {errorText}
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--color-danger-border)] bg-[var(--color-danger-muted)] px-4 py-3 text-sm text-[var(--color-danger-text)]">
+          <span>{errorText}</span>
+          <Button variant="outline" size="sm" onClick={() => void loadBilling()} disabled={loading}>
+            Retry
+          </Button>
         </div>
       )}
 

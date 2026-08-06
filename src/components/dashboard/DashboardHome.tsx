@@ -607,16 +607,22 @@ function ManagerOperationsPulse({
 function ManagerInboxCard() {
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     async function loadInbox() {
       try {
         const response = await fetch("/api/manager/inbox/summary", { cache: "no-store" });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error("Failed to load inbox summary");
         const data = await response.json();
         const nextCount = data.total ?? data.unseenCount ?? 0;
-        if (!cancelled) setCount(nextCount);
+        if (!cancelled) {
+          setCount(nextCount);
+          setError(false);
+        }
+      } catch {
+        if (!cancelled) setError(true);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -636,8 +642,8 @@ function ManagerInboxCard() {
     };
   }, []);
 
-  const hasItems = !loading && count > 0;
-  const isClear = !loading && count === 0;
+  const hasItems = !loading && !error && count > 0;
+  const isClear = !loading && !error && count === 0;
   return (
     <Link href="/inbox">
       <Card
@@ -687,9 +693,11 @@ function ManagerInboxCard() {
               >
                 {loading
                   ? "Checking inbox..."
-                  : count === 0
-                    ? "All caught up"
-                    : `${count} update${count === 1 ? "" : "s"} need attention`}
+                  : error
+                    ? "Couldn't load inbox — retry"
+                    : count === 0
+                      ? "All caught up"
+                      : `${count} update${count === 1 ? "" : "s"} need attention`}
               </p>
               <p className="text-sm text-[var(--color-muted-foreground)]">
                 Review joins, leave, attendance, and complaints.

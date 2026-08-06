@@ -71,6 +71,7 @@ export default function AnnouncementsPage() {
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<NoticeRecord | null>(null);
+  const [archiveError, setArchiveError] = useState("");
   const [form, setForm] = useState({
     title: "",
     content: "",
@@ -153,12 +154,12 @@ export default function AnnouncementsPage() {
   const handleArchive = async () => {
     if (!archiveTarget) return;
     setSaving(true);
-    setError("");
+    setArchiveError("");
     try {
       const response = await fetch(`/api/notices/${archiveTarget.id}`, { method: "DELETE" });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(data?.error || "Failed to archive.");
+        setArchiveError(data?.error || "Failed to archive.");
         return;
       }
       const archived = toNoticeRecord((data.notice ?? data.announcement) as ApiNotice);
@@ -168,7 +169,7 @@ export default function AnnouncementsPage() {
       }));
       setArchiveTarget(null);
     } catch {
-      setError("Failed to archive announcement.");
+      setArchiveError("Failed to archive announcement.");
     } finally {
       setSaving(false);
     }
@@ -195,6 +196,8 @@ export default function AnnouncementsPage() {
           ) : undefined
         }
       />
+
+      {archiveError && <p className="text-sm text-[var(--color-danger-text)]">{archiveError}</p>}
 
       {showForm && isManager && (
         <SectionCard
@@ -368,7 +371,10 @@ export default function AnnouncementsPage() {
         description={`"${archiveTarget?.title ?? ""}" will move to archived history.`}
         confirmLabel="Archive"
         danger
-        onCancel={() => setArchiveTarget(null)}
+        onCancel={() => {
+          setArchiveTarget(null);
+          setArchiveError("");
+        }}
         onConfirm={() => void handleArchive()}
       />
     </PageContainer>
