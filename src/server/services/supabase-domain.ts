@@ -104,6 +104,19 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && uuidRe.test(value);
 }
 
+const MAX_RANGE_DAYS = 366;
+
+export function dateRangeError(startDate: string, endDate: string): string | null {
+  const start = parseIsoDateKey(startDate);
+  const end = parseIsoDateKey(endDate);
+  if (!start) return "Start date must be a valid YYYY-MM-DD date.";
+  if (!end) return "End date must be a valid YYYY-MM-DD date.";
+  if (end < start) return "End date must not be before start date.";
+  if (dateDiffDays(startDate, endDate) > MAX_RANGE_DAYS)
+    return `Date range cannot exceed ${MAX_RANGE_DAYS} days.`;
+  return null;
+}
+
 export function todayKey(date = new Date()) {
   return date.toISOString().slice(0, 10);
 }
@@ -4492,6 +4505,8 @@ export async function handlePerformanceDaily(req: NextRequest) {
     const endDate = normalizedText(url.searchParams.get("endDate"));
     if (!isUuid(membershipId)) return jsonError("A valid membership ID is required.", 400);
     if (!startDate || !endDate) return jsonError("Start date and end date are required.", 400);
+    const rangeError = dateRangeError(startDate, endDate);
+    if (rangeError) return jsonError(rangeError, 400);
 
     const segment = auth.context.isOwner || auth.context.isSuperadmin ? "all" : "employees";
     const { data, error } = await db().rpc("get_member_day_status", {
@@ -4544,6 +4559,8 @@ export async function handlePerformanceCorrection(req: NextRequest) {
     if (!dayStatus) return jsonError("Corrected status is required.", 400);
     if (correctionDate >= todayKey())
       return jsonError("Official corrections are allowed only for past days.", 400);
+    const rangeError = dateRangeError(correctionDate, correctionDate);
+    if (rangeError) return jsonError(rangeError, 400);
 
     const { data: dailyRows, error: dailyError } = await db().rpc("get_member_day_status", {
       p_location_id: auth.context.membership?.location_id,
@@ -4701,6 +4718,8 @@ export async function handlePerformanceIndex(req: NextRequest) {
       url.searchParams.get("start") ??
       todayKey(new Date(Date.now() - 30 * 86400000));
     const endDate = url.searchParams.get("endDate") ?? url.searchParams.get("end") ?? todayKey();
+    const rangeError = dateRangeError(startDate, endDate);
+    if (rangeError) return jsonError(rangeError, 400);
     const page = positivePage(url.searchParams.get("page"), 1);
     const pageSize = positivePage(url.searchParams.get("pageSize"), 20);
     const rankingMetric = (url.searchParams.get("rankingMetric") ?? "performanceIndex") as

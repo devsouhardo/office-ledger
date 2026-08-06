@@ -96,6 +96,7 @@ type DashboardDayMetrics = {
   present: number;
   late: number;
   remote: number;
+  onSite: number;
   onLeave: number;
   absent: number;
   workedUnits: number;
@@ -118,16 +119,17 @@ function metricsFromEodPayload(payload: unknown): DashboardDayMetrics | null {
   const present = numeric(attendance.present_count);
   const late = numeric(attendance.late_count);
   const remote = numeric(attendance.remote_count);
-  const workedUnits = numeric(attendance.worked_units) || present + late + remote;
+  const workedUnits = numeric(attendance.worked_units) || present;
   return {
     expectedUnits: numeric(attendance.expected_work_units),
     present,
     late,
     remote,
+    onSite: Math.max(0, present - late - remote),
     onLeave: numeric(attendance.approved_leave_units),
     absent: numeric(attendance.absent_units),
     workedUnits,
-    checkInCount: present + late + remote,
+    checkInCount: present,
   };
 }
 
@@ -456,7 +458,7 @@ function ManagerDailySummary({
   const [copied, setCopied] = useState(false);
   const reportText = `Daily Summary: ${new Date().toLocaleDateString("en-GB")}
 Office: ${officeName || "Workspace"}
-Attendance: ${presentToday} present, ${lateToday} late, ${remoteToday} remote, ${absentToday} absent
+Attendance: ${presentToday} present (${lateToday} late, ${remoteToday} remote), ${absentToday} absent
 Tasks: ${pendingTasks} pending, ${urgentTasks} urgent, ${blockedTasks} blocked
 Meetings: ${meetingsToday} scheduled today
 Issues: ${openIssues} open`;
@@ -1027,6 +1029,7 @@ export default function DashboardHome() {
     openIssues,
     activeTasks,
     presentTodayCount,
+    onSiteTodayCount,
     lateTodayCount,
     remoteTodayCount,
     leaveTodayCount,
@@ -1052,10 +1055,11 @@ export default function DashboardHome() {
       present: fallbackPresentCount,
       late: fallbackLateCount,
       remote: fallbackRemoteCount,
+      onSite: fallbackPresentCount,
       onLeave: fallbackLeaveCount,
       absent: fallbackAbsentCount,
       workedUnits: fallbackWorkedUnits,
-      checkInCount: attendanceToday.length,
+      checkInCount: fallbackPresentCount + fallbackLateCount + fallbackRemoteCount,
     };
     const teamSize = dayMetrics.expectedUnits;
     const checkInCoverage = teamSize > 0 ? (dayMetrics.checkInCount / teamSize) * 100 : 0;
@@ -1070,6 +1074,7 @@ export default function DashboardHome() {
       activeTasks,
       dayMetrics,
       presentTodayCount: dayMetrics.present,
+      onSiteTodayCount: dayMetrics.onSite,
       lateTodayCount: dayMetrics.late,
       remoteTodayCount: dayMetrics.remote,
       leaveTodayCount: dayMetrics.onLeave,
@@ -1124,7 +1129,7 @@ export default function DashboardHome() {
   // here as on the status badges: present=success, remote=info, late=caution,
   // leave=neutral, absent=danger.
   const operationsMix = [
-    { name: "Present", value: presentTodayCount, fill: "var(--color-success)" },
+    { name: "Present", value: onSiteTodayCount, fill: "var(--color-success)" },
     { name: "Remote", value: remoteTodayCount, fill: "var(--color-info)" },
     { name: "Late", value: lateTodayCount, fill: "var(--color-caution)" },
     { name: "Leave", value: leaveTodayCount, fill: "var(--color-muted-foreground)" },

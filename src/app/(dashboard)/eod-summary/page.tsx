@@ -93,7 +93,7 @@ function buildReportText(date: string, data: EodApiResponse | null, note: string
     "",
     `Expected: ${fmt(att.expected_work_units)}`,
     `Worked:   ${fmt(att.worked_units)}`,
-    `Present: ${fmt(att.present_count)}  Late: ${fmt(att.late_count)}  Remote: ${fmt(att.remote_count)}`,
+    `Present: ${fmt(att.present_count)} (Late: ${fmt(att.late_count)} · Remote: ${fmt(att.remote_count)})`,
     `On leave: ${fmt(att.approved_leave_units)}  Half-day: ${fmt(att.half_day_units)}  Absent: ${fmt(att.absent_units)}`,
     `Missing checkout: ${fmt(att.missing_checkout_count)}  Pending reviews: ${fmt(att.pending_review_count)}`,
     "",
@@ -268,14 +268,14 @@ export default function EODSummaryPage() {
             <MetricStrip
               metrics={[
                 { label: "Expected", value: fmt(att.expected_work_units), tone: "muted" },
-                { label: "Present", value: fmt(att.present_count), tone: "success" },
+                { label: "Present (total)", value: fmt(att.present_count), tone: "success" },
                 {
-                  label: "Late",
+                  label: "of which Late",
                   value: fmt(att.late_count),
                   tone: numeric(att.late_count) > 0 ? "warning" : "muted",
                 },
                 {
-                  label: "Remote",
+                  label: "of which Remote",
                   value: fmt(att.remote_count),
                   tone: numeric(att.remote_count) > 0 ? "info" : "muted",
                 },

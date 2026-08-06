@@ -23,11 +23,13 @@ function createMockAdmin(seed: {
   organizations: AnyRecord[];
   subscriptions?: AnyRecord[];
   plans?: AnyRecord[];
+  onSubscriptionRead?: () => void;
 }) {
   const organizationsStore = new Map(seed.organizations.map((o) => [o.id, { ...o }]));
   const subscriptionsStore = new Map((seed.subscriptions ?? []).map((s) => [s.id, { ...s }]));
   const plansStore = new Map((seed.plans ?? [PLAN]).map((p) => [p.id, { ...p }]));
   let organizationUpdateCount = 0;
+  let subscriptionUpdateAttemptCount = 0;
 
   function organizationsQuery() {
     const state: { filters: Array<(row: AnyRecord) => boolean>; updatePatch?: AnyRecord } = {
@@ -65,6 +67,7 @@ function createMockAdmin(seed: {
       wantSingle: boolean;
       upsertPayload?: AnyRecord;
       onConflict?: string;
+      updatePayload?: AnyRecord;
     } = { filters: [], wantSingle: false };
     const builder: any = {
       select() {
@@ -72,6 +75,10 @@ function createMockAdmin(seed: {
       },
       eq(col: string, val: unknown) {
         state.filters.push((row) => row[col] === val);
+        return builder;
+      },
+      is(col: string, val: unknown) {
+        state.filters.push((row) => (row[col] ?? null) === val);
         return builder;
       },
       maybeSingle() {
@@ -85,6 +92,11 @@ function createMockAdmin(seed: {
       upsert(payload: AnyRecord, opts?: { onConflict?: string }) {
         state.upsertPayload = payload;
         state.onConflict = opts?.onConflict ?? "id";
+        return builder;
+      },
+      update(payload: AnyRecord) {
+        state.updatePayload = payload;
+        subscriptionUpdateAttemptCount += 1;
         return builder;
       },
       // biome-ignore lint/suspicious/noThenProperty: mocks Supabase PostgrestBuilder, which is intentionally thenable
@@ -104,6 +116,18 @@ function createMockAdmin(seed: {
           resolve({ data: { ...row }, error: null });
           return;
         }
+        if (state.updatePayload) {
+          const matches = [...subscriptionsStore.values()].filter((row) =>
+            state.filters.every((f) => f(row)),
+          );
+          for (const row of matches) Object.assign(row, state.updatePayload);
+          const resultRows = matches.map((r) => ({ ...r }));
+          resolve({
+            data: state.wantSingle ? (resultRows[0] ?? null) : resultRows,
+            error: null,
+          });
+          return;
+        }
         const rows = [...subscriptionsStore.values()].filter((row) =>
           state.filters.every((f) => f(row)),
         );
@@ -114,6 +138,7 @@ function createMockAdmin(seed: {
           data: state.wantSingle ? (rows[0] ? { ...rows[0] } : null) : rows.map((r) => ({ ...r })),
           error: null,
         });
+        seed.onSubscriptionRead?.();
       },
     };
     return builder;
@@ -151,6 +176,7 @@ function createMockAdmin(seed: {
     organizationsStore,
     subscriptionsStore,
     getOrganizationUpdateCount: () => organizationUpdateCount,
+    getSubscriptionUpdateAttemptCount: () => subscriptionUpdateAttemptCount,
   };
 }
 
@@ -324,4 +350,94 @@ test("activateSubscription does not touch a deleted organization row", async () 
     "deleted",
     "a deleted org must not be reactivated by a payment",
   );
+});
+
+test("Issue #137: a concurrent activation that wins the race forces a retry from the FRESH period end", async () => {
+  const organization = {
+    id: "org-race",
+    platform_status: "active",
+    suspended_at: null,
+    suspended_by_user_id: null,
+    suspension_reason: null,
+  };
+  const staleSubscription = {
+    id: "sub-race",
+    organization_id: "org-race",
+    plan_id: PLAN.id,
+    status: "active",
+    current_period_start: "2027-06-01T00:00:00.000Z",
+    current_period_end: "2027-07-01T00:00:00.000Z",
+    latest_transaction_id: "txn-old",
+  };
+  let firstRead = true;
+  const { admin, subscriptionsStore, getSubscriptionUpdateAttemptCount } = createMockAdmin({
+    organizations: [organization],
+    subscriptions: [staleSubscription],
+    onSubscriptionRead: () => {
+      if (!firstRead) return;
+      firstRead = false;
+      // Simulate a concurrent activateSubscription call winning the race between our
+      // read and our write: by the time we try to write, it already advanced the row
+      // to a LATER period end.
+      const row = subscriptionsStore.get("sub-race")!;
+      row.current_period_start = "2027-07-01T00:00:00.000Z";
+      row.current_period_end = "2027-08-01T00:00:00.000Z";
+      row.latest_transaction_id = "txn-concurrent-winner";
+    },
+  });
+
+  const transaction = { id: "txn-race", organization_id: "org-race", plan_id: PLAN.id };
+  const result = await activateSubscription(transaction, PLAN, admin);
+
+  assert.equal(
+    getSubscriptionUpdateAttemptCount(),
+    2,
+    "the first conditional update must lose the race before a second attempt succeeds",
+  );
+  assert.equal(
+    result.subscription.current_period_end,
+    "2027-09-01T00:00:00.000Z",
+    "the final write must extend one period past the FRESH period end, not the stale one first read",
+  );
+});
+
+test("Issue #136: re-activating the SAME transaction is idempotent and never grants a second period", async () => {
+  const organization = {
+    id: "org-idem",
+    platform_status: "active",
+    suspended_at: null,
+    suspended_by_user_id: null,
+    suspension_reason: null,
+  };
+  // The subscription already records this exact transaction: a prior callback (or the
+  // #136 reconcile path) activated it. A concurrent reconcile for the same tran_id must
+  // not extend the period again — one payment buys exactly one period.
+  const activatedSubscription = {
+    id: "sub-idem",
+    organization_id: "org-idem",
+    plan_id: PLAN.id,
+    status: "active",
+    current_period_start: "2027-06-01T00:00:00.000Z",
+    current_period_end: "2027-07-01T00:00:00.000Z",
+    latest_transaction_id: "txn-paid",
+  };
+  const { admin, subscriptionsStore, getSubscriptionUpdateAttemptCount } = createMockAdmin({
+    organizations: [organization],
+    subscriptions: [activatedSubscription],
+  });
+
+  const transaction = { id: "txn-paid", organization_id: "org-idem", plan_id: PLAN.id };
+  const result = await activateSubscription(transaction, PLAN, admin);
+
+  assert.equal(
+    getSubscriptionUpdateAttemptCount(),
+    0,
+    "an already-activated transaction must not write the subscription again",
+  );
+  assert.equal(
+    result.subscription.current_period_end,
+    "2027-07-01T00:00:00.000Z",
+    "the period must be unchanged — a second activation of one payment would double the grant",
+  );
+  assert.equal(subscriptionsStore.get("sub-idem")!.current_period_end, "2027-07-01T00:00:00.000Z");
 });

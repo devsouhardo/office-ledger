@@ -451,37 +451,89 @@ export async function activateSubscription(
   admin: BillingAdminClient = db(),
 ) {
   const now = new Date();
-  const currentSubscription = await getOrganizationSubscription(transaction.organization_id, admin);
-  const currentPlan = await planForSubscription(currentSubscription, admin);
-  const currentAccess = subscriptionAccess(currentSubscription, now, currentPlan);
-  const currentPeriodEndTime = currentSubscription?.current_period_end
-    ? new Date(currentSubscription.current_period_end).getTime()
-    : NaN;
-  const startsAt =
-    currentAccess.isActive &&
-    Number.isFinite(currentPeriodEndTime) &&
-    currentPeriodEndTime > now.getTime()
-      ? new Date(currentPeriodEndTime)
-      : now;
-  const periodEnd = periodEndFor(plan, startsAt);
+  let currentSubscription = await getOrganizationSubscription(transaction.organization_id, admin);
+  let wasCancelled = currentSubscription?.status === "cancelled";
 
-  const payload = {
-    organization_id: transaction.organization_id,
-    plan_id: plan.id,
-    status: "active",
-    current_period_start: startsAt.toISOString(),
-    current_period_end: periodEnd.toISOString(),
-    latest_transaction_id: transaction.id,
-    updated_at: now.toISOString(),
-  };
+  // Issue #137: two payment callbacks landing at once both read the same subscription row
+  // and both blind-upserted the identical computed period, doubling the charge while granting
+  // only one period. Guard the write with the row's own current_period_end so a concurrent
+  // winner is detected (zero rows matched) instead of silently overwritten, and retry from a
+  // fresh read rather than either losing the race silently or looping forever.
+  const MAX_ACTIVATION_ATTEMPTS = 3;
+  let subscription: AnyRecord | null = null;
+  for (let attempt = 1; attempt <= MAX_ACTIVATION_ATTEMPTS; attempt++) {
+    // Idempotent per transaction: one payment buys one period. The #136 reconcile path can
+    // run concurrently with the callback that is still activating this same tran_id, so
+    // without this guard the two would each extend the period — one payment, two months.
+    if (currentSubscription?.latest_transaction_id === transaction.id) {
+      subscription = currentSubscription;
+      break;
+    }
 
-  const { data: subscription, error } = await admin
-    .from("organization_subscriptions")
-    .upsert(payload, { onConflict: "organization_id" })
-    .select("*")
-    .single();
+    const currentPlan = await planForSubscription(currentSubscription, admin);
+    const currentAccess = subscriptionAccess(currentSubscription, now, currentPlan);
+    const currentPeriodEndTime = currentSubscription?.current_period_end
+      ? new Date(currentSubscription.current_period_end).getTime()
+      : NaN;
+    const startsAt =
+      currentAccess.isActive &&
+      Number.isFinite(currentPeriodEndTime) &&
+      currentPeriodEndTime > now.getTime()
+        ? new Date(currentPeriodEndTime)
+        : now;
+    const periodEnd = periodEndFor(plan, startsAt);
 
-  if (error) throw new Error(error.message);
+    const payload = {
+      organization_id: transaction.organization_id,
+      plan_id: plan.id,
+      status: "active",
+      current_period_start: startsAt.toISOString(),
+      current_period_end: periodEnd.toISOString(),
+      latest_transaction_id: transaction.id,
+      updated_at: now.toISOString(),
+    };
+
+    if (!currentSubscription) {
+      const { data, error } = await admin
+        .from("organization_subscriptions")
+        .upsert(payload, { onConflict: "organization_id" })
+        .select("*")
+        .single();
+      if (error) {
+        if (error.code !== "23505") throw new Error(error.message);
+        // Another activation created the row between our read and this upsert; fall
+        // into the retry loop instead of clobbering it with a blind write.
+        currentSubscription = await getOrganizationSubscription(transaction.organization_id, admin);
+        wasCancelled = currentSubscription?.status === "cancelled";
+        continue;
+      }
+      subscription = data;
+      break;
+    }
+
+    let update = admin
+      .from("organization_subscriptions")
+      .update(payload)
+      .eq("organization_id", transaction.organization_id);
+    update = currentSubscription.current_period_end
+      ? update.eq("current_period_end", currentSubscription.current_period_end)
+      : update.is("current_period_end", null);
+    const { data, error } = await update.select("*").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (data) {
+      subscription = data;
+      break;
+    }
+
+    // Zero rows matched: another activation won the race and moved the row since we
+    // read it. Re-read fresh and recompute the period from that row, not the stale one.
+    currentSubscription = await getOrganizationSubscription(transaction.organization_id, admin);
+    wasCancelled = currentSubscription?.status === "cancelled";
+  }
+
+  if (!subscription) {
+    throw new Error("activateSubscription: exhausted retries racing a concurrent activation.");
+  }
 
   // Fix 5.2 (issue #138): a billing suspension must not survive a successful payment.
   // isOrganizationBillingActive short-circuits on platform_status === "suspended" before ever
@@ -507,8 +559,37 @@ export async function activateSubscription(
 
   return {
     subscription,
-    wasCancelled: currentSubscription?.status === "cancelled",
+    wasCancelled,
   };
+}
+
+async function reconcileActivationForValidatedTransaction(transaction: AnyRecord) {
+  // Issue #136: a prior callback already flipped this transaction to valid/validated, but
+  // activateSubscription can have thrown right after that CAS committed (DB timeout, 503,
+  // upsert error) — money captured, no subscription row, requireActiveContext 402s the org
+  // forever because the retry used to dead-end here. Reconcile instead of treating "already
+  // valid" as proof activation happened.
+  const subscription = await getOrganizationSubscription(transaction.organization_id);
+  if (subscription?.latest_transaction_id === transaction.id) {
+    return { ok: true as const, transaction };
+  }
+
+  const { data: plan, error: planError } = await db()
+    .from("billing_plans")
+    .select("*")
+    .eq("id", transaction.plan_id)
+    .maybeSingle();
+  if (planError) throw new Error(planError.message);
+  if (!plan) return { ok: false as const, error: "Payment plan was not found.", status: 404 };
+
+  await activateSubscription(transaction, plan);
+  await logPaymentEvent({
+    organizationId: transaction.organization_id,
+    transactionId: transaction.id,
+    eventType: "subscription.activation_reconciled",
+    payload: { planId: plan.id },
+  });
+  return { ok: true as const, transaction };
 }
 
 async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | "ipn") {
@@ -554,9 +635,9 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
 
   if (transaction.status === "valid" || transaction.status === "validated") {
     // Already finalized by a prior callback (SSLCommerz delivers success + IPN for
-    // the same tran_id). The finalizing call sends the receipt exactly once, so do
-    // not resend here — that only produced duplicate receipts.
-    return { ok: true as const, transaction };
+    // the same tran_id). Issue #136: that doesn't prove activation succeeded, so
+    // reconcile rather than dead-ending — the receipt still sends exactly once.
+    return await reconcileActivationForValidatedTransaction(transaction);
   }
 
   const validation = await validateWithSslcommerz(valId);
@@ -646,13 +727,15 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     // Atomic compare-and-set: only the first callback to reach here flips the
     // status out of a non-finalized state. A concurrent success + IPN pair for the
     // same tran_id can both validate, but only one wins this update — the loser
-    // matches zero rows and must NOT activate again (prevents double billing).
+    // matches zero rows and must NOT activate again (prevents double billing). Issue
+    // #136: the loser still needs to reconcile, since the winner's own activation
+    // may itself have thrown.
     .in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"])
     .select("*")
     .maybeSingle();
 
   if (updateError) throw new Error(updateError.message);
-  if (!updated) return { ok: true as const, transaction };
+  if (!updated) return await reconcileActivationForValidatedTransaction(transaction);
   const activation = await activateSubscription(updated, plan);
   await logPaymentEvent({
     organizationId: transaction.organization_id,

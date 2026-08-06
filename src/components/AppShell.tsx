@@ -520,13 +520,14 @@ export default function AppShell({
       try {
         const response = await fetch("/api/billing/access", { cache: "no-store" });
         const data = await response.json().catch(() => null);
-        if (!cancelled)
-          setBillingAccess(
-            response.ok ? data : { status: "inactive", isActive: false, canManageBilling: isOwner },
-          );
+        // #89: only a real verdict (ok, or a 402 body carrying isActive) may set billingAccess.
+        // A transient failure (network drop, 500, 401 mid-rotation) must leave it null so
+        // billingLocked stays false instead of hard-locking a paid workspace with no retry.
+        if (!cancelled && (response.ok || typeof data?.isActive === "boolean")) {
+          setBillingAccess(data);
+        }
       } catch {
-        if (!cancelled)
-          setBillingAccess({ status: "inactive", isActive: false, canManageBilling: isOwner });
+        /* leave billingAccess as-is (null) — see #89 */
       } finally {
         if (!cancelled) setBillingAccessLoading(false);
       }
