@@ -182,7 +182,12 @@ export function ipToSingleHostCidr(ip: string) {
  * rather than falling back to a forgeable entry.
  */
 function trustedClientIp(req: NextRequest): { ip: string | null; source: string | null } {
-  const vercel = req.headers.get("x-vercel-forwarded-for");
+  // Only Vercel's own edge is allowed to vouch for this header, and only when
+  // we are actually running there (Vercel sets VERCEL=1 in every deployment).
+  // Production is self-hosted behind Traefik, which does NOT strip inbound
+  // x-vercel-forwarded-for — trusting it unconditionally let any client name
+  // its own IP and walk through the office-network check-in gate.
+  const vercel = process.env.VERCEL ? req.headers.get("x-vercel-forwarded-for") : null;
   if (vercel) {
     const chain = headerIps("x-vercel-forwarded-for", vercel);
     return { ip: chain[0] ?? null, source: "x-vercel-forwarded-for" };
