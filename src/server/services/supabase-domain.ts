@@ -13,7 +13,6 @@ import {
 } from "@/server/services/office-network";
 import { hitRateLimit } from "@/server/services/rate-limit";
 import { maskIp, resolveRequestIp } from "@/server/services/request-ip";
-import { validateAuthenticatedMutation } from "@/server/services/request-security";
 import { clearUserRecordsCache, loadUserRecords } from "@/server/services/user-records";
 
 export type AnyRecord = Record<string, any>;
@@ -1928,16 +1927,6 @@ export function attendanceReviewTransition(
 }
 
 export async function handleAttendance(req: NextRequest) {
-  // Check-in decides who is marked present, and the SSR auth cookie is not
-  // httpOnly — so the mutation paths get the same transport gate that already
-  // protects /api/auth/sync-session. Bearer-authenticated requests (the mobile
-  // app) pass through: CSRF needs ambient cookie authority, which a bearer
-  // does not have. See validateAuthenticatedMutation.
-  if (req.method !== "GET") {
-    const security = validateAuthenticatedMutation(req);
-    if (!security.ok) return jsonError(security.error, security.status);
-  }
-
   const auth = await requireActiveContext();
   if (!auth.ok) return auth.response;
 

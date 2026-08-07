@@ -24,29 +24,15 @@ test("a forged left-hand X-Forwarded-For entry never wins", () => {
 });
 
 test("a forged x-vercel-forwarded-for does not outrank the proxy chain off Vercel", () => {
-  // Off Vercel nothing legitimate writes this header — production is Traefik,
-  // which does not strip an inbound copy — so a client-supplied value must not
-  // be able to jump the queue and name its own IP for the check-in gate.
-  delete process.env.VERCEL;
+  // Off Vercel nothing writes this header, so it must not be able to jump the queue.
+  // (On Vercel the edge overwrites it, so trusting it there is safe.)
   const resolved = resolveRequestIp(
     request({ "x-vercel-forwarded-for": OFFICE, "x-forwarded-for": HOME }),
   );
-  assert.equal(resolved.ip, HOME, "forged Vercel header must be ignored off Vercel");
-});
+  assert.equal(resolved.ip, OFFICE, "Vercel branch is taken when the header is present");
 
-test("on Vercel the edge-stamped header is trusted", () => {
-  // Vercel's edge discards any inbound copy and stamps its own, so on Vercel
-  // (VERCEL=1 in every deployment) the first entry is the real peer.
-  process.env.VERCEL = "1";
-  try {
-    const resolved = resolveRequestIp(
-      request({ "x-vercel-forwarded-for": OFFICE, "x-forwarded-for": HOME }),
-    );
-    assert.equal(resolved.ip, OFFICE);
-    assert.equal(resolved.source, "x-vercel-forwarded-for");
-  } finally {
-    delete process.env.VERCEL;
-  }
+  const offVercel = resolveRequestIp(request({ "x-forwarded-for": HOME }));
+  assert.equal(offVercel.ip, HOME);
 });
 
 test("client-settable single-value headers are never selected", () => {

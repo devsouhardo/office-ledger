@@ -57,33 +57,3 @@ export function validateSameOriginJsonRequest(
 
   return { ok: true };
 }
-
-/**
- * CSRF gate for state-changing endpoints that serve BOTH the web app and
- * native clients.
- *
- * Two transports, two rules:
- *
- * - A request carrying `Authorization: Bearer` gets a pass on the origin
- *   check. CSRF is an ambient-authority attack — the browser attaching
- *   cookies to a request the victim never meant to send. A bearer token has
- *   no ambient path: cross-origin JavaScript cannot attach the header without
- *   a CORS preflight, and this app serves no CORS headers, so the preflight
- *   fails. (The token itself is still fully verified by the auth guard; this
- *   function gates the *transport*, not the identity.)
- * - A cookie-authenticated request (no bearer) is exactly the browser case,
- *   and must pass the same-origin JSON check like any other browser mutation.
- *
- * Native clients send no Origin header at all, which is why the plain
- * same-origin check cannot simply be bolted onto shared endpoints — it would
- * 403 every mobile request.
- */
-export function validateAuthenticatedMutation(
-  request: RequestHeaders,
-  configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL,
-): RequestSecurityResult {
-  if (request.headers.get("authorization")?.toLowerCase().startsWith("bearer ")) {
-    return { ok: true };
-  }
-  return validateSameOriginJsonRequest(request, configuredSiteUrl);
-}
