@@ -1,4 +1,4 @@
-import { getVerifiedAuthUser } from "@/lib/supabase/auth-user";
+import { getBearerToken, getVerifiedAuthUser } from "@/lib/supabase/auth-user";
 import type { Database } from "@/lib/supabase/database.types";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { loadUserRecords } from "@/server/services/user-records";
@@ -45,7 +45,8 @@ export async function getCurrentAppContext(
   options: { includePending?: boolean } = {},
 ): Promise<AppContextResult> {
   const supabase = (await createSupabaseServerClient()) as any;
-  const user = await getVerifiedAuthUser(supabase);
+  // Bearer fallback for native clients — see requireContext for the rationale.
+  const user = await getVerifiedAuthUser(supabase, await getBearerToken());
 
   if (!user) {
     return { ok: false, status: 401, error: "Please sign in to continue." };

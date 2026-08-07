@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { getVerifiedAuthUser } from "@/lib/supabase/auth-user";
+import { getBearerToken, getVerifiedAuthUser } from "@/lib/supabase/auth-user";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { AppSession } from "@/lib/use-app-session";
 import { isOrganizationBillingActive } from "@/server/services/billing";
@@ -286,7 +286,10 @@ export async function requireContext(
 ): Promise<any> {
   try {
     const supabase = await createSupabaseServerClient();
-    const user = await getVerifiedAuthUser(supabase);
+    // The bearer fallback is what lets the mobile app authenticate — it has no
+    // cookie jar. Every user-auth route funnels through here, so this one line
+    // covers the whole API surface.
+    const user = await getVerifiedAuthUser(supabase, await getBearerToken());
 
     if (!user) return { ok: false, response: jsonError("Please sign in to continue.", 401) };
 
