@@ -53,6 +53,43 @@ merged to `canary` on 2026-08-10 but not in a release yet. Once it ships, the Do
 entries become `${{vault.<provider>.<SECRET_NAME>}}` refs and Doppler becomes the only source
 of truth.
 
+### Changing or adding a secret
+
+Edit it in Doppler, never in your local `.env.local`. A local file is yours alone, so
+a change there reaches nobody else and silently drifts from what everyone else runs.
+
+Either place works and both write to the same config:
+
+```bash
+doppler open dashboard          # browser, easiest for a quick edit
+doppler secrets set SOME_KEY 'value'
+doppler secrets get SOME_KEY --plain
+doppler secrets delete SOME_KEY
+```
+
+For a value containing newlines, pipe it in rather than quoting it:
+
+```bash
+printf 'line one\nline two\n' | doppler secrets set SOME_KEY
+```
+
+After changing an existing secret:
+
+1. Restart your dev server. `doppler run` reads secrets once when the process starts,
+   so a running server keeps the old value.
+2. Tell anyone else running the app to restart theirs. There is nothing to pull, no
+   file changed in git.
+3. Update production separately, see step 3 below.
+
+Adding a brand new variable needs three more things, and skipping any of them breaks
+somebody:
+
+1. `.env.example` — add the key with an empty value, so the no-Doppler path stays usable.
+2. `src/instrumentation.ts` — add it to `required` if the app cannot run without it.
+   That list is what makes a bad production deploy fail at boot instead of at 3am.
+3. Dokploy — add it to the app's environment and redeploy. Production does not read
+   Doppler yet, so a secret that exists only in Doppler is missing in production.
+
 ### Without Doppler
 
 Copy `.env.example` to `.env.local` and fill in the values. Next.js loads `.env.local`
