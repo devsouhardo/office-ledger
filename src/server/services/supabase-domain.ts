@@ -905,43 +905,50 @@ export async function handleRegisterRequestOtp(req: Request) {
 
     const admin = db();
     const now = new Date();
-    const resendAfter = new Date(now.getTime() - SIGNUP_OTP_RESEND_SECONDS * 1000).toISOString();
-    const { data: recentOtp, error: recentError } = await admin
-      .from("email_otps")
-      .select("id,created_at")
-      .eq("email", payload.email)
-      .eq("purpose", "signup")
-      .is("consumed_at", null)
-      .gte("created_at", resendAfter)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (recentError) throw new Error(recentError.message);
-    if (recentOtp) return registrationOtpResponse();
-
-    await admin
-      .from("email_otps")
-      .update({ consumed_at: now.toISOString(), updated_at: now.toISOString() })
-      .eq("email", payload.email)
-      .eq("purpose", "signup")
-      .is("consumed_at", null);
-
     const code = generateSignupOtp();
     const expiresAt = new Date(
       now.getTime() + SIGNUP_OTP_EXPIRES_MINUTES * 60 * 1000,
     ).toISOString();
-    const { data: otp, error: otpError } = await admin
-      .from("email_otps")
-      .insert({
-        email: payload.email,
-        purpose: "signup",
-        otp_hash: signupOtpHash(payload.email, code),
-        expires_at: expiresAt,
-        metadata: { fullName: payload.fullName, phone: payload.phone },
-      })
-      .select("*")
-      .single();
+    const otpRecord = {
+      email: payload.email,
+      purpose: "signup",
+      otp_hash: signupOtpHash(payload.email, code),
+      expires_at: expiresAt,
+      metadata: { fullName: payload.fullName, phone: payload.phone },
+    };
+    const insertOtp = () => admin.from("email_otps").insert(otpRecord).select("*").single();
+
+    let { data: otp, error: otpError } = await insertOtp();
+    if (otpError?.code === "23505") {
+      const { data: recentOtp, error: recentError } = await admin
+        .from("email_otps")
+        .select("id,created_at")
+        .eq("email", payload.email)
+        .eq("purpose", "signup")
+        .is("consumed_at", null)
+        .maybeSingle();
+
+      if (recentError) throw new Error(recentError.message);
+      if (!recentOtp) return registrationOtpResponse();
+
+      const resendAfter = now.getTime() - SIGNUP_OTP_RESEND_SECONDS * 1000;
+      if (new Date(recentOtp.created_at).getTime() >= resendAfter) return registrationOtpResponse();
+
+      const consumedAt = new Date().toISOString();
+      const { data: consumedOtp, error: consumeError } = await admin
+        .from("email_otps")
+        .update({ consumed_at: consumedAt, updated_at: consumedAt })
+        .eq("id", recentOtp.id)
+        .is("consumed_at", null)
+        .select("id")
+        .maybeSingle();
+
+      if (consumeError) throw new Error(consumeError.message);
+      if (!consumedOtp) return registrationOtpResponse();
+
+      ({ data: otp, error: otpError } = await insertOtp());
+      if (otpError?.code === "23505") return registrationOtpResponse();
+    }
 
     if (otpError) throw new Error(otpError.message);
 
@@ -997,24 +1004,23 @@ export async function handleRegisterVerify(req: Request) {
 
     if (otpError) throw new Error(otpError.message);
     if (!otp) return jsonError("Verification code expired. Request a new code.", 400);
-    if (Number(otp.attempts ?? 0) >= Number(otp.max_attempts ?? 5))
-      return jsonError("Too many verification attempts. Request a new code.", 429);
+
+    const { data: claimedOtps, error: claimError } = await admin.rpc("claim_email_otp_attempt", {
+      p_otp_id: otp.id,
+    });
+    if (claimError) throw new Error(claimError.message);
+    const claimedOtp = claimedOtps?.[0];
+    if (!claimedOtp) return jsonError("Too many verification attempts. Request a new code.", 429);
 
     const expectedHash = signupOtpHash(payload.email, code);
-    const isValidCode = codesMatch(expectedHash, otp.otp_hash);
-    if (!isValidCode) {
-      await admin
-        .from("email_otps")
-        .update({ attempts: Number(otp.attempts ?? 0) + 1, updated_at: new Date().toISOString() })
-        .eq("id", otp.id);
-      return jsonError("Invalid verification code.", 400);
-    }
+    const isValidCode = codesMatch(expectedHash, claimedOtp.otp_hash);
+    if (!isValidCode) return jsonError("Invalid verification code.", 400);
 
     const consumedAt = new Date().toISOString();
     await admin
       .from("email_otps")
       .update({ consumed_at: consumedAt, updated_at: consumedAt })
-      .eq("id", otp.id);
+      .eq("id", claimedOtp.id);
 
     const { data, error } = await admin.auth.admin.createUser({
       email: payload.email,

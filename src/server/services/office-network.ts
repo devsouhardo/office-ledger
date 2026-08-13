@@ -475,13 +475,6 @@ export async function createOfficeNetwork(
   );
 }
 
-async function preventLastActiveNetworkRemoval(context: DomainContext, network: AnyRecord) {
-  if (!officeNetworkProtectionEnabled(context) || network.status !== "active") return null;
-  const activeCount = await countActiveOfficeNetworks(context);
-  if (activeCount > 1) return null;
-  return "You cannot remove the last active office network while protection is enabled. Add another network first or turn protection off.";
-}
-
 export async function updateOfficeNetwork(
   context: DomainContext,
   req: NextRequest,
@@ -512,8 +505,6 @@ export async function updateOfficeNetwork(
   if (body.note !== undefined) patch.note = normalizedText(body.note) || null;
 
   if (action === "disable") {
-    const lastNetworkError = await preventLastActiveNetworkRemoval(context, existing);
-    if (lastNetworkError) return jsonError(lastNetworkError, 409, "LAST_ACTIVE_NETWORK_REQUIRED");
     patch.status = "disabled";
   }
   if (action === "enable") patch.status = "active";
@@ -543,16 +534,42 @@ export async function updateOfficeNetwork(
   if (Object.keys(patch).length === 1)
     return jsonError("No office network changes were provided.", 400);
 
-  const { data, error } = await db()
-    .from("location_allowed_networks")
-    .update(patch)
-    .eq("id", existing.id)
-    .select("*")
-    .single();
+  let data: AnyRecord | null = null;
+  let error: AnyRecord | null = null;
+  if (action === "disable") {
+    const result = await db().rpc("update_office_network_with_active_guard", {
+      p_location_id: locId,
+      p_network_id: existing.id,
+      p_new_status: "disabled",
+      p_patch: patch,
+    });
+    error = result.error;
+    const guardedResult = result.data as AnyRecord | null;
+    if (guardedResult?.reason === "last_active_network_required") {
+      return jsonError(
+        "You cannot remove the last active office network while protection is enabled. Add another network first or turn protection off.",
+        409,
+        "LAST_ACTIVE_NETWORK_REQUIRED",
+      );
+    }
+    if (guardedResult?.reason === "network_not_found")
+      return jsonError("Office network not found.", 404);
+    data = guardedResult?.network ?? null;
+  } else {
+    const result = await db()
+      .from("location_allowed_networks")
+      .update(patch)
+      .eq("id", existing.id)
+      .select("*")
+      .single();
+    data = result.data;
+    error = result.error;
+  }
   if (error) {
     if (error.code === "23505") return jsonError("This office network already exists.", 409);
     throw new Error(error.message);
   }
+  if (!data) throw new Error("Office network update returned no row.");
 
   const auditAction =
     action === "disable"
@@ -593,17 +610,25 @@ export async function deleteOfficeNetwork(context: DomainContext, networkId: str
   if (existingError) throw new Error(existingError.message);
   if (!existing) return jsonError("Office network not found.", 404);
 
-  const lastNetworkError = await preventLastActiveNetworkRemoval(context, existing);
-  if (lastNetworkError) return jsonError(lastNetworkError, 409, "LAST_ACTIVE_NETWORK_REQUIRED");
-
-  const { data, error } = await db()
-    .from("location_allowed_networks")
-    .update({ status: "deleted", updated_at: new Date().toISOString() })
-    .eq("id", existing.id)
-    .select("*")
-    .single();
+  const { data: guardedResult, error } = await db().rpc("update_office_network_with_active_guard", {
+    p_location_id: locId,
+    p_network_id: existing.id,
+    p_new_status: "deleted",
+    p_patch: { updated_at: new Date().toISOString() },
+  });
 
   if (error) throw new Error(error.message);
+  if (guardedResult?.reason === "last_active_network_required") {
+    return jsonError(
+      "You cannot remove the last active office network while protection is enabled. Add another network first or turn protection off.",
+      409,
+      "LAST_ACTIVE_NETWORK_REQUIRED",
+    );
+  }
+  if (guardedResult?.reason === "network_not_found")
+    return jsonError("Office network not found.", 404);
+  const data = guardedResult?.network;
+  if (!data) throw new Error("Office network deletion returned no row.");
   await audit(context, {
     action: "office_network.deleted",
     targetType: "location_allowed_network",
@@ -627,31 +652,41 @@ export async function updateOfficeNetworkPolicy(context: DomainContext, body: An
 
   const before = { office_network_checkin_enabled: officeNetworkProtectionEnabled(context) };
 
+  let data: AnyRecord | null = null;
+  let error: AnyRecord | null = null;
   if (enabled) {
-    const activeCount = await countActiveOfficeNetworks(context);
-    if (activeCount < 1) {
+    const result = await db().rpc("enable_office_network_policy_with_active_guard", {
+      p_location_id: locId,
+    });
+    error = result.error;
+    const guardedResult = result.data as AnyRecord | null;
+    if (guardedResult?.reason === "approved_network_required") {
       return jsonError(
         "Add at least one approved office network before turning on protection.",
         409,
         "APPROVED_NETWORK_REQUIRED",
       );
     }
+    data = guardedResult?.location ?? null;
   } else if (body.confirmed !== true) {
     return jsonError(
       "Confirm that office check-in will be allowed from any internet connection before turning protection off.",
       400,
       "CONFIRMATION_REQUIRED",
     );
+  } else {
+    const result = await db()
+      .from("locations")
+      .update({ office_network_checkin_enabled: false })
+      .eq("id", locId)
+      .select("*")
+      .single();
+    data = result.data;
+    error = result.error;
   }
 
-  const { data, error } = await db()
-    .from("locations")
-    .update({ office_network_checkin_enabled: enabled })
-    .eq("id", locId)
-    .select("*")
-    .single();
-
   if (error) throw new Error(error.message);
+  if (!data) throw new Error("Office network policy update returned no row.");
   // Every other route reads this flag off the cached auth context.
   clearUserRecordsCache();
 
