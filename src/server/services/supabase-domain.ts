@@ -550,31 +550,30 @@ export function serializeLocation(
 
 export async function getAppUsersById(ids: string[]): Promise<Map<string, AnyRecord>> {
   const unique = Array.from(new Set(ids.filter(Boolean)));
-  if (unique.length === 0) return new Map<string, AnyRecord>();
-
-  const { data, error } = await db().from("app_users").select("*").in("id", unique);
-
-  if (error) throw new Error(error.message);
-  return new Map((data ?? []).map((user: AnyRecord) => [user.id, user]));
+  const out = new Map<string, AnyRecord>();
+  // getMembershipsForLocation can hand this an entire location roster now, chunk
+  // so the .in(...) list can't blow up the request URL.
+  for (let i = 0; i < unique.length; i += 200) {
+    const { data, error } = await db()
+      .from("app_users")
+      .select("*")
+      .in("id", unique.slice(i, i + 200));
+    if (error) throw new Error(error.message);
+    for (const user of (data ?? []) as AnyRecord[]) out.set(user.id, user);
+  }
+  return out;
 }
 
 export async function getMembershipsForLocation(
   locationId: string | null | undefined,
   statuses = ["active"],
 ): Promise<AnyRecord[]> {
-  if (!locationId) return [];
-
-  const { data, error } = await db()
-    .from("memberships")
-    .select("*, app_users(*)")
-    .eq("location_id", locationId)
-    .in("status", statuses)
-    .order("created_at", { ascending: true });
-
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as AnyRecord[]).map(
-    (m: AnyRecord) => serializeMembership(m, m.app_users) as AnyRecord,
-  );
+  // Joined in code, not embedded: memberships and app_users hold foreign keys to
+  // each other, so PostgREST can't resolve app_users(*) and 500s. Same shape as
+  // handleManagers below.
+  const rows = (await getRawMembershipsForLocation(locationId, statuses)) as AnyRecord[];
+  const users = await getAppUsersById(rows.map((m: AnyRecord) => m.user_id));
+  return rows.map((m: AnyRecord) => serializeMembership(m, users.get(m.user_id)) as AnyRecord);
 }
 
 async function getRawMembershipsForLocation(
