@@ -22,7 +22,41 @@ It is aligned to the real database schema that already exists in your Supabase p
 
 ## Environment variables
 
-Copy `.env.example` to `.env.local` and fill the Supabase values:
+Secrets live in Doppler, project `office-ledger`. `doppler.yaml` in the repo root pins the
+project and config, so `doppler setup` needs no arguments and no prompts.
+
+Install the CLI first if you do not have it ([docs](https://docs.doppler.com/docs/install-cli)),
+then:
+
+```bash
+doppler login
+doppler setup
+```
+
+That scopes this directory to `office-ledger` / `dev`. Confirm it worked:
+
+```bash
+doppler secrets --only-names
+```
+
+The Doppler project has three configs. `dev` is the one this repo is pinned to.
+
+| Config | Use |
+| --- | --- |
+| `dev` | local development |
+| `stg` | staging |
+| `prd` | production |
+
+Production currently reads its own copy of these values from Dokploy, not from Doppler.
+Dokploy gained native Doppler support in [PR #5037](https://github.com/Dokploy/dokploy/pull/5037),
+merged to `canary` on 2026-08-10 but not in a release yet. Once it ships, the Dokploy env
+entries become `${{vault.<provider>.<SECRET_NAME>}}` refs and Doppler becomes the only source
+of truth.
+
+### Without Doppler
+
+Copy `.env.example` to `.env.local` and fill in the values. Next.js loads `.env.local`
+automatically, so every command below works without the `doppler run` prefix.
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=
@@ -39,8 +73,25 @@ The service role key must stay server-only. Do not expose it in browser code.
 corepack enable
 corepack prepare pnpm@10.0.0 --activate
 pnpm install
-pnpm dev
 ```
+
+## Running
+
+```bash
+doppler run -- pnpm dev
+```
+
+The app starts on http://localhost:3000. Anything needing secrets takes the same prefix:
+
+```bash
+doppler run -- pnpm build
+doppler run -- pnpm start
+doppler run -- pnpm test:e2e
+```
+
+With both Doppler and `.env.local` in play, Doppler wins. Next.js only fills in variables
+that are not already set in the environment, so `doppler run` values take precedence and
+`.env.local` supplies whatever Doppler does not have.
 
 ## Database warning
 
@@ -62,8 +113,25 @@ See `docs/actual-supabase-schema-contract.md` for the schema contract used by th
 pnpm lint
 pnpm typecheck
 pnpm test
-pnpm build
+doppler run -- pnpm build
 ```
+
+Only `build` needs secrets. `NEXT_PUBLIC_*` values are inlined into the client bundle at
+build time, so the build environment must carry them, not just the running server.
+
+`src/instrumentation.ts` validates the required set once at server startup and throws in
+production when anything is missing. That list is the authoritative one:
+
+```text
+NEXT_PUBLIC_SUPABASE_URL      SUPERADMIN_ACCESS_KEY
+NEXT_PUBLIC_SUPABASE_ANON_KEY SUPERADMIN_LOGIN_PASSWORD
+NEXT_PUBLIC_SITE_URL          SSLCOMMERZ_STORE_ID
+SUPABASE_SERVICE_ROLE_KEY     SSLCOMMERZ_STORE_PASSWORD
+CRON_SECRET                   ZEPTOMAIL_TOKEN
+                              ZEPTOMAIL_FROM_EMAIL
+```
+
+A production `NEXT_PUBLIC_SITE_URL` pointing at localhost is rejected too.
 
 ## Current implementation note
 
