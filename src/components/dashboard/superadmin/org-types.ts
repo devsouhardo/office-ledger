@@ -47,16 +47,71 @@ export type AuditLogRow = {
   created_at: string;
 };
 
+export type OrgMemberRow = {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  employeeId: string;
+  role: "employee" | "manager" | string;
+  status: "pending" | "active" | "rejected" | "deactivated" | string;
+  isOwner: boolean;
+  department: string;
+  designation: string;
+  joiningDate: string | null;
+  address: string;
+  bloodGroup: string;
+  locationId: string | null;
+  locationName: string;
+  createdAt: string;
+  approvedAt: string | null;
+  deactivatedAt: string | null;
+};
+
+export type OrgMemberDetailResponse = {
+  organization: { id: string; name: string };
+  member: OrgMemberRow;
+};
+
+export type OrgMemberUpdateResponse = {
+  member: OrgMemberRow;
+};
+
+export type OrgMembersPagination = {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+};
+
+export type OrgMembersResponse = {
+  organization: { id: string; name: string };
+  members: OrgMemberRow[];
+  pagination: OrgMembersPagination;
+  summary: {
+    totalMembers: number;
+    byStatus: {
+      active: number;
+      pending: number;
+      deactivated: number;
+      rejected: number;
+    };
+  };
+};
+
 export function statusVariant(
   status?: string,
 ): "default" | "secondary" | "warning" | "danger" | "outline" {
   if (status === "active") return "default";
-  if (status === "purging" || status === "grace") return "warning";
+  if (status === "pending" || status === "purging" || status === "grace") return "warning";
   if (
     status === "expired" ||
     status === "suspended" ||
     status === "cancelled" ||
-    status === "deleted"
+    status === "deleted" ||
+    status === "rejected" ||
+    status === "deactivated"
   )
     return "danger";
   return "outline";
@@ -77,6 +132,18 @@ export function formatMoney(amount?: number, currency = "BDT") {
 
 export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { cache: "no-store", signal });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || "Request failed.");
+  return data as T;
+}
+
+export async function patchJson<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify(body),
+  });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.error || "Request failed.");
   return data as T;
