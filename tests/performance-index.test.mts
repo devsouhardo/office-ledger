@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { calculatePerformanceIndexMetrics } from "../src/lib/performance-index.ts";
 
-test("documented Example 2 produces 80.77% attendance and 85.57% performance", () => {
+test("documented Example 2 produces 87.5% attendance and 88.93% performance (issue #181: approved leave excluded from the attendance denominator)", () => {
   const metrics = calculatePerformanceIndexMetrics({
     expectedWorkingDays: 26,
     dailyOfficeHours: 8,
@@ -17,9 +17,9 @@ test("documented Example 2 produces 80.77% attendance and 85.57% performance", (
   });
 
   assert.equal(metrics.attendanceScore, 20);
-  assert.equal(metrics.attendancePercentage, 80.77);
+  assert.equal(metrics.attendancePercentage, 87.5);
   assert.equal(metrics.productivityIndex, 90.36);
-  assert.equal(metrics.performanceIndex, 85.57);
+  assert.equal(metrics.performanceIndex, 88.93);
 });
 
 test("full worked days produce full attendance percentage", () => {

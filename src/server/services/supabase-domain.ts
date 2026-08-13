@@ -4738,6 +4738,7 @@ export async function handleEmployeeProfile(userId: string) {
         p_start_date: dayStatusWindowStart,
         p_end_date: officeToday,
         p_segment: "all",
+        p_membership_id: member.id,
       }),
       admin
         .from("tasks")
@@ -4769,7 +4770,7 @@ export async function handleEmployeeProfile(userId: string) {
 
     const attendanceRows = (attendanceResult.data ?? []) as AnyRecord[];
     const dayStatusRows = ((dayStatusResult.data ?? []) as AnyRecord[]).filter(
-      (row) => row.membership_id === member.id && !NON_ROSTER_DAY_STATUSES.has(row.day_status),
+      (row) => !NON_ROSTER_DAY_STATUSES.has(row.day_status),
     );
     const taskRows = (tasksResult.data ?? []) as AnyRecord[];
     const complaintRows = (complaintsResult.data ?? []) as AnyRecord[];
@@ -5120,12 +5121,11 @@ export async function handlePerformanceDaily(req: NextRequest) {
       p_start_date: startDate,
       p_end_date: endDate,
       p_segment: segment,
+      p_membership_id: membershipId,
     });
     if (error) throw new Error(error.message);
 
-    const rows = ((data ?? []) as AnyRecord[])
-      .filter((row) => row.membership_id === membershipId)
-      .map(performanceDayPayload);
+    const rows = ((data ?? []) as AnyRecord[]).map(performanceDayPayload);
 
     if (rows.length === 0)
       return jsonError(
@@ -5173,12 +5173,11 @@ export async function handlePerformanceCorrection(req: NextRequest) {
       p_start_date: correctionDate,
       p_end_date: correctionDate,
       p_segment: "all",
+      p_membership_id: membershipId,
     });
     if (dailyError) throw new Error(dailyError.message);
 
-    const sourceRow = ((dailyRows ?? []) as AnyRecord[]).find(
-      (row) => row.membership_id === membershipId,
-    );
+    const sourceRow = ((dailyRows ?? []) as AnyRecord[])[0];
     if (!sourceRow) return jsonError("The selected member day could not be found.", 404);
     if (sourceRow.correction_id)
       return jsonError("This daily record already has an official correction.", 409);
@@ -5299,10 +5298,9 @@ export async function handlePerformanceCorrection(req: NextRequest) {
       p_start_date: correctionDate,
       p_end_date: correctionDate,
       p_segment: "all",
+      p_membership_id: membershipId,
     });
-    const updatedDay = ((updatedRows ?? []) as AnyRecord[]).find(
-      (row) => row.membership_id === membershipId,
-    );
+    const updatedDay = ((updatedRows ?? []) as AnyRecord[])[0];
 
     return NextResponse.json({
       correction,
@@ -5442,7 +5440,9 @@ export async function handlePerformanceIndex(req: NextRequest) {
       const attendanceScore = Number(row.attendance_points ?? row.attendance_score ?? 0);
       const noShowDays = Number(daily?.actualNoShowDays ?? row.no_show_days ?? 0);
       const attendancePercentage =
-        expectedDays > 0 ? Number(((workedDays / expectedDays) * 100).toFixed(2)) : 0;
+        effectiveExpectedDays > 0
+          ? Number(((workedDays / effectiveExpectedDays) * 100).toFixed(2))
+          : 0;
       const productivityIndex = Number(row.work_time_score ?? 0);
       return {
         userId: member?.appUserId ?? row.membership_id,
