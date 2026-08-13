@@ -53,6 +53,24 @@ merged to `canary` on 2026-08-10 but not in a release yet. Once it ships, the Do
 entries become `${{vault.<provider>.<SECRET_NAME>}}` refs and Doppler becomes the only source
 of truth.
 
+### Copying secrets into Dokploy
+
+Until that lands, production is updated by hand. Pull the whole set straight to the
+clipboard so the values never appear on screen or in shell history:
+
+```bash
+doppler secrets download --no-file --format env --config prd | grep -v '^DOPPLER_' | wl-copy
+```
+
+Paste into Dokploy, the app's Environment tab, then save and redeploy. The `grep`
+drops Doppler's own `DOPPLER_PROJECT` / `DOPPLER_CONFIG` / `DOPPLER_ENVIRONMENT`
+metadata, which the app does not use. Dokploy parses this with `dotenv`, so quoted
+values with spaces in them survive intact.
+
+Pull from `prd`, not `dev`. They may happen to hold the same values today, but the
+moment `dev` points at localhost a copy from `dev` ships a broken production config
+with no error.
+
 ### Changing or adding a secret
 
 Edit it in Doppler, never in your local `.env.local`. A local file is yours alone, so
