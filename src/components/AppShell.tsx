@@ -31,7 +31,7 @@ import {
 } from "@/lib/navigation";
 import { clearSeenNoticeIds, getUnseenNoticeIds, markNoticesSeen } from "@/lib/notice-read-state";
 import { signOut, useAppSession as useSession } from "@/lib/use-app-session";
-import { useRealtimeSync } from "@/lib/use-realtime-sync";
+import { INBOX_REALTIME_EVENT, useRealtimeSync } from "@/lib/use-realtime-sync";
 import { cn } from "@/lib/utils";
 import {
   resetWorkspaceSnapshot,
@@ -481,6 +481,7 @@ export default function AppShell({
     isWorkspaceDashboard || pathname === "/taskboard" || pathname.startsWith("/taskboard/");
   const needsComplaintsRealtime =
     isWorkspaceDashboard || pathname === "/complaints" || pathname.startsWith("/complaints/");
+  const needsInboxRealtime = pathname === "/inbox" || pathname === "/leave-requests";
   const requiresWorkspaceSetup =
     status === "authenticated" && role !== "superadmin" && !hasActiveMembership;
   // The shell reads sessionStorage/localStorage while rendering, which the server
@@ -840,6 +841,9 @@ export default function AppShell({
     { locationId: currentLocationId, membershipId: currentMembershipId },
     {
       onAttendanceChange: needsAttendanceRealtime ? syncAttendance : undefined,
+      onInboxChange: needsInboxRealtime
+        ? () => window.dispatchEvent(new CustomEvent(INBOX_REALTIME_EVENT))
+        : undefined,
       onNotificationsChange: syncNotificationCount,
       onTasksChange: needsTasksRealtime ? syncTasks : undefined,
       // Meetings stay live globally because the shell emits cross-page "new meeting" toasts.

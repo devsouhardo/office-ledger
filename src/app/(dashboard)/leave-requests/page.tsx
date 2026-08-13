@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppSession as useSession } from "@/lib/use-app-session";
+import { INBOX_REALTIME_EVENT } from "@/lib/use-realtime-sync";
 import { cn } from "@/lib/utils";
 
 type Tab = "full" | "half";
@@ -96,6 +97,11 @@ export default function LeaveRequestsPage() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+  useEffect(() => {
+    const reload = () => void load();
+    window.addEventListener(INBOX_REALTIME_EVENT, reload);
+    return () => window.removeEventListener(INBOX_REALTIME_EVENT, reload);
   }, [load]);
 
   const submit = async (event: React.FormEvent) => {

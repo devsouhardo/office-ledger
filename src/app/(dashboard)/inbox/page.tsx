@@ -2,7 +2,7 @@
 
 import { AlertTriangle, CheckCircle2, Clock, RefreshCw, ShieldAlert } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   EmptyState,
   InlineAlert,
@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { INBOX_REALTIME_EVENT } from "@/lib/use-realtime-sync";
 import { cn } from "@/lib/utils";
 
 type InboxItem = {
@@ -336,7 +337,7 @@ export default function ManagerInboxPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const bulkInProgress = useRef(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
     const response = await fetch("/api/manager/inbox", { cache: "no-store" });
@@ -358,10 +359,15 @@ export default function ManagerInboxPage() {
       setError(payload?.error || "Failed to load inbox.");
     }
     setLoading(false);
-  };
+  }, []);
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
+  useEffect(() => {
+    const reload = () => void load();
+    window.addEventListener(INBOX_REALTIME_EVENT, reload);
+    return () => window.removeEventListener(INBOX_REALTIME_EVENT, reload);
+  }, [load]);
 
   const act = async (item: InboxItem, action: string, reload = true) => {
     setBusyId(item.id);

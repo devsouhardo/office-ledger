@@ -23,7 +23,12 @@ import OrgDetailBillingCard from "./OrgDetailBillingCard";
 import OrgDetailHeader from "./OrgDetailHeader";
 import OrgDetailHealthCard from "./OrgDetailHealthCard";
 import OrgDetailOperationsCard from "./OrgDetailOperationsCard";
-import type { AuditLogRow, OrgRow, SupportNoteRow } from "./org-types";
+import type {
+  AuditLogRow,
+  OrgRow,
+  PaymentTransactionRow,
+  SupportNoteRow,
+} from "./org-types";
 
 type ReasonAction = {
   title: string;
@@ -37,6 +42,7 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
   const [org, setOrg] = useState<OrgRow | null>(null);
   const [notes, setNotes] = useState<SupportNoteRow[]>([]);
   const [audit, setAudit] = useState<AuditLogRow[]>([]);
+  const [payments, setPayments] = useState<PaymentTransactionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [errorText, setErrorText] = useState("");
@@ -96,6 +102,7 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
       setOrg(data.organization);
       setNotes(data.notes ?? []);
       setAudit(data.audit ?? []);
+      setPayments(data.payments ?? []);
     } catch (error) {
       if (!mountedRef.current || requestId !== loadRequestRef.current) return;
       setErrorText(error instanceof Error ? error.message : "Failed to load organization.");
@@ -182,14 +189,18 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
     }
   };
 
-  const executeBillingAction = async (action: string, actionReason: string) => {
+  const executeBillingAction = async (
+    action: string,
+    actionReason: string,
+    patch: Record<string, unknown> = {},
+  ) => {
     setBusy(`billing:${action}`);
     setErrorText("");
     try {
       const response = await fetch("/api/superadmin/billing/actions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ organizationId, action, reason: actionReason }),
+        body: JSON.stringify({ organizationId, action, reason: actionReason, ...patch }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error || "Billing action failed.");
@@ -214,13 +225,17 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
     });
   };
 
-  const requestBillingAction = (action: string, label: string) => {
+  const requestBillingAction = (
+    action: string,
+    label: string,
+    patch: Record<string, unknown> = {},
+  ) => {
     openReasonPrompt({
       title: label,
       description:
         "Record why this billing override is being performed. The reason will be stored in the audit trail.",
       confirmLabel: label,
-      run: (actionReason) => executeBillingAction(action, actionReason),
+      run: (actionReason) => executeBillingAction(action, actionReason, patch),
     });
   };
 
@@ -387,7 +402,12 @@ export default function OrgDetailClient({ organizationId }: { organizationId: st
 
       <div className="mt-1 grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
         <div className="flex flex-col gap-5">
-          <OrgDetailBillingCard org={org} busy={isBusy} onBillingAction={requestBillingAction} />
+          <OrgDetailBillingCard
+            org={org}
+            payments={payments}
+            busy={isBusy}
+            onBillingAction={requestBillingAction}
+          />
           <OrgDetailHealthCard org={org} />
           <OrgDetailActionsCard
             org={org}

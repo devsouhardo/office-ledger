@@ -1,7 +1,7 @@
 // src/components/dashboard/SuperadminManagerConsole.tsx
 "use client";
 
-import { Activity, Building2, CreditCard, RefreshCw, UsersRound } from "lucide-react";
+import { Activity, AlertTriangle, Building2, CreditCard, RefreshCw, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PageContainer, PageHeader, SectionCard, StatCard } from "@/components/app/ui";
@@ -70,6 +70,12 @@ export default function SuperadminManagerConsole() {
             label="Grace / expired"
             value={`${overview.subscriptionsGrace ?? 0} / ${overview.subscriptionsExpired ?? 0}`}
             icon={Activity}
+            tone="amber"
+          />
+          <StatCard
+            label="Payments needing attention"
+            value={String(overview.failedPayments ?? 0)}
+            icon={AlertTriangle}
             tone="amber"
           />
         </div>

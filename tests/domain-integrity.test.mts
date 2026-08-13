@@ -8,6 +8,7 @@ import {
   canManageTarget,
   type DomainContext,
   rollbackHolidayRequestApproval,
+  shouldMarkMissingCheckoutPending,
 } from "../src/server/services/supabase-domain.ts";
 
 const root = process.cwd();
@@ -115,6 +116,65 @@ test("each attendance review action identifies the terminal-state column it must
     assert.equal(transition.patch[pendingField], nextStatus);
   }
   assert.equal(attendanceReviewTransition("replay_unknown", null, "now"), null);
+});
+
+test("issue #78: open attendance becomes pending only after its office-local shift ends", () => {
+  const location = {
+    timezone: "Asia/Dhaka",
+    office_start_time: "09:00",
+    office_end_time: "17:00",
+  };
+  const openRecord = {
+    attendance_date: "2026-08-13",
+    check_in_at: "2026-08-13T03:15:00.000Z",
+    check_out_at: null,
+    missing_checkout_status: "not_required",
+  };
+
+  assert.equal(
+    shouldMarkMissingCheckoutPending(openRecord, location, new Date("2026-08-13T11:00:00.000Z")),
+    false,
+  );
+  assert.equal(
+    shouldMarkMissingCheckoutPending(openRecord, location, new Date("2026-08-13T11:01:00.000Z")),
+    true,
+  );
+  assert.equal(
+    shouldMarkMissingCheckoutPending(
+      { ...openRecord, check_out_at: "2026-08-13T10:59:00.000Z" },
+      location,
+      new Date("2026-08-13T11:01:00.000Z"),
+    ),
+    false,
+  );
+
+  const overnightLocation = {
+    timezone: "America/New_York",
+    office_start_time: "22:00",
+    office_end_time: "06:00",
+  };
+  const overnightRecord = {
+    attendance_date: "2026-08-13",
+    check_in_at: "2026-08-14T02:30:00.000Z",
+    check_out_at: null,
+    missing_checkout_status: "not_required",
+  };
+  assert.equal(
+    shouldMarkMissingCheckoutPending(
+      overnightRecord,
+      overnightLocation,
+      new Date("2026-08-14T09:59:00.000Z"),
+    ),
+    false,
+  );
+  assert.equal(
+    shouldMarkMissingCheckoutPending(
+      overnightRecord,
+      overnightLocation,
+      new Date("2026-08-14T10:01:00.000Z"),
+    ),
+    true,
+  );
 });
 
 type FakeResult = { data: Record<string, unknown> | null; error: { message: string } | null };

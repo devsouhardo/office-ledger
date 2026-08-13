@@ -28,6 +28,17 @@ export type OrgRow = {
   subscription: OrgSubscription;
 };
 
+export type PaymentTransactionRow = {
+  id: string;
+  tran_id: string;
+  amount: number;
+  currency: string;
+  status: string;
+  failure_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type SupportNoteRow = {
   id: string;
   organization_id: string;
@@ -104,7 +115,13 @@ export function statusVariant(
   status?: string,
 ): "default" | "secondary" | "warning" | "danger" | "outline" {
   if (status === "active") return "default";
-  if (status === "pending" || status === "purging" || status === "grace") return "warning";
+  if (
+    status === "pending" ||
+    status === "purging" ||
+    status === "grace" ||
+    status === "risk_hold"
+  )
+    return "warning";
   if (
     status === "expired" ||
     status === "suspended" ||

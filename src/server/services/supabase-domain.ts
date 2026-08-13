@@ -1835,6 +1835,92 @@ export function serializeAttendance(
   };
 }
 
+function nextDateKey(dateKey: string) {
+  const date = parseIsoDateKey(dateKey);
+  if (!date) return null;
+  date.setUTCDate(date.getUTCDate() + 1);
+  return todayKey(date);
+}
+
+export function shouldMarkMissingCheckoutPending(
+  record: {
+    attendance_date?: unknown;
+    check_in_at?: unknown;
+    check_out_at?: unknown;
+    missing_checkout_status?: unknown;
+  },
+  location: {
+    office_start_time?: unknown;
+    office_end_time?: unknown;
+    timezone?: string | null;
+  },
+  now = new Date(),
+) {
+  if (
+    !record.check_in_at ||
+    record.check_out_at ||
+    (record.missing_checkout_status != null && record.missing_checkout_status !== "not_required")
+  )
+    return false;
+
+  const checkIn = new Date(String(record.check_in_at));
+  if (Number.isNaN(checkIn.getTime())) return false;
+
+  const timezone = location.timezone || "UTC";
+  const startParts = String(location.office_start_time || "09:00")
+    .split(":")
+    .map(Number);
+  const endParts = String(location.office_end_time || "17:00")
+    .split(":")
+    .map(Number);
+  const startMinutes = startParts[0] * 60 + startParts[1];
+  const endMinutes = endParts[0] * 60 + endParts[1];
+  if (!Number.isFinite(startMinutes) || !Number.isFinite(endMinutes)) return false;
+
+  const checkInTime = timePartsInTimeZone(checkIn, timezone);
+  const checkInMinutes = checkInTime.hour * 60 + checkInTime.minute;
+  const checkInDate = dateKeyInTimeZone(checkIn, timezone) || String(record.attendance_date);
+  const overnightShift = endMinutes < startMinutes;
+  const closingDate =
+    overnightShift && checkInMinutes >= startMinutes ? nextDateKey(checkInDate) : checkInDate;
+  if (!closingDate) return false;
+
+  const currentDate = dateKeyInTimeZone(now, timezone);
+  if (currentDate !== closingDate) return currentDate > closingDate;
+  const currentTime = timePartsInTimeZone(now, timezone);
+  return currentTime.hour * 60 + currentTime.minute > endMinutes;
+}
+
+async function markMissingCheckoutsPending(
+  admin: AnyRecord,
+  locationId: string | null | undefined,
+  location: AnyRecord | null,
+  now = new Date(),
+) {
+  if (!locationId || !location) return;
+  const { data, error } = await admin
+    .from("attendance_records")
+    .select("id, attendance_date, check_in_at, check_out_at, missing_checkout_status")
+    .eq("location_id", locationId)
+    .is("check_out_at", null)
+    .eq("missing_checkout_status", "not_required");
+  if (error) throw new Error(error.message);
+
+  const pendingIds = (data ?? [])
+    .filter((record: AnyRecord) => shouldMarkMissingCheckoutPending(record, location, now))
+    .map((record: AnyRecord) => record.id);
+  if (pendingIds.length === 0) return;
+
+  const { error: updateError } = await admin
+    .from("attendance_records")
+    .update({ missing_checkout_status: "pending" })
+    .eq("location_id", locationId)
+    .in("id", pendingIds)
+    .is("check_out_at", null)
+    .eq("missing_checkout_status", "not_required");
+  if (updateError) throw new Error(updateError.message);
+}
+
 // The work week starts the day after the configured weekend ends, not a hardcoded
 // Monday — so a quota bucket lines up with an office's actual weekend (e.g. Fri/Sat)
 // instead of Western Mon-Sun.
@@ -4113,6 +4199,7 @@ export async function handleInbox() {
   try {
     const locationId = auth.context.membership?.location_id;
     const admin = db();
+    await markMissingCheckoutsPending(admin, locationId, auth.context.location);
     const holidayPromise = isOwner(auth.context)
       ? admin
           .from("holiday_change_requests")
@@ -4337,6 +4424,7 @@ export async function handleInboxSummary() {
   try {
     const locationId = auth.context.membership?.location_id;
     const admin = db();
+    await markMissingCheckoutsPending(admin, locationId, auth.context.location);
     // Count-only (head:true) queries — the badge needs a number, not the fully
     // hydrated inbox rows, so this avoids the member/user joins handleInbox does.
     const holidayPromise = isOwner(auth.context)

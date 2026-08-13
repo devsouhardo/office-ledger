@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { cookies } from "next/headers";
 import { after, type NextRequest, NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { revalidateRiskHeldPayment } from "@/server/services/billing";
 import { sendSubscriptionCancelledEmail } from "@/server/services/email/workflows";
 import { hitRateLimit } from "@/server/services/rate-limit";
 import { maskIp, resolveRequestIp } from "@/server/services/request-ip";
@@ -188,6 +189,7 @@ async function superadminContext() {
       // remain null unless a real system actor is provisioned by schema/migration.
       appUser: null as { id: string } | null,
       authUser: { id: superadminPrincipal(), email: SUPERADMIN_LOGIN_ID },
+      actorLabel: superadminPrincipal(),
     },
   };
 }
@@ -258,6 +260,7 @@ async function writePlatformAudit(input: {
       // The superadmin.* action namespace provides stable source attribution even while the
       // cookie principal has no app_users row and this FK therefore remains null.
       actor_user_id: input.actorUserId ?? null,
+      actor_label: superadminPrincipal(),
       action: input.action,
       target_type: input.targetType,
       target_id: isUuid(input.targetId) ? input.targetId : null,
@@ -459,7 +462,7 @@ export async function handleSuperadminOverview() {
       admin
         .from("payment_transactions")
         .select("id", { count: "exact", head: true })
-        .in("status", ["failed", "mismatched"]),
+        .in("status", ["failed", "mismatched", "risk_hold"]),
       admin.from("organization_support_notes").select("id", { count: "exact", head: true }),
     ]);
     for (const result of [orgs, suspendedOrgs, users, superadmins, failedPayments, supportNotes]) {
@@ -607,7 +610,7 @@ export async function handleSuperadminOrganizationDetail(
     if (error) throw new Error(error.message);
     if (!organization) return jsonError("Organization not found.", 404);
 
-    const [owners, memberCounts, locationCounts, subscriptionMap, notes, auditRows] =
+    const [owners, memberCounts, locationCounts, subscriptionMap, notes, auditRows, payments] =
       await Promise.all([
         getOrgOwners([organizationId]),
         countByOrg("memberships", [organizationId]),
@@ -625,9 +628,16 @@ export async function handleSuperadminOrganizationDetail(
           .eq("organization_id", organizationId)
           .order("created_at", { ascending: false })
           .limit(50),
+        db()
+          .from("payment_transactions")
+          .select("id, tran_id, amount, currency, status, failure_reason, created_at, updated_at")
+          .eq("organization_id", organizationId)
+          .order("created_at", { ascending: false })
+          .limit(20),
       ]);
     if (notes.error) throw new Error(notes.error.message);
     if (auditRows.error) throw new Error(auditRows.error.message);
+    if (payments.error) throw new Error(payments.error.message);
 
     return NextResponse.json({
       organization: serializeOrganization(organization, {
@@ -637,6 +647,7 @@ export async function handleSuperadminOrganizationDetail(
         subscription: subscriptionMap.get(organizationId),
       }),
       notes: notes.data ?? [],
+      payments: payments.data ?? [],
       audit: ((auditRows.data ?? []) as AnyRecord[]).map((row) => ({
         ...row,
         before_payload: scrubAuditPayload(row.target_type, row.before_payload),
@@ -1062,6 +1073,7 @@ export async function handleSuperadminOrganizationAction(req: NextRequest, organ
         platform_status: "suspended",
         suspended_at: new Date().toISOString(),
         suspended_by_user_id: auth.context.appUser?.id ?? null,
+        suspended_by_actor_label: auth.context.actorLabel,
         suspension_reason: reason,
         updated_at: new Date().toISOString(),
       };
@@ -1070,6 +1082,7 @@ export async function handleSuperadminOrganizationAction(req: NextRequest, organ
         platform_status: "active",
         suspended_at: null,
         suspended_by_user_id: null,
+        suspended_by_actor_label: null,
         suspension_reason: null,
         updated_at: new Date().toISOString(),
       };
@@ -1183,6 +1196,23 @@ export async function handleSuperadminBillingAction(req: NextRequest) {
       .maybeSingle();
     if (orgError) throw new Error(orgError.message);
     if (!organization) return jsonError("Organization not found.", 404);
+
+    if (action === "revalidate_risk_hold") {
+      const transactionId = normalizedText(body.transactionId);
+      if (!isUuid(transactionId)) return jsonError("Valid transaction id is required.", 400);
+      const result = await revalidateRiskHeldPayment(organizationId, transactionId);
+      if (!result.ok) return jsonError(result.error, result.status);
+      await writePlatformAudit({
+        actorUserId: auth.context.appUser?.id,
+        organizationId,
+        action: "superadmin.payment.risk_hold.revalidated",
+        targetType: "payment_transaction",
+        targetId: transactionId,
+        reason,
+        after: { status: result.transaction.status },
+      });
+      return NextResponse.json({ transaction: result.transaction });
+    }
 
     const { data: plan, error: planError } = await db()
       .from("billing_plans")

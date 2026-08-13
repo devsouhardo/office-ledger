@@ -21,7 +21,14 @@ export type BillingAdminClient = { from: (table: string) => any };
 // with DEFAULT_BILLING_PLAN_CODE unset can't subscribe a customer to a test plan.
 const DEFAULT_PLAN_CODE = process.env.DEFAULT_BILLING_PLAN_CODE?.trim() || "workspace_monthly";
 const VALID_GATEWAY_STATUSES = new Set(["VALID", "VALIDATED"]);
-const CALLBACK_MUTABLE_TRANSACTION_STATUSES = ["initiated", "pending", "failed", "cancelled"];
+const CALLBACK_MUTABLE_TRANSACTION_STATUSES = [
+  "initiated",
+  "pending",
+  "failed",
+  "cancelled",
+  "mismatched",
+  "risk_hold",
+];
 
 function db() {
   return createSupabaseAdminClient() as any;
@@ -633,7 +640,7 @@ async function reconcileActivationForValidatedTransaction(transaction: AnyRecord
   return { ok: true as const, transaction };
 }
 
-async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | "ipn") {
+async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | "ipn" | "review") {
   const tranId = normalizedText(payload.tran_id);
   const valId = normalizedText(payload.val_id);
   if (!tranId || !valId)
@@ -723,6 +730,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
   // held for manual review instead of auto-activating (SSLCommerz best practice).
   if (normalizedText(validation.risk_level) === "1") {
     const held = await updateUnfinalizedPaymentTransaction(transaction.id, {
+      status: "risk_hold",
       val_id: valId,
       callback_payload: payload,
       validated_payload: validation,
@@ -738,7 +746,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
         ok: false as const,
         error:
           "Payment received and is being verified. Access will be enabled after a quick review.",
-        status: 202,
+        status: source === "success" ? 202 : 409,
       };
     }
     await logPaymentEvent({
@@ -750,7 +758,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     return {
       ok: false as const,
       error: "Payment received and is being verified. Access will be enabled after a quick review.",
-      status: 202,
+      status: source === "success" ? 202 : 409,
     };
   }
 
@@ -783,7 +791,7 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
     // matches zero rows and must NOT activate again (prevents double billing). Issue
     // #136: the loser still needs to reconcile, since the winner's own activation
     // may itself have thrown.
-    .in("status", ["initiated", "pending", "failed", "cancelled", "mismatched"])
+    .in("status", CALLBACK_MUTABLE_TRANSACTION_STATUSES)
     .select("*")
     .maybeSingle();
 
@@ -804,6 +812,30 @@ async function finalizeValidatedPayment(payload: AnyRecord, source: "success" | 
   after(() => trySendReceiptForTransaction(updated, plan).catch(() => {}));
 
   return { ok: true as const, transaction: updated };
+}
+
+export async function revalidateRiskHeldPayment(
+  organizationId: string,
+  transactionId: string,
+) {
+  const { data: transaction, error } = await db()
+    .from("payment_transactions")
+    .select("*")
+    .eq("id", transactionId)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!transaction)
+    return { ok: false as const, error: "Payment transaction was not found.", status: 404 };
+  if (transaction.status !== "risk_hold")
+    return { ok: false as const, error: "Payment is not awaiting risk review.", status: 409 };
+
+  const callbackPayload = transaction.callback_payload as AnyRecord | null;
+  const valId = normalizedText(transaction.val_id || callbackPayload?.val_id);
+  if (!callbackPayload || !valId)
+    return { ok: false as const, error: "Held payment has no validation payload.", status: 409 };
+
+  return finalizeValidatedPayment({ ...callbackPayload, val_id: valId }, "review");
 }
 
 function redirectToBilling(req: NextRequest, params: Record<string, string>) {

@@ -60,7 +60,11 @@ test("issue #178: callback failure writes use CAS and surface a zero-row race", 
   );
   assert.deepEqual(
     calls.find(([method]) => method === "in"),
-    ["in", "status", ["initiated", "pending", "failed", "cancelled"]],
+    [
+      "in",
+      "status",
+      ["initiated", "pending", "failed", "cancelled", "mismatched", "risk_hold"],
+    ],
   );
   assert.ok(calls.some(([method]) => method === "maybeSingle"));
 });

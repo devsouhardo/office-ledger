@@ -4,8 +4,11 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { useEffect, useRef } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
+export const INBOX_REALTIME_EVENT = "office-ledger:inbox-updated";
+
 export type RealtimeSyncHandlers = {
   onAttendanceChange?: () => void;
+  onInboxChange?: () => void;
   onNotificationsChange?: () => void;
   onTasksChange?: () => void;
   onMeetingsChange?: () => void;
@@ -35,6 +38,7 @@ export function useRealtimeSync(
 
   const { locationId, membershipId } = scope;
   const attendanceEnabled = Boolean(handlers.onAttendanceChange);
+  const inboxEnabled = Boolean(handlers.onInboxChange);
   const notificationsEnabled = Boolean(handlers.onNotificationsChange);
   const tasksEnabled = Boolean(handlers.onTasksChange);
   const meetingsEnabled = Boolean(handlers.onMeetingsChange);
@@ -72,6 +76,16 @@ export function useRealtimeSync(
       const inWorkspace = `location_id=eq.${locationId}`;
       if (attendanceEnabled)
         bind("attendance_records", inWorkspace, () => handlersRef.current.onAttendanceChange?.());
+      if (inboxEnabled) {
+        for (const table of [
+          "memberships",
+          "leave_requests",
+          "half_day_requests",
+          "holiday_change_requests",
+        ]) {
+          bind(table, inWorkspace, () => handlersRef.current.onInboxChange?.());
+        }
+      }
       if (tasksEnabled) bind("tasks", inWorkspace, () => handlersRef.current.onTasksChange?.());
       if (meetingsEnabled)
         bind("meetings", inWorkspace, () => handlersRef.current.onMeetingsChange?.());
@@ -100,6 +114,7 @@ export function useRealtimeSync(
     attendanceEnabled,
     complaintsEnabled,
     enabled,
+    inboxEnabled,
     locationId,
     meetingsEnabled,
     membershipId,

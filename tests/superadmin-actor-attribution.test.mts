@@ -10,6 +10,10 @@ const platformOpsMigration = readFileSync(
   join(root, "supabase/migrations/202606110001_superadmin_platform_ops.sql"),
   "utf8",
 );
+const attributionMigration = readFileSync(
+  join(root, "supabase/migrations/202608140001_risk_hold_and_superadmin_actor_labels.sql"),
+  "utf8",
+);
 
 test("issue #187: cookie superadmin does not fabricate an app_users foreign-key id", () => {
   assert.match(
@@ -25,7 +29,12 @@ test("issue #187: cookie superadmin does not fabricate an app_users foreign-key 
   );
 });
 
-test("issue #187: platform audit rows retain stable superadmin source attribution", () => {
+test("issue #187: platform actions retain a stable non-user principal label", () => {
+  assert.match(attributionMigration, /audit_logs[\s\S]*actor_label text/i);
+  assert.match(attributionMigration, /organizations[\s\S]*suspended_by_actor_label text/i);
+  assert.match(service, /actor_label: superadminPrincipal\(\)/);
+  assert.match(service, /suspended_by_actor_label: auth\.context\.actorLabel/);
+
   const auditActions = Array.from(
     service.matchAll(/action:\s*(?:`([^`]+)`|"([^"]+)")/g),
     (match) => match[1] ?? match[2],

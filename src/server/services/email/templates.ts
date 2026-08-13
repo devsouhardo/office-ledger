@@ -25,6 +25,7 @@ type SubscriptionInput = {
   graceEndsAt?: string | null;
   gracePeriodSeconds?: number | null;
   billingUrl: string;
+  now?: string;
 };
 
 type SubscriptionStatusInput = {
@@ -97,6 +98,22 @@ function formatDate(value?: string | null) {
     dateStyle: "medium",
     timeZone: EMAIL_TIMEZONE,
   }).format(date);
+}
+
+function subscriptionEndTiming(currentPeriodEnd: string, nowValue?: string) {
+  const periodEnd = new Date(currentPeriodEnd).getTime();
+  const now = nowValue ? new Date(nowValue).getTime() : Date.now();
+  if (!Number.isFinite(periodEnd) || !Number.isFinite(now)) return "is ending soon";
+
+  const remainingMs = periodEnd - now;
+  if (remainingMs <= 0) return "has ended";
+
+  const remainingHours = Math.ceil(remainingMs / (60 * 60 * 1000));
+  if (remainingHours === 1) return "ends within an hour";
+  if (remainingHours < 24) return `ends within ${remainingHours} hours`;
+
+  const remainingDays = Math.ceil(remainingHours / 24);
+  return `ends within ${remainingDays} days`;
 }
 
 function graceDurationLabel(seconds: number) {
@@ -432,20 +449,21 @@ export function subscriptionReactivatedTemplate(input: SubscriptionStatusInput):
 
 export function subscriptionEndsInThreeDaysTemplate(input: SubscriptionInput): EmailTemplate {
   const endDate = formatDate(input.currentPeriodEnd);
-  const subject = "Your Office Ledger subscription is ending soon";
-  const preheader = `The subscription for ${input.organizationName} ends on ${endDate}. Renew to avoid interruption.`;
+  const timing = subscriptionEndTiming(input.currentPeriodEnd, input.now);
+  const subject = `Your Office Ledger subscription ${timing}`;
+  const preheader = `The subscription for ${input.organizationName} ${timing} (${endDate}). Renew to avoid interruption.`;
   const html = layout({
-    title: "Subscription ending soon",
+    title: `Subscription ${timing}`,
     preheader,
     body: `
       ${bodyParagraph(`Hi ${escapeHtml(input.customerName || "there")},`)}
-      ${bodyParagraph(`The subscription for ${escapeHtml(input.organizationName)} ends on ${escapeHtml(endDate)}.`)}
+      ${bodyParagraph(`The subscription for ${escapeHtml(input.organizationName)} ${escapeHtml(timing)} (${escapeHtml(endDate)}).`)}
       ${callout("warn", "To keep things running smoothly, renew before the end date. If the subscription lapses, your company operations may be interrupted.")}
       ${button("Renew subscription", input.billingUrl)}
       ${bodyMuted("If you've already renewed, you can safely ignore this email.", 0)}
     `,
   });
-  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ends on ${endDate}. To keep things running smoothly, renew before the end date. If the subscription lapses, your company operations may be interrupted.\n\nRenew subscription: ${input.billingUrl}\n\nIf you've already renewed, you can safely ignore this email.`;
+  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ${timing} (${endDate}). To keep things running smoothly, renew before the end date. If the subscription lapses, your company operations may be interrupted.\n\nRenew subscription: ${input.billingUrl}\n\nIf you've already renewed, you can safely ignore this email.`;
   return { subject, html, text };
 }
 
@@ -461,20 +479,21 @@ export function subscriptionEndsTodayTemplate(input: SubscriptionInput): EmailTe
     input.graceEndsAt ?? new Date(Date.now() + graceSeconds * 1000).toISOString(),
     includeTime,
   );
-  const subject = `Your subscription ends today — ${durationLabel} grace period`;
-  const preheader = `Your subscription ends today. A ${durationLabel} grace period runs until ${graceEndLabel}.`;
+  const timing = subscriptionEndTiming(input.currentPeriodEnd, input.now);
+  const subject = `Your subscription ${timing} — ${durationLabel} grace period`;
+  const preheader = `Your subscription ${timing}. A ${durationLabel} grace period runs until ${graceEndLabel}.`;
   const html = layout({
-    title: "Subscription ends today",
+    title: `Subscription ${timing}`,
     preheader,
     body: `
       ${bodyParagraph(`Hi ${escapeHtml(input.customerName || "there")},`)}
-      ${bodyParagraph(`The subscription for ${escapeHtml(input.organizationName)} ends today, ${escapeHtml(endDate)}.`)}
+      ${bodyParagraph(`The subscription for ${escapeHtml(input.organizationName)} ${escapeHtml(timing)} (${escapeHtml(endDate)}).`)}
       ${callout("warn", `To prevent any interruption, a <strong>${durationLabel} grace period</strong> applies and runs until <strong>${escapeHtml(graceEndLabel)}</strong>. Please renew within this window to keep your company operations active.`)}
       ${button("Renew now", input.billingUrl)}
       ${bodyMuted("If you've already renewed, no further action is needed.", 0)}
     `,
   });
-  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ends today, ${endDate}. To prevent any interruption, a ${durationLabel} grace period applies and runs until ${graceEndLabel}. Please renew within this window to keep your company operations active.\n\nRenew now: ${input.billingUrl}\n\nIf you've already renewed, no further action is needed.`;
+  const text = `Hi ${input.customerName || "there"},\n\nThe subscription for ${input.organizationName} ${timing} (${endDate}). To prevent any interruption, a ${durationLabel} grace period applies and runs until ${graceEndLabel}. Please renew within this window to keep your company operations active.\n\nRenew now: ${input.billingUrl}\n\nIf you've already renewed, no further action is needed.`;
   return { subject, html, text };
 }
 

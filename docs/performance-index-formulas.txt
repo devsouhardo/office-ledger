@@ -58,7 +58,7 @@ Equivalent if workedDays already includes present, late, and half-day credit:
 
 attendancePoints = workedDays - latePenalty - unapprovedLeaveCount - noShowCount
 
-attendancePercentage = (displayedWorkedDays / expectedWorkingDays) * 100
+attendancePercentage = (displayedWorkedDays / effectiveExpectedDays) * 100
 
 
 Productivity Calculation
@@ -118,9 +118,9 @@ effectiveExpectedDays = 26 - 2 = 24
 latePenalty = floor(3 / 3) = 1
 attendancePoints = 18 + 3 + (2 * 0.5) - 1 - 1 = 20
 displayedWorkedDays = 18 + 3 + (2 * 0.5) - 1 = 21
-attendancePercentage = (21 / 26) * 100 = 80.77%
+attendancePercentage = (21 / 24) * 100 = 87.50%
 
 expectedWorkHours = 24 * 8 = 192
 productivityIndex = (173.5 / 192) * 100 = 90.36%
 
-performanceIndex = (80.77 + 90.36) / 2 = 85.57%
+performanceIndex = (87.50 + 90.36) / 2 = 88.93%
