@@ -40,9 +40,9 @@ export function calculatePerformanceIndexMetrics(
     input.halfDayCount * 0.5 -
     latePenalty -
     (input.noShowCount ?? 0);
-  const attendancePercentage =
-    input.expectedWorkingDays > 0 ? (displayedWorkedDays / input.expectedWorkingDays) * 100 : 0;
   const effectiveExpectedDays = input.expectedWorkingDays - input.approvedLeaveCount;
+  const attendancePercentage =
+    effectiveExpectedDays > 0 ? (displayedWorkedDays / effectiveExpectedDays) * 100 : 0;
   const productivityIndex =
     effectiveExpectedDays > 0 && input.dailyOfficeHours > 0
       ? (input.totalHoursDecimal / (effectiveExpectedDays * input.dailyOfficeHours)) * 100

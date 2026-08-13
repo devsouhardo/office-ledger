@@ -550,31 +550,30 @@ export function serializeLocation(
 
 export async function getAppUsersById(ids: string[]): Promise<Map<string, AnyRecord>> {
   const unique = Array.from(new Set(ids.filter(Boolean)));
-  if (unique.length === 0) return new Map<string, AnyRecord>();
-
-  const { data, error } = await db().from("app_users").select("*").in("id", unique);
-
-  if (error) throw new Error(error.message);
-  return new Map((data ?? []).map((user: AnyRecord) => [user.id, user]));
+  const out = new Map<string, AnyRecord>();
+  // getMembershipsForLocation can hand this an entire location roster now, chunk
+  // so the .in(...) list can't blow up the request URL.
+  for (let i = 0; i < unique.length; i += 200) {
+    const { data, error } = await db()
+      .from("app_users")
+      .select("*")
+      .in("id", unique.slice(i, i + 200));
+    if (error) throw new Error(error.message);
+    for (const user of (data ?? []) as AnyRecord[]) out.set(user.id, user);
+  }
+  return out;
 }
 
 export async function getMembershipsForLocation(
   locationId: string | null | undefined,
   statuses = ["active"],
 ): Promise<AnyRecord[]> {
-  if (!locationId) return [];
-
-  const { data, error } = await db()
-    .from("memberships")
-    .select("*, app_users(*)")
-    .eq("location_id", locationId)
-    .in("status", statuses)
-    .order("created_at", { ascending: true });
-
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as AnyRecord[]).map(
-    (m: AnyRecord) => serializeMembership(m, m.app_users) as AnyRecord,
-  );
+  // Joined in code, not embedded: memberships and app_users hold foreign keys to
+  // each other, so PostgREST can't resolve app_users(*) and 500s. Same shape as
+  // handleManagers below.
+  const rows = (await getRawMembershipsForLocation(locationId, statuses)) as AnyRecord[];
+  const users = await getAppUsersById(rows.map((m: AnyRecord) => m.user_id));
+  return rows.map((m: AnyRecord) => serializeMembership(m, users.get(m.user_id)) as AnyRecord);
 }
 
 async function getRawMembershipsForLocation(
@@ -906,43 +905,50 @@ export async function handleRegisterRequestOtp(req: Request) {
 
     const admin = db();
     const now = new Date();
-    const resendAfter = new Date(now.getTime() - SIGNUP_OTP_RESEND_SECONDS * 1000).toISOString();
-    const { data: recentOtp, error: recentError } = await admin
-      .from("email_otps")
-      .select("id,created_at")
-      .eq("email", payload.email)
-      .eq("purpose", "signup")
-      .is("consumed_at", null)
-      .gte("created_at", resendAfter)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (recentError) throw new Error(recentError.message);
-    if (recentOtp) return registrationOtpResponse();
-
-    await admin
-      .from("email_otps")
-      .update({ consumed_at: now.toISOString(), updated_at: now.toISOString() })
-      .eq("email", payload.email)
-      .eq("purpose", "signup")
-      .is("consumed_at", null);
-
     const code = generateSignupOtp();
     const expiresAt = new Date(
       now.getTime() + SIGNUP_OTP_EXPIRES_MINUTES * 60 * 1000,
     ).toISOString();
-    const { data: otp, error: otpError } = await admin
-      .from("email_otps")
-      .insert({
-        email: payload.email,
-        purpose: "signup",
-        otp_hash: signupOtpHash(payload.email, code),
-        expires_at: expiresAt,
-        metadata: { fullName: payload.fullName, phone: payload.phone },
-      })
-      .select("*")
-      .single();
+    const otpRecord = {
+      email: payload.email,
+      purpose: "signup",
+      otp_hash: signupOtpHash(payload.email, code),
+      expires_at: expiresAt,
+      metadata: { fullName: payload.fullName, phone: payload.phone },
+    };
+    const insertOtp = () => admin.from("email_otps").insert(otpRecord).select("*").single();
+
+    let { data: otp, error: otpError } = await insertOtp();
+    if (otpError?.code === "23505") {
+      const { data: recentOtp, error: recentError } = await admin
+        .from("email_otps")
+        .select("id,created_at")
+        .eq("email", payload.email)
+        .eq("purpose", "signup")
+        .is("consumed_at", null)
+        .maybeSingle();
+
+      if (recentError) throw new Error(recentError.message);
+      if (!recentOtp) return registrationOtpResponse();
+
+      const resendAfter = now.getTime() - SIGNUP_OTP_RESEND_SECONDS * 1000;
+      if (new Date(recentOtp.created_at).getTime() >= resendAfter) return registrationOtpResponse();
+
+      const consumedAt = new Date().toISOString();
+      const { data: consumedOtp, error: consumeError } = await admin
+        .from("email_otps")
+        .update({ consumed_at: consumedAt, updated_at: consumedAt })
+        .eq("id", recentOtp.id)
+        .is("consumed_at", null)
+        .select("id")
+        .maybeSingle();
+
+      if (consumeError) throw new Error(consumeError.message);
+      if (!consumedOtp) return registrationOtpResponse();
+
+      ({ data: otp, error: otpError } = await insertOtp());
+      if (otpError?.code === "23505") return registrationOtpResponse();
+    }
 
     if (otpError) throw new Error(otpError.message);
 
@@ -998,24 +1004,23 @@ export async function handleRegisterVerify(req: Request) {
 
     if (otpError) throw new Error(otpError.message);
     if (!otp) return jsonError("Verification code expired. Request a new code.", 400);
-    if (Number(otp.attempts ?? 0) >= Number(otp.max_attempts ?? 5))
-      return jsonError("Too many verification attempts. Request a new code.", 429);
+
+    const { data: claimedOtps, error: claimError } = await admin.rpc("claim_email_otp_attempt", {
+      p_otp_id: otp.id,
+    });
+    if (claimError) throw new Error(claimError.message);
+    const claimedOtp = claimedOtps?.[0];
+    if (!claimedOtp) return jsonError("Too many verification attempts. Request a new code.", 429);
 
     const expectedHash = signupOtpHash(payload.email, code);
-    const isValidCode = codesMatch(expectedHash, otp.otp_hash);
-    if (!isValidCode) {
-      await admin
-        .from("email_otps")
-        .update({ attempts: Number(otp.attempts ?? 0) + 1, updated_at: new Date().toISOString() })
-        .eq("id", otp.id);
-      return jsonError("Invalid verification code.", 400);
-    }
+    const isValidCode = codesMatch(expectedHash, claimedOtp.otp_hash);
+    if (!isValidCode) return jsonError("Invalid verification code.", 400);
 
     const consumedAt = new Date().toISOString();
     await admin
       .from("email_otps")
       .update({ consumed_at: consumedAt, updated_at: consumedAt })
-      .eq("id", otp.id);
+      .eq("id", claimedOtp.id);
 
     const { data, error } = await admin.auth.admin.createUser({
       email: payload.email,
@@ -4739,6 +4744,7 @@ export async function handleEmployeeProfile(userId: string) {
         p_start_date: dayStatusWindowStart,
         p_end_date: officeToday,
         p_segment: "all",
+        p_membership_id: member.id,
       }),
       admin
         .from("tasks")
@@ -4770,7 +4776,7 @@ export async function handleEmployeeProfile(userId: string) {
 
     const attendanceRows = (attendanceResult.data ?? []) as AnyRecord[];
     const dayStatusRows = ((dayStatusResult.data ?? []) as AnyRecord[]).filter(
-      (row) => row.membership_id === member.id && !NON_ROSTER_DAY_STATUSES.has(row.day_status),
+      (row) => !NON_ROSTER_DAY_STATUSES.has(row.day_status),
     );
     const taskRows = (tasksResult.data ?? []) as AnyRecord[];
     const complaintRows = (complaintsResult.data ?? []) as AnyRecord[];
@@ -5121,12 +5127,11 @@ export async function handlePerformanceDaily(req: NextRequest) {
       p_start_date: startDate,
       p_end_date: endDate,
       p_segment: segment,
+      p_membership_id: membershipId,
     });
     if (error) throw new Error(error.message);
 
-    const rows = ((data ?? []) as AnyRecord[])
-      .filter((row) => row.membership_id === membershipId)
-      .map(performanceDayPayload);
+    const rows = ((data ?? []) as AnyRecord[]).map(performanceDayPayload);
 
     if (rows.length === 0)
       return jsonError(
@@ -5174,12 +5179,11 @@ export async function handlePerformanceCorrection(req: NextRequest) {
       p_start_date: correctionDate,
       p_end_date: correctionDate,
       p_segment: "all",
+      p_membership_id: membershipId,
     });
     if (dailyError) throw new Error(dailyError.message);
 
-    const sourceRow = ((dailyRows ?? []) as AnyRecord[]).find(
-      (row) => row.membership_id === membershipId,
-    );
+    const sourceRow = ((dailyRows ?? []) as AnyRecord[])[0];
     if (!sourceRow) return jsonError("The selected member day could not be found.", 404);
     if (sourceRow.correction_id)
       return jsonError("This daily record already has an official correction.", 409);
@@ -5300,10 +5304,9 @@ export async function handlePerformanceCorrection(req: NextRequest) {
       p_start_date: correctionDate,
       p_end_date: correctionDate,
       p_segment: "all",
+      p_membership_id: membershipId,
     });
-    const updatedDay = ((updatedRows ?? []) as AnyRecord[]).find(
-      (row) => row.membership_id === membershipId,
-    );
+    const updatedDay = ((updatedRows ?? []) as AnyRecord[])[0];
 
     return NextResponse.json({
       correction,
@@ -5443,7 +5446,9 @@ export async function handlePerformanceIndex(req: NextRequest) {
       const attendanceScore = Number(row.attendance_points ?? row.attendance_score ?? 0);
       const noShowDays = Number(daily?.actualNoShowDays ?? row.no_show_days ?? 0);
       const attendancePercentage =
-        expectedDays > 0 ? Number(((workedDays / expectedDays) * 100).toFixed(2)) : 0;
+        effectiveExpectedDays > 0
+          ? Number(((workedDays / effectiveExpectedDays) * 100).toFixed(2))
+          : 0;
       const productivityIndex = Number(row.work_time_score ?? 0);
       return {
         userId: member?.appUserId ?? row.membership_id,
