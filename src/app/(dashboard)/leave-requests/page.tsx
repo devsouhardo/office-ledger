@@ -25,6 +25,7 @@ type Tab = "full" | "half";
 type StatusFilter = "pending" | "approved" | "rejected" | "all";
 type LeaveRequest = {
   _id: string;
+  userName: string;
   requestKind: "full_day_leave" | "half_day_request";
   leaveType?: string;
   startDate?: string;
@@ -431,6 +432,12 @@ export default function LeaveRequestsPage() {
                       <p className="text-sm font-semibold text-[var(--color-foreground)]">
                         {describeRequest(item)}
                       </p>
+                      {isManager ? (
+                        <p className="text-sm font-bold text-[var(--color-foreground)]">
+                          Requested by{" "}
+                          <span className="text-[var(--color-primary)]">{item.userName}</span>
+                        </p>
+                      ) : null}
                       <p className="text-sm text-[var(--color-muted-foreground)]">{item.reason}</p>
                     </div>
                     <StatusBadge label={item.status} tone={statusTone[item.status]} />
