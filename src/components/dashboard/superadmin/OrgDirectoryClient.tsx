@@ -10,11 +10,22 @@ import {
   ResponsiveGrid,
   SectionCard,
 } from "@/components/app/ui";
+import { PaginationControls } from "@/components/dashboard/manager/manager-report-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import OrgDirectoryCard from "./OrgDirectoryCard";
 import OrgProvisionCard from "./OrgProvisionCard";
+import {
+  buildOrganizationsUrl,
+  clampPageToTotal,
+  DEFAULT_DIRECTORY_QUERY,
+  type DirectoryPagination,
+  type DirectoryQuery,
+  withPage,
+  withPageSize,
+  withSearch,
+} from "./org-directory-state";
 import { getJson, type OrgRow } from "./org-types";
 
 export default function OrgDirectoryClient() {
@@ -22,21 +33,30 @@ export default function OrgDirectoryClient() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState("");
+  const [query, setQuery] = useState<DirectoryQuery>(DEFAULT_DIRECTORY_QUERY);
+  const [pagination, setPagination] = useState<DirectoryPagination | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
 
-  const load = async (term = search) => {
+  const load = async (currentQuery: DirectoryQuery) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setLoading(true);
     setErrorText("");
     try {
-      const data = await getJson<{ organizations: OrgRow[] }>(
-        `/api/superadmin/organizations?search=${encodeURIComponent(term)}&pageSize=50`,
+      const data = await getJson<{ organizations: OrgRow[]; pagination: DirectoryPagination }>(
+        buildOrganizationsUrl(currentQuery),
         controller.signal,
       );
       setOrganizations(data.organizations ?? []);
+      setPagination(data.pagination);
+
+      // Requested page fell past the end (rows were purged since the last load).
+      // Re-point the query; the [query] effect refetches. clampPageToTotal returns
+      // null on its own output, so this cannot loop.
+      const corrected = clampPageToTotal(currentQuery, data.pagination);
+      if (corrected !== null) setQuery(corrected);
     } catch (error) {
       if (controller.signal.aborted) return;
       setErrorText(error instanceof Error ? error.message : "Failed to load organizations.");
@@ -46,10 +66,10 @@ export default function OrgDirectoryClient() {
   };
 
   useEffect(() => {
-    void load("");
+    void load(query);
     return () => abortRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [query]);
 
   return (
     <PageContainer variant="wide">
@@ -58,7 +78,7 @@ export default function OrgDirectoryClient() {
         title="Organizations"
         description="Browse tenants as profile cards and open a detail dashboard for lifecycle operations."
         actions={
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+          <Button variant="outline" size="sm" onClick={() => void load(query)} disabled={loading}>
             <RefreshCw className="h-4 w-4" />
             Refresh
           </Button>
@@ -71,7 +91,10 @@ export default function OrgDirectoryClient() {
         </div>
       ) : null}
 
-      <OrgProvisionCard organizations={organizations} onProvisioned={() => void load("")} />
+      <OrgProvisionCard
+        organizations={organizations}
+        onProvisioned={() => setQuery({ ...DEFAULT_DIRECTORY_QUERY })}
+      />
 
       <SectionCard
         title="Tenant directory"
@@ -85,12 +108,17 @@ export default function OrgDirectoryClient() {
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") void load(search);
+                  if (event.key === "Enter") setQuery(withSearch(query, search));
                 }}
                 placeholder="Search organization or billing email"
               />
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={() => void load(search)}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setQuery(withSearch(query, search))}
+            >
               Search
             </Button>
           </div>
@@ -114,6 +142,17 @@ export default function OrgDirectoryClient() {
             ))}
           </ResponsiveGrid>
         )}
+        {pagination ? (
+          <PaginationControls
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            totalItems={pagination.totalItems}
+            totalPages={pagination.totalPages}
+            busy={loading}
+            onPageChange={(nextPage) => setQuery(withPage(query, nextPage))}
+            onPageSizeChange={(nextPageSize) => setQuery(withPageSize(query, nextPageSize))}
+          />
+        ) : null}
       </SectionCard>
     </PageContainer>
   );

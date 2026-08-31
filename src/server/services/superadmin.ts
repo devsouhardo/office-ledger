@@ -8,7 +8,7 @@ import { hitRateLimit } from "@/server/services/rate-limit";
 import { maskIp, resolveRequestIp } from "@/server/services/request-ip";
 import { generateInviteCode, scrubAuditPayload } from "@/server/services/supabase-domain";
 import { filterPostgrestPage, loadAllPostgrestRows } from "./postgrest-pagination";
-import { cleanupAuthUsers, type CleanupAuthUsersResult } from "./purge-auth-cleanup";
+import { type CleanupAuthUsersResult, cleanupAuthUsers } from "./purge-auth-cleanup";
 import { runPurgeAuthCleanupSweep } from "./purge-cleanup-cron";
 import { purgePlatformStatusError } from "./purge-organization-rules";
 import {
@@ -20,6 +20,15 @@ import {
   validatePurgeToken,
 } from "./purge-token";
 import { graceEndsAt as computeGraceEndsAt } from "./subscription-lifecycle";
+import {
+  countRowsByOrganization,
+  distinctUserIds,
+  isIsoCalendarDate,
+  resolveMemberUpdateFailure,
+  resolvePaginationRange,
+  summarizeMembershipStatuses,
+  totalPageCount,
+} from "./superadmin-query-rules";
 import { clearUserRecordsCache } from "./user-records";
 
 type AnyRecord = Record<string, any>;
@@ -40,11 +49,6 @@ function db() {
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
-}
-
-function positivePage(value: string | null, fallback: number) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
 function superadminAccessKey() {
@@ -326,17 +330,33 @@ async function trySendSubscriptionCancellationEmail(input: {
 async function countByOrg(table: string, organizationIds: string[]) {
   if (organizationIds.length === 0) return new Map<string, number>();
 
-  const entries = await Promise.all(
-    organizationIds.map(async (id) => {
-      const { count, error } = await db()
-        .from(table)
-        .select("id", { count: "exact", head: true })
-        .eq("organization_id", id);
-      if (error) throw new Error(error.message);
-      return [id, count ?? 0] as const;
-    }),
+  // One org (the detail handler) was never the fan-out problem — an indexed
+  // head-count is O(1) and pulls no rows. Only the directory's N-org page needs
+  // the batched scan.
+  if (organizationIds.length === 1) {
+    const [id] = organizationIds;
+    const { count, error } = await db()
+      .from(table)
+      .select("id", { count: "exact", head: true })
+      .eq("organization_id", id);
+    if (error) throw new Error(error.message);
+    return new Map<string, number>([[id, count ?? 0]]);
+  }
+
+  // ponytail: 2 paginated scans instead of 2N head-counts. The scan is SERIAL,
+  // so it is deeper than the old parallel fan-out once a directory page's orgs
+  // total more than ~1000 rows; move to a DB view or an RPC with a real GROUP BY
+  // if that becomes the common case.
+  const rows = await loadAllPostgrestRows<AnyRecord>((from, to) =>
+    db()
+      .from(table)
+      .select("organization_id")
+      .in("organization_id", organizationIds)
+      .order("id", { ascending: true })
+      .range(from, to),
   );
-  return new Map<string, number>(entries);
+
+  return countRowsByOrganization(rows, organizationIds);
 }
 
 async function subscriptionsByOrg(organizationIds: string[]): Promise<Map<string, AnyRecord>> {
@@ -509,10 +529,12 @@ export async function handleSuperadminOrganizations(req: NextRequest) {
     const search = normalizedText(url.searchParams.get("search"));
     const platformStatus = normalizedText(url.searchParams.get("platformStatus"));
     const billingStatus = normalizedText(url.searchParams.get("billingStatus"));
-    const page = positivePage(url.searchParams.get("page"), 1);
-    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 20), 100);
-    const from = (page - 1) * pageSize;
-    const to = from + pageSize - 1;
+    const { page, pageSize, from, to } = resolvePaginationRange({
+      page: url.searchParams.get("page"),
+      pageSize: url.searchParams.get("pageSize"),
+      defaultPageSize: 20,
+      maxPageSize: 100,
+    });
     const hasBillingFilter = Boolean(billingStatus && billingStatus !== "all");
 
     const organizationQuery = (withCount: boolean) => {
@@ -585,7 +607,7 @@ export async function handleSuperadminOrganizations(req: NextRequest) {
         page,
         pageSize,
         totalItems,
-        totalPages: Math.max(1, Math.ceil(totalItems / pageSize)),
+        totalPages: totalPageCount(totalItems, pageSize),
       },
     });
   } catch (error) {
@@ -726,11 +748,7 @@ async function loadSuperadminMemberDetail(organizationId: string, membershipId: 
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
       membership.location_id
-        ? db()
-            .from("locations")
-            .select("id, name")
-            .eq("id", membership.location_id)
-            .maybeSingle()
+        ? db().from("locations").select("id, name").eq("id", membership.location_id).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
     ]);
   if (userError) throw new Error(userError.message);
@@ -756,10 +774,12 @@ export async function handleSuperadminOrganizationMembers(
     const url = new URL(req.url);
     const search = normalizedText(url.searchParams.get("search"));
     const statusFilter = normalizedText(url.searchParams.get("status"));
-    const page = positivePage(url.searchParams.get("page"), 1);
-    const pageSize = Math.min(positivePage(url.searchParams.get("pageSize"), 20), 100);
-    const from = (page - 1) * pageSize;
-    const to = from + pageSize - 1;
+    const { page, pageSize, from, to } = resolvePaginationRange({
+      page: url.searchParams.get("page"),
+      pageSize: url.searchParams.get("pageSize"),
+      defaultPageSize: 20,
+      maxPageSize: 100,
+    });
 
     if (statusFilter && statusFilter !== "all" && !MEMBERSHIP_STATUSES.has(statusFilter)) {
       return jsonError("Invalid membership status filter.", 400);
@@ -773,36 +793,22 @@ export async function handleSuperadminOrganizationMembers(
     if (orgError) throw new Error(orgError.message);
     if (!organization) return jsonError("Organization not found.", 404);
 
-    const { data: statusRows, error: statusError } = await db()
-      .from("memberships")
-      .select("status")
-      .eq("organization_id", organizationId);
-    if (statusError) throw new Error(statusError.message);
+    const membershipFacts = await loadAllPostgrestRows<AnyRecord>((rangeFrom, rangeTo) =>
+      db()
+        .from("memberships")
+        .select("status, user_id")
+        .eq("organization_id", organizationId)
+        .order("id", { ascending: true })
+        .range(rangeFrom, rangeTo),
+    );
 
-    const byStatus: Record<string, number> = {
-      active: 0,
-      pending: 0,
-      deactivated: 0,
-      rejected: 0,
-    };
-    for (const row of statusRows ?? []) {
-      const key = String(row.status ?? "");
-      if (key in byStatus) byStatus[key] += 1;
-    }
-    const totalMembers = (statusRows ?? []).length;
+    const { totalMembers, byStatus } = summarizeMembershipStatuses(membershipFacts);
 
     let matchedUserIds: string[] | null = null;
     const safeSearch = search.replace(/[(),]/g, " ").trim();
     if (safeSearch) {
       // Scope name/email matches to this org's members only — avoid scanning global app_users.
-      const { data: orgMemberUsers, error: orgUsersError } = await db()
-        .from("memberships")
-        .select("user_id")
-        .eq("organization_id", organizationId);
-      if (orgUsersError) throw new Error(orgUsersError.message);
-      const orgUserIds = Array.from(
-        new Set((orgMemberUsers ?? []).map((row: AnyRecord) => row.user_id).filter(Boolean)),
-      );
+      const orgUserIds = distinctUserIds(membershipFacts);
 
       if (orgUserIds.length > 0) {
         const { data: matchedUsers, error: usersSearchError } = await db()
@@ -822,7 +828,8 @@ export async function handleSuperadminOrganizationMembers(
       .select(MEMBERSHIP_SELECT_COLUMNS, { count: "exact" })
       .eq("organization_id", organizationId)
       .order("is_owner", { ascending: false })
-      .order("created_at", { ascending: true });
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true });
 
     if (statusFilter && statusFilter !== "all") {
       query = query.eq("status", statusFilter);
@@ -876,7 +883,7 @@ export async function handleSuperadminOrganizationMembers(
         page,
         pageSize,
         totalItems,
-        totalPages: Math.max(1, Math.ceil(totalItems / pageSize)),
+        totalPages: totalPageCount(totalItems, pageSize),
       },
       summary: { totalMembers, byStatus },
     });
@@ -963,8 +970,8 @@ export async function handleSuperadminOrganizationMemberUpdate(
     }
     if (body.joiningDate !== undefined) {
       const joiningDate = normalizedText(body.joiningDate);
-      if (joiningDate && !/^\d{4}-\d{2}-\d{2}$/.test(joiningDate)) {
-        return jsonError("Joining date must be YYYY-MM-DD.", 400);
+      if (joiningDate && !isIsoCalendarDate(joiningDate)) {
+        return jsonError("Joining date must be a valid YYYY-MM-DD date.", 400);
       }
       membershipPatch.joining_date = joiningDate || null;
     }
@@ -1008,19 +1015,30 @@ export async function handleSuperadminOrganizationMemberUpdate(
         .select(MEMBERSHIP_SELECT_COLUMNS)
         .single();
       if (membershipError) {
-        if (Object.keys(userPatch).length > 0 && detail.user) {
-          await db()
-            .from("app_users")
-            .update({
-              full_name: detail.user.full_name,
-              phone: detail.user.phone,
-            })
-            .eq("id", membership.user_id);
+        const rollbackErrorMessage =
+          Object.keys(userPatch).length > 0 && detail.user
+            ? ((
+                await db()
+                  .from("app_users")
+                  .update({ full_name: detail.user.full_name, phone: detail.user.phone })
+                  .eq("id", membership.user_id)
+              ).error?.message ?? null)
+            : null;
+
+        if (rollbackErrorMessage !== null) {
+          console.error("[superadmin] member profile rollback failed", {
+            organizationId,
+            membershipId,
+            rollbackErrorMessage,
+          });
         }
-        if (isUniqueConstraintError(membershipError)) {
-          return jsonError("That employee ID is already assigned in this organization.", 409);
-        }
-        throw new Error(membershipError.message);
+
+        const failure = resolveMemberUpdateFailure({
+          membershipErrorMessage: membershipError.message,
+          isUniqueViolation: isUniqueConstraintError(membershipError),
+          rollbackErrorMessage,
+        });
+        return jsonError(failure.message, failure.status);
       }
       membership = updatedMembership;
     }
