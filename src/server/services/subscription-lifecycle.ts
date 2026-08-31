@@ -1,4 +1,4 @@
-export const DEFAULT_SUBSCRIPTION_GRACE_PERIOD_SECONDS = 3 * 24 * 60 * 60;
+export const DEFAULT_SUBSCRIPTION_GRACE_PERIOD_SECONDS = 30 * 24 * 60 * 60;
 export const DEFAULT_SUBSCRIPTION_REMINDER_BEFORE_SECONDS = 3 * 24 * 60 * 60;
 
 // Written by the billing cron when it suspends a grace-expired organization, and matched
@@ -36,6 +36,10 @@ function parseDate(value?: string | null) {
 }
 
 function positiveSeconds(value: unknown, fallback: number) {
+  // Number(null) is 0, which passes the finite/>=0 check below and used to silently
+  // clobber the caller's fallback — every subscription has no grace_period_seconds
+  // column to read, so this made the "grace period" always resolve to zero.
+  if (value === null || value === undefined) return fallback;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
 }
