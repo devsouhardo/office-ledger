@@ -492,7 +492,12 @@ export default function AppShell({
   useEffect(() => {
     setMounted(true);
   }, []);
-  const hasAcceptedSession = status === "authenticated";
+  // The superadmin cookie auth (src/server/services/superadmin.ts) never produces a
+  // Supabase session, so `status` settles on "unauthenticated" here even when the
+  // person is signed in as superadmin. Without this, the shell's loading gate below
+  // never clears and /superadmin is stuck on the skeleton forever.
+  const hasAcceptedSession =
+    status === "authenticated" || (isSuperadminRoute && status === "unauthenticated");
   const requiresBillingGate =
     status === "authenticated" && role !== "superadmin" && hasActiveMembership;
   const platformSuspended =
