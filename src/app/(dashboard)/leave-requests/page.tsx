@@ -47,6 +47,17 @@ function describeRequest(item: LeaveRequest) {
   return `${item.leaveType ?? "Leave"} leave: ${item.startDate ?? "—"} to ${item.endDate ?? "—"}`;
 }
 
+function formatRequestedAt(value?: string) {
+  if (!value) return null;
+  return new Date(value).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export default function LeaveRequestsPage() {
   const { data: session, status: sessionStatus } = useSession();
   const role = session?.user?.effectiveRole ?? session?.user?.role;
@@ -439,6 +450,11 @@ export default function LeaveRequestsPage() {
                         </p>
                       ) : null}
                       <p className="text-sm text-[var(--color-muted-foreground)]">{item.reason}</p>
+                      {isManager && formatRequestedAt(item.createdAt) ? (
+                        <p className="text-xs text-[var(--color-muted-foreground)]">
+                          Requested on {formatRequestedAt(item.createdAt)}
+                        </p>
+                      ) : null}
                     </div>
                     <StatusBadge label={item.status} tone={statusTone[item.status]} />
                   </div>
