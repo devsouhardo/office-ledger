@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { BrandMark } from "@/components/app/brand-mark";
 import {
@@ -364,6 +365,7 @@ export function MetricStrip({
     value: string | number;
     tone?: MetricTone;
     icon?: LucideIcon;
+    href?: string;
   }>;
   className?: string;
 }) {
@@ -375,8 +377,16 @@ export function MetricStrip({
         const tone = m.tone ?? "muted";
         const s = METRIC_STYLES[tone];
         const Icon = m.icon;
-        return (
-          <div key={m.label} className={cn("rounded-lg border px-3 py-2.5", s.bg, s.border)}>
+        const metric = (
+          <div
+            key={m.label}
+            className={cn(
+              "rounded-lg border px-3 py-2.5",
+              s.bg,
+              s.border,
+              m.href && "card-interactive",
+            )}
+          >
             <div className="flex items-center justify-between gap-2">
               <p className={cn("text-[11px] font-semibold uppercase tracking-wide", s.label)}>
                 {m.label}
@@ -385,6 +395,18 @@ export function MetricStrip({
             </div>
             <p className={cn("mt-1 text-xl font-bold tabular-nums", s.value)}>{m.value}</p>
           </div>
+        );
+        return m.href ? (
+          <Link
+            key={m.label}
+            href={m.href}
+            aria-label={`View ${m.label.toLowerCase()} employees`}
+            className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-offset-2"
+          >
+            {metric}
+          </Link>
+        ) : (
+          <div key={m.label}>{metric}</div>
         );
       })}
     </div>

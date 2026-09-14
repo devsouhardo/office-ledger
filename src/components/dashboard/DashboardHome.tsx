@@ -573,10 +573,30 @@ function ManagerOperationsPulse({
         <MetricStrip
           className="mt-4"
           metrics={[
-            { label: "Late", value: lateToday, tone: lateToday > 0 ? "caution" : "muted" },
-            { label: "Remote", value: remoteToday, tone: remoteToday > 0 ? "info" : "muted" },
-            { label: "On leave", value: leaveToday, tone: "muted" },
-            { label: "Absent", value: absentToday, tone: absentToday > 0 ? "danger" : "muted" },
+            {
+              label: "Late",
+              value: lateToday,
+              tone: lateToday > 0 ? "caution" : "muted",
+              href: "/attendance-tracker?status=late",
+            },
+            {
+              label: "Remote",
+              value: remoteToday,
+              tone: remoteToday > 0 ? "info" : "muted",
+              href: "/attendance-tracker?status=remote",
+            },
+            {
+              label: "On leave",
+              value: leaveToday,
+              tone: "muted",
+              href: "/attendance-tracker?status=on_leave",
+            },
+            {
+              label: "Absent",
+              value: absentToday,
+              tone: absentToday > 0 ? "danger" : "muted",
+              href: "/attendance-tracker?status=absent",
+            },
           ]}
         />
 

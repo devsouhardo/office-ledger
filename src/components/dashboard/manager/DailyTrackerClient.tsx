@@ -1,6 +1,7 @@
 "use client";
 
 import { RefreshCw, Search } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   DataTable,
@@ -58,6 +59,10 @@ const STATUS_OPTIONS = Object.entries(MANAGER_TRACKER_STATUS_LABELS) as Array<
 >;
 const selectClass =
   "h-9 w-full rounded-md border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] sm:text-sm disabled:opacity-50";
+
+function statusFromQuery(value: string | null) {
+  return STATUS_OPTIONS.some(([option]) => option === value) ? value! : "all";
+}
 
 function normalizeDailyTrackerResponse(
   payload: Partial<DailyTrackerResponse> & {
@@ -218,10 +223,12 @@ function DailyTrackerTable({
 }
 
 export default function DailyTrackerClient() {
+  const searchParams = useSearchParams();
   const [response, setResponse] = useState<DailyTrackerResponse>(EMPTY_RESPONSE);
   const [search, setSearch] = useState("");
   const [selectedDate, setSelectedDate] = useState(EMPTY_RESPONSE.filters.selectedDate);
-  const [status, setStatus] = useState("all");
+  const statusQuery = statusFromQuery(searchParams.get("status"));
+  const [status, setStatus] = useState(statusQuery);
   const [department, setDepartment] = useState("all");
   const [designation, setDesignation] = useState("all");
   const [page, setPage] = useState(1);
@@ -230,6 +237,10 @@ export default function DailyTrackerClient() {
   const [errorText, setErrorText] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const deferredSearch = useDebouncedValue(search.trim(), 300);
+
+  useEffect(() => {
+    setStatus(statusQuery);
+  }, [statusQuery]);
 
   useEffect(() => {
     setPage(1);

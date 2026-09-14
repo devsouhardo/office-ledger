@@ -1794,7 +1794,7 @@ function trackerStatusFromDayStatus(dayStatus: string): "present" | "late" | "re
   return "present";
 }
 
-const ATTENDANCE_UI_STATUSES = ["present", "remote", "late", "absent"];
+const ATTENDANCE_UI_STATUSES = ["present", "remote", "late", "on_leave", "absent"];
 
 function attendanceUiStatus(row: AnyRecord) {
   if (!row) return "absent";
