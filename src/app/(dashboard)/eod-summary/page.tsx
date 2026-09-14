@@ -272,23 +272,41 @@ export default function EODSummaryPage() {
           >
             <MetricStrip
               metrics={[
-                { label: "Expected", value: fmt(att.expected_work_units), tone: "muted" },
-                { label: "Present (total)", value: fmt(att.present_count), tone: "success" },
+                {
+                  label: "Expected",
+                  value: fmt(att.expected_work_units),
+                  tone: "muted",
+                  href: `/attendance-tracker?date=${date}`,
+                },
+                {
+                  label: "Present (total)",
+                  value: fmt(att.present_count),
+                  tone: "success",
+                  href: `/attendance-tracker?date=${date}`,
+                },
                 {
                   label: "of which Late",
                   value: fmt(att.late_count),
                   tone: numeric(att.late_count) > 0 ? "warning" : "muted",
+                  href: `/attendance-tracker?date=${date}&status=late`,
                 },
                 {
                   label: "of which Remote",
                   value: fmt(att.remote_count),
                   tone: numeric(att.remote_count) > 0 ? "info" : "muted",
+                  href: `/attendance-tracker?date=${date}&status=remote`,
                 },
-                { label: "On leave", value: fmt(att.approved_leave_units), tone: "muted" },
+                {
+                  label: "On leave",
+                  value: fmt(att.approved_leave_units),
+                  tone: "muted",
+                  href: `/attendance-tracker?date=${date}&status=on_leave`,
+                },
                 {
                   label: "Absent",
                   value: fmt(att.absent_units),
                   tone: numeric(att.absent_units) > 0 ? "danger" : "muted",
+                  href: `/attendance-tracker?date=${date}&status=absent`,
                 },
               ]}
             />
@@ -302,12 +320,14 @@ export default function EODSummaryPage() {
               icon={FileText}
               tone="amber"
               featured={numeric(att.pending_review_count) > 0}
+              href="/inbox"
             />
             <StatCard
               label="Open tasks"
               value={fmt(tasks.open_tasks)}
               icon={FileText}
               tone="slate"
+              href="/taskboard"
             />
             <StatCard
               label="Open complaints"
@@ -315,6 +335,7 @@ export default function EODSummaryPage() {
               icon={FileText}
               tone="rose"
               featured={numeric(comp.open_complaints) > 0}
+              href="/complaints"
             />
             <StatCard
               label="Corrections"
@@ -322,6 +343,7 @@ export default function EODSummaryPage() {
               icon={ShieldCheck}
               tone="brand"
               featured={numeric(corr.correction_count) > 0}
+              href="/performance-index"
             />
           </div>
 

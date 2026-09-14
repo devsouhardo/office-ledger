@@ -64,6 +64,10 @@ function statusFromQuery(value: string | null) {
   return STATUS_OPTIONS.some(([option]) => option === value) ? value! : "all";
 }
 
+function dateFromQuery(value: string | null) {
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+}
+
 function normalizeDailyTrackerResponse(
   payload: Partial<DailyTrackerResponse> & {
     rows?: DailyTrackerRow[];
@@ -226,7 +230,8 @@ export default function DailyTrackerClient() {
   const searchParams = useSearchParams();
   const [response, setResponse] = useState<DailyTrackerResponse>(EMPTY_RESPONSE);
   const [search, setSearch] = useState("");
-  const [selectedDate, setSelectedDate] = useState(EMPTY_RESPONSE.filters.selectedDate);
+  const dateQuery = dateFromQuery(searchParams.get("date"));
+  const [selectedDate, setSelectedDate] = useState(dateQuery);
   const statusQuery = statusFromQuery(searchParams.get("status"));
   const [status, setStatus] = useState(statusQuery);
   const [department, setDepartment] = useState("all");
@@ -241,6 +246,10 @@ export default function DailyTrackerClient() {
   useEffect(() => {
     setStatus(statusQuery);
   }, [statusQuery]);
+
+  useEffect(() => {
+    setSelectedDate(dateQuery);
+  }, [dateQuery]);
 
   useEffect(() => {
     setPage(1);

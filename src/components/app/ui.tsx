@@ -152,12 +152,14 @@ export function StatCard({
   icon: Icon,
   tone = "brand",
   featured = false,
+  href,
 }: {
   label: string;
   value: string;
   icon: LucideIcon;
   tone?: StatTone;
   featured?: boolean;
+  href?: string;
 }) {
   // Solid colored icon chips for visible color presence.
   const iconStyles: Record<StatTone, string> = {
@@ -191,10 +193,11 @@ export function StatCard({
     slate: "ring-1 ring-[var(--color-border)] border-[var(--color-border)]",
   };
 
-  return (
+  const card = (
     <div
       className={cn(
-        "rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4 transition-all duration-150",
+        "h-full rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4 transition-all duration-150",
+        href && "card-interactive",
         featured
           ? cn("shadow-[0_1px_2px_rgb(10_31_61_/_0.05)]", featuredRing[tone])
           : "shadow-none",
@@ -217,6 +220,18 @@ export function StatCard({
         </span>
       </div>
     </div>
+  );
+
+  return href ? (
+    <Link
+      href={href}
+      aria-label={`View details for ${label.toLowerCase()}`}
+      className="block h-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-offset-2"
+    >
+      {card}
+    </Link>
+  ) : (
+    card
   );
 }
 

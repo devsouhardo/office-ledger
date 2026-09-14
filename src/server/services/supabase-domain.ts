@@ -1788,7 +1788,7 @@ const NON_ROSTER_DAY_STATUSES = new Set(["not_active", "weekend", "holiday"]);
 // by the daily tracker and employee profile attendance counts.
 function trackerStatusFromDayStatus(dayStatus: string): "present" | "late" | "remote" | "on_leave" | "absent" {
   if (["late", "late_pending"].includes(dayStatus)) return "late";
-  if (["remote_pending", "remote_approved"].includes(dayStatus)) return "remote";
+  if (["remote", "remote_pending", "remote_approved"].includes(dayStatus)) return "remote";
   if (dayStatus === "approved_leave") return "on_leave";
   if (["absent", "remote_rejected", "half_day_absent"].includes(dayStatus)) return "absent";
   return "present";
@@ -4878,26 +4878,49 @@ export async function handleEmployeeProfile(userId: string) {
       return Math.floor((end - start) / 60000);
     };
 
-    const attendanceRecords = attendanceRows.map((row) => {
-      const serialized = serializeAttendance(row, appUser, member) as AnyRecord;
-      const trackedMinutes = toMinutes(row.check_in_at, row.check_out_at);
-      return {
-        attendanceId: row.id,
-        date: row.attendance_date,
-        status: serialized.status,
-        checkIn: row.check_in_at ?? null,
-        checkOut: row.check_out_at ?? null,
-        note: row.remote_reason ?? row.late_reason ?? null,
-        managerApproved: Boolean(serialized.managerApproved),
-        approvalRequired:
-          row.remote_approval_status === "pending" ||
-          row.late_review_status === "pending" ||
-          row.missing_checkout_status === "pending",
-        isEarlyLeave: false,
-        earlyLeaveReason: null,
-        trackedMinutes,
-      };
-    });
+    const attendanceByDate = new Map(
+      attendanceRows.map((row) => [String(row.attendance_date), row]),
+    );
+    const attendanceRecords = dayStatusRows
+      .map((day) => {
+        const date = String(day.work_date);
+        const attendance = attendanceByDate.get(date);
+        const detail = (day.detail ?? {}) as AnyRecord;
+        const status = trackerStatusFromDayStatus(day.day_status);
+        const leaveType = normalizedText(detail.leave_type).replaceAll("_", " ");
+        const leaveNote = leaveType
+          ? `${leaveType.charAt(0).toUpperCase()}${leaveType.slice(1)} leave`
+          : "Approved leave";
+        const approvalRequired =
+          day.remote_approval_status === "pending" ||
+          day.late_review_status === "pending" ||
+          day.missing_checkout_status === "pending";
+
+        return {
+          attendanceId: String(
+            attendance?.id ?? detail.leave_request_id ?? `day-${member.id}-${date}`,
+          ),
+          date,
+          status,
+          checkIn: day.check_in_at ?? null,
+          checkOut: day.check_out_at ?? null,
+          note:
+            attendance?.remote_reason ??
+            attendance?.late_reason ??
+            (status === "on_leave"
+              ? leaveNote
+              : day.correction_reason
+                ? `Correction: ${day.correction_reason}`
+                : null),
+          managerApproved:
+            !approvalRequired && day.remote_approval_status !== "rejected",
+          approvalRequired,
+          isEarlyLeave: false,
+          earlyLeaveReason: null,
+          trackedMinutes: toMinutes(day.check_in_at, day.check_out_at),
+        };
+      })
+      .sort((left, right) => right.date.localeCompare(left.date));
 
     const attendanceCounts = {
       present: 0,

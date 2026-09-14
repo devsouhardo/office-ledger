@@ -39,6 +39,7 @@ import {
   type EmployeeProfileResponse,
   type EmployeeWorkingHoursEntry,
   MANAGER_TRACKER_STATUS_LABELS,
+  type ManagerTrackerStatus,
 } from "@/lib/manager-reporting";
 import { useAppSession as useSession } from "@/lib/use-app-session";
 import { cn } from "@/lib/utils";
@@ -106,13 +107,48 @@ function paginateRows<T>(rows: T[], page: number, pageSize: number) {
   };
 }
 
-function SectionMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3">
+function SectionMetric({
+  label,
+  value,
+  active = false,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  active?: boolean;
+  onClick?: () => void;
+}) {
+  const content = (
+    <>
       <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">
         {label}
       </p>
       <p className="mt-1 text-lg font-semibold text-[var(--color-foreground)]">{value}</p>
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-pressed={active}
+        aria-label={`Show ${label.toLowerCase()} attendance records`}
+        className={cn(
+          "card-interactive w-full rounded-lg border bg-[var(--color-muted)]/30 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)] focus-visible:ring-offset-2",
+          active
+            ? "border-[var(--color-primary)] bg-[var(--color-primary-muted)] ring-1 ring-[var(--color-primary-border)]"
+            : "border-[var(--color-border)] hover:border-[var(--color-primary-border)]",
+        )}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/30 px-4 py-3">
+      {content}
     </div>
   );
 }
@@ -125,15 +161,21 @@ const tdBoldClass = "py-3.5 pr-4 font-medium text-[var(--color-foreground)]";
 function AttendanceHistoryTable({
   rows,
   timeZone,
+  filterLabel,
 }: {
   rows: EmployeeProfileResponse["attendance"]["records"];
   timeZone: string;
+  filterLabel?: string;
 }) {
   if (rows.length === 0)
     return (
       <EmptyState
-        title="No attendance records"
-        description="Attendance entries will appear here once the employee starts checking in."
+        title={filterLabel ? `No ${filterLabel.toLowerCase()} records` : "No attendance records"}
+        description={
+          filterLabel
+            ? `This employee has no ${filterLabel.toLowerCase()} attendance records in the displayed 90-day period.`
+            : "Attendance entries will appear here once the employee starts checking in."
+        }
       />
     );
   return (
@@ -319,10 +361,16 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
   });
   const [attendancePage, setAttendancePage] = useState(1);
   const [attendancePageSize, setAttendancePageSize] = useState(10);
+  const [attendanceStatus, setAttendanceStatus] = useState<ManagerTrackerStatus | "all">("all");
   const [workingHoursPage, setWorkingHoursPage] = useState(1);
   const [workingHoursPageSize, setWorkingHoursPageSize] = useState(10);
   const [complaintsPage, setComplaintsPage] = useState(1);
   const [complaintsPageSize, setComplaintsPageSize] = useState(10);
+
+  useEffect(() => {
+    setAttendanceStatus("all");
+    setAttendancePage(1);
+  }, [userId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -380,9 +428,16 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
   const targetStatus = response.employee.status ?? "active";
   const targetIsOwner = Boolean(response.employee.isSupermanager);
 
+  const filteredAttendance = useMemo(
+    () =>
+      attendanceStatus === "all"
+        ? response.attendance.records
+        : response.attendance.records.filter((record) => record.status === attendanceStatus),
+    [attendanceStatus, response.attendance.records],
+  );
   const paginatedAttendance = useMemo(
-    () => paginateRows(response.attendance.records, attendancePage, attendancePageSize),
-    [response.attendance.records, attendancePage, attendancePageSize],
+    () => paginateRows(filteredAttendance, attendancePage, attendancePageSize),
+    [filteredAttendance, attendancePage, attendancePageSize],
   );
   const paginatedWorkingHours = useMemo(
     () => paginateRows(response.workingHours.history, workingHoursPage, workingHoursPageSize),
@@ -828,24 +883,51 @@ export default function EmployeeProfileClient({ userId }: { userId: string }) {
 
           <SectionCard
             title="Attendance record"
-            description="Most recent 90 attendance records with approval state, notes, and tracked time."
+            description={
+              attendanceStatus === "all"
+                ? "Most recent 90 days with attendance status, approval state, notes, and tracked time."
+                : `Showing ${MANAGER_TRACKER_STATUS_LABELS[attendanceStatus].toLowerCase()} records from the most recent 90 days.`
+            }
+            action={
+              attendanceStatus !== "all" ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setAttendanceStatus("all");
+                    setAttendancePage(1);
+                  }}
+                >
+                  Show all records
+                </Button>
+              ) : undefined
+            }
           >
             <div className="mb-5 grid gap-3 md:grid-cols-3 xl:grid-cols-5">
-              {Object.entries(response.attendance.counts).map(([status, count]) => (
+              {(
+                Object.entries(response.attendance.counts) as Array<[ManagerTrackerStatus, number]>
+              ).map(([status, count]) => (
                 <SectionMetric
                   key={status}
-                  label={
-                    MANAGER_TRACKER_STATUS_LABELS[
-                      status as keyof typeof MANAGER_TRACKER_STATUS_LABELS
-                    ]
-                  }
+                  label={MANAGER_TRACKER_STATUS_LABELS[status]}
                   value={String(count)}
+                  active={attendanceStatus === status}
+                  onClick={() => {
+                    setAttendanceStatus(status);
+                    setAttendancePage(1);
+                  }}
                 />
               ))}
             </div>
             <AttendanceHistoryTable
               rows={paginatedAttendance.rows}
               timeZone={response.officeTimezone}
+              filterLabel={
+                attendanceStatus === "all"
+                  ? undefined
+                  : MANAGER_TRACKER_STATUS_LABELS[attendanceStatus]
+              }
             />
             <div className="mt-4">
               <PaginationControls
